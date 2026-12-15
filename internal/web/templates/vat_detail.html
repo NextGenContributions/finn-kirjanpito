@@ -1,0 +1,86 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "vat.detail_title"}} — {{.Summary.Period.Code}}</h1>
+      <p class="page-subtitle">
+        <span>{{.Summary.Period.StartDate}} – {{.Summary.Period.EndDate}}</span>
+        <span aria-hidden="true">·</span>
+        <span>{{T .Lang "vat.due_date"}}: {{.Summary.Period.DueDate}}</span>
+      </p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/vat">{{T .Lang "common.back"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/vat/{{.Summary.Period.Code}}/csv">{{T .Lang "common.export_csv"}}</a>
+      {{if not .Summary.IsFiled}}
+      <form method="post" action="/vat/{{.Summary.Period.Code}}/file">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "vat.mark_filed"}}</button>
+      </form>
+      {{else}}
+      <span class="badge badge-success">{{T .Lang "vat.status_filed"}}</span>
+      {{end}}
+    </div>
+  </div>
+
+  {{if .Summary.IsNil}}
+  <div class="alert alert-warn">{{T .Lang "vat.nil_notice"}}</div>
+  {{end}}
+
+  {{if .Summary.HasLedgerVariance}}
+  <div class="alert alert-error">{{T .Lang "vat.ledger_variance" (FormatEUR .Summary.LedgerVarianceCents .Lang)}}</div>
+  {{else}}
+  <div class="alert alert-success">
+    <strong>{{T .Lang "vat.ledger_check"}}:</strong> {{T .Lang "vat.ledger_ok"}}
+  </div>
+  {{end}}
+
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "vat.guide_title"}}</h2>
+    <p class="why-box">{{T .Lang "vat.guide_intro"}}</p>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <tbody>
+          <tr>
+            <td>{{T .Lang "vat.box_sales_255" (FormatEUR .Summary.SalesNet2550Cents .Lang)}}</td>
+            <td class="num"><strong>{{FormatEUR .Summary.SalesVAT2550Cents .Lang}}</strong></td>
+          </tr>
+          <tr>
+            <td>{{T .Lang "vat.box_sales_135" (FormatEUR .Summary.SalesNet1350Cents .Lang)}}</td>
+            <td class="num"><strong>{{FormatEUR .Summary.SalesVAT1350Cents .Lang}}</strong></td>
+          </tr>
+          <tr>
+            <td>{{T .Lang "vat.box_sales_100" (FormatEUR .Summary.SalesNet1000Cents .Lang)}}</td>
+            <td class="num"><strong>{{FormatEUR .Summary.SalesVAT1000Cents .Lang}}</strong></td>
+          </tr>
+          <tr>
+            <td>{{T .Lang "vat.box_sales_eu_b2b"}}</td>
+            <td class="num"><strong>{{FormatEUR .Summary.SalesNetEUB2BCents .Lang}}</strong></td>
+          </tr>
+          <tr>
+            <td>{{T .Lang "vat.box_sales_exempt"}}</td>
+            <td class="num"><strong>{{FormatEUR .Summary.SalesNetZeroCents .Lang}}</strong></td>
+          </tr>
+          <tr>
+            <td>{{T .Lang "vat.box_rc_purchases"}}</td>
+            <td class="num"><strong>{{FormatEUR .Summary.PurchasesReverseChargeNetCents .Lang}}</strong></td>
+          </tr>
+          <tr>
+            <td>{{T .Lang "vat.box_rc_vat"}}</td>
+            <td class="num"><strong>{{FormatEUR .Summary.PurchasesReverseChargeVATCents .Lang}}</strong></td>
+          </tr>
+          <tr>
+            <td>{{T .Lang "vat.box_deductible_vat"}}</td>
+            <td class="num"><strong>{{FormatEUR .Summary.TotalInputVATCents .Lang}}</strong></td>
+          </tr>
+          <tr>
+            <td><strong>{{T .Lang "vat.box_net_payable"}}</strong></td>
+            <td class="num"><strong>{{FormatEUR .Summary.NetPayableCents .Lang}}</strong></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</section>
+{{end}}

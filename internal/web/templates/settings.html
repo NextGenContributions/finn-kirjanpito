@@ -1,0 +1,199 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "settings.title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "settings.subtitle"}}</p>
+    </div>
+  </div>
+
+  <nav class="subnav" aria-label="{{T .Lang "settings.title"}}">
+    <a href="/settings" class="btn btn-sm btn-primary">{{T .Lang "settings.tab_general"}}</a>
+    <a href="/settings/locks" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_locks"}}</a>
+    <a href="/settings/retention" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_retention"}}</a>
+    {{if .IsAdmin}}
+    <a href="/settings/backup" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_backup"}}</a>
+    <a href="/settings/audit" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_audit"}}</a>
+    {{end}}
+  </nav>
+
+  {{if .SuccessMsg}}
+  <div class="alert alert-success" role="status">{{.SuccessMsg}}</div>
+  {{end}}
+
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "settings.lang_title"}}</h2>
+    <p class="why-box">{{T .Lang "settings.lang_why"}}</p>
+    <form method="post" action="/settings/language" class="form-inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field">
+        <label for="set-lang">{{T .Lang "settings.lang_label"}}</label>
+        <select id="set-lang" name="default_lang">
+          <option value="en"{{if eq .Company.DefaultLang "en"}} selected{{end}}>English (en)</option>
+          <option value="fi"{{if eq .Company.DefaultLang "fi"}} selected{{end}}>Suomi (fi)</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "common.save"}}</button>
+    </form>
+  </section>
+
+  <section class="card stack-md">
+    <div class="card-head">
+      <h2 class="section-title">
+        {{T .Lang "settings.company_title"}}
+        <a class="help-q" href="/help/vat-basics" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+      </h2>
+    </div>
+    <p class="why-box">{{T .Lang "settings.company_why"}}</p>
+
+    {{if .IsAdmin}}
+    <form method="post" action="/settings/company" class="stack-md">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="form-grid">
+        <div class="field">
+          <label for="c-name">{{T .Lang "setup.company_name"}} *</label>
+          <input id="c-name" type="text" name="company_name" value="{{.Company.Name}}" required>
+        </div>
+        <div class="field">
+          <label for="c-bid">{{T .Lang "setup.business_id"}} *</label>
+          <input id="c-bid" type="text" name="business_id" value="{{.Company.BusinessID}}" required>
+        </div>
+        <div class="field field-full">
+          <label class="checkbox-row" for="c-vat-reg">
+            <input id="c-vat-reg" type="checkbox" name="vat_registered" value="1"{{if .Company.VATRegistered}} checked{{end}} data-vat-toggle>
+            <span>{{T .Lang "setup.vat_registered"}}</span>
+          </label>
+          <span class="field-hint">{{T .Lang "setup.vat_registered_hint"}}</span>
+        </div>
+        <div class="field" data-vat-fields>
+          <label for="c-vat-num">{{T .Lang "setup.vat_number"}}</label>
+          <input id="c-vat-num" type="text" name="vat_number" value="{{.Company.VATNumber}}">
+        </div>
+        <div class="field" data-vat-fields>
+          <label for="c-vat-period">
+            {{T .Lang "setup.vat_period"}}
+            <a class="help-q" href="/help/vat-basics" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+          </label>
+          <select id="c-vat-period" name="vat_period">
+            <option value="monthly"{{if eq .Company.VATPeriod "monthly"}} selected{{end}}>{{T .Lang "setup.vat_period_monthly"}}</option>
+            <option value="quarterly"{{if eq .Company.VATPeriod "quarterly"}} selected{{end}}>{{T .Lang "setup.vat_period_quarterly"}}</option>
+            <option value="annual"{{if eq .Company.VATPeriod "annual"}} selected{{end}}>{{T .Lang "setup.vat_period_annual"}}</option>
+          </select>
+          <span class="field-hint">{{T .Lang "settings.vat_turnover_rule"}}</span>
+        </div>
+        <div class="field">
+          <label for="c-fy">{{T .Lang "setup.fy_start_month"}}</label>
+          <select id="c-fy" name="fy_start_month">
+            {{range .Months}}
+            <option value="{{.}}"{{if eq $.Company.FYStartMonth .}} selected{{end}}>{{T $.Lang (printf "month.%d" .)}}</option>
+            {{end}}
+          </select>
+          <span class="field-hint">{{T .Lang "setup.fy_start_why"}}</span>
+        </div>
+        <div class="field">
+          <label for="c-bank">{{T .Lang "setup.bank_name"}}</label>
+          <input id="c-bank" type="text" name="bank_name" value="{{.Company.BankName}}">
+        </div>
+        <div class="field">
+          <label for="c-iban">{{T .Lang "setup.iban"}}</label>
+          <input id="c-iban" type="text" name="iban" value="{{.Company.IBAN}}">
+        </div>
+        <div class="field">
+          <label for="c-email">{{T .Lang "setup.company_email"}}</label>
+          <input id="c-email" type="email" name="company_email" value="{{.Company.Email}}">
+        </div>
+        <div class="field field-full">
+          <label for="c-addr">{{T .Lang "setup.address"}}</label>
+          <input id="c-addr" type="text" name="address" value="{{.Company.Address}}">
+        </div>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">{{T .Lang "common.save"}}</button>
+      </div>
+    </form>
+    {{else}}
+    <p class="muted-note">{{T .Lang "settings.admin_edit_note"}}</p>
+    {{end}}
+  </section>
+
+  <div class="two-col">
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "settings.users_title"}}</h2>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>{{T .Lang "contacts.name"}}</th>
+              <th>{{T .Lang "login.email"}}</th>
+              <th>{{T .Lang "settings.user_role"}}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .Users}}
+            <tr>
+              <td>{{.Name}}</td>
+              <td>{{.Email}}</td>
+              <td><span class="badge badge-muted">{{.Role}}</span></td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+
+      {{if .IsAdmin}}
+      <hr>
+      <h3 class="section-title">{{T .Lang "settings.add_user_title"}}</h3>
+      <p class="why-box">{{T .Lang "settings.add_user_why"}}</p>
+      <form method="post" action="/settings/users" class="stack-sm">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="field">
+          <label for="u-name">{{T .Lang "setup.admin_name"}}</label>
+          <input id="u-name" type="text" name="name" required>
+        </div>
+        <div class="field">
+          <label for="u-email">{{T .Lang "login.email"}}</label>
+          <input id="u-email" type="email" name="email" required>
+        </div>
+        <div class="field">
+          <label for="u-pass">{{T .Lang "setup.admin_password"}}</label>
+          <input id="u-pass" type="password" name="password" minlength="12" required>
+        </div>
+        <div class="field">
+          <label for="u-role">{{T .Lang "settings.user_role"}}</label>
+          <select id="u-role" name="role">
+            <option value="member">{{T .Lang "settings.role_member"}}</option>
+            <option value="admin">{{T .Lang "settings.role_admin"}}</option>
+          </select>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "settings.add_user_btn"}}</button>
+        </div>
+      </form>
+      {{end}}
+    </section>
+
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "settings.password_title"}}</h2>
+      <p class="why-box">{{T .Lang "settings.password_why"}}</p>
+      <form method="post" action="/settings/password" class="stack-sm">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="field">
+          <label for="pw-cur">{{T .Lang "settings.current_password"}}</label>
+          <input id="pw-cur" type="password" name="current_password" required autocomplete="current-password">
+        </div>
+        <div class="field">
+          <label for="pw-new">{{T .Lang "settings.new_password"}}</label>
+          <input id="pw-new" type="password" name="new_password" minlength="12" required autocomplete="new-password">
+        </div>
+        <div class="field">
+          <label for="pw-conf">{{T .Lang "setup.admin_password_confirm"}}</label>
+          <input id="pw-conf" type="password" name="confirm_password" minlength="12" required autocomplete="new-password">
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "settings.password_btn"}}</button>
+        </div>
+      </form>
+    </section>
+  </div>
+</section>
+{{end}}

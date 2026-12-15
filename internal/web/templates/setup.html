@@ -1,0 +1,118 @@
+{{define "content"}}
+<section class="setup-shell">
+  <div class="page-head">
+    <h1 class="page-title">{{T .Lang "setup.title"}}</h1>
+    <p class="page-subtitle">{{T .Lang "setup.subtitle"}}</p>
+  </div>
+
+  <form method="post" action="/setup" class="stack-lg" data-setup-form>
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+    <fieldset class="card form-section">
+      <legend class="section-title">{{T .Lang "setup.section_admin"}}</legend>
+      <p class="why-box">{{T .Lang "setup.section_admin_why"}}</p>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="admin-name">{{T .Lang "setup.admin_name"}} *</label>
+          <input id="admin-name" name="admin_name" type="text" value="{{.AdminName}}" required autocomplete="name">
+        </div>
+
+        <div class="field">
+          <label for="admin-email">{{T .Lang "setup.admin_email"}} *</label>
+          <input id="admin-email" name="admin_email" type="email" value="{{.AdminEmail}}" required autocomplete="email">
+        </div>
+
+        <div class="field">
+          <label for="admin-password">{{T .Lang "setup.admin_password"}} *</label>
+          <input id="admin-password" name="admin_password" type="password" minlength="12" required autocomplete="new-password">
+        </div>
+
+        <div class="field">
+          <label for="admin-password-confirm">{{T .Lang "setup.admin_password_confirm"}} *</label>
+          <input id="admin-password-confirm" name="admin_password_confirm" type="password" minlength="12" required autocomplete="new-password">
+        </div>
+      </div>
+    </fieldset>
+
+    <fieldset class="card form-section">
+      <legend class="section-title">{{T .Lang "setup.section_company"}}</legend>
+      <p class="why-box">{{T .Lang "setup.section_company_why"}}</p>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="company-name">{{T .Lang "setup.company_name"}} *</label>
+          <input id="company-name" name="company_name" type="text" value="{{.CompanyName}}" required>
+        </div>
+
+        <div class="field">
+          <label for="business-id">{{T .Lang "setup.business_id"}} *</label>
+          <input id="business-id" name="business_id" type="text" value="{{.BusinessID}}" required>
+          <span class="field-hint">{{T .Lang "setup.business_id_hint"}}</span>
+        </div>
+
+        <div class="field field-full">
+          <label class="checkbox-row" for="vat-registered">
+            <input id="vat-registered" name="vat_registered" type="checkbox" value="1" {{if .VATRegistered}}checked{{end}} data-vat-toggle>
+            <span>{{T .Lang "setup.vat_registered"}}</span>
+          </label>
+          <span class="field-hint">{{T .Lang "setup.vat_registered_hint"}}</span>
+        </div>
+
+        <div class="field" data-vat-fields>
+          <label for="vat-number">{{T .Lang "setup.vat_number"}}</label>
+          <input id="vat-number" name="vat_number" type="text" value="{{.VATNumber}}">
+          <span class="field-hint">{{T .Lang "setup.vat_number_hint"}}</span>
+        </div>
+
+        <div class="field" data-vat-fields>
+          <label for="vat-period">
+            {{T .Lang "setup.vat_period"}}
+            <a class="help-q" href="/help/vat-basics" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+          </label>
+          <select id="vat-period" name="vat_period">
+            <option value="monthly" {{if eq .VATPeriod "monthly"}}selected{{end}}>{{T .Lang "setup.vat_period_monthly"}}</option>
+            <option value="quarterly" {{if eq .VATPeriod "quarterly"}}selected{{end}}>{{T .Lang "setup.vat_period_quarterly"}}</option>
+            <option value="annual" {{if eq .VATPeriod "annual"}}selected{{end}}>{{T .Lang "setup.vat_period_annual"}}</option>
+          </select>
+          <span class="field-hint">{{T .Lang "setup.vat_period_why"}}</span>
+        </div>
+
+        <div class="field">
+          <label for="fy-start-month">{{T .Lang "setup.fy_start_month"}}</label>
+          <select id="fy-start-month" name="fy_start_month">
+            {{range .Months}}
+            <option value="{{.}}" {{if eq $.FYStartMonth .}}selected{{end}}>{{T $.Lang (printf "month.%d" .)}}</option>
+            {{end}}
+          </select>
+          <span class="field-hint">{{T .Lang "setup.fy_start_why"}}</span>
+        </div>
+
+        <div class="field">
+          <label for="bank-name">{{T .Lang "setup.bank_name"}}</label>
+          <input id="bank-name" name="bank_name" type="text" value="{{.BankName}}" placeholder="{{T .Lang "setup.bank_name_placeholder"}}">
+        </div>
+
+        <div class="field">
+          <label for="iban">{{T .Lang "setup.iban"}}</label>
+          <input id="iban" name="iban" type="text" value="{{.IBAN}}">
+        </div>
+
+        <div class="field">
+          <label for="company-email">{{T .Lang "setup.company_email"}}</label>
+          <input id="company-email" name="company_email" type="email" value="{{.CompanyEmail}}">
+        </div>
+
+        <div class="field field-full">
+          <label for="address">{{T .Lang "setup.address"}}</label>
+          <input id="address" name="address" type="text" value="{{.Address}}">
+        </div>
+      </div>
+    </fieldset>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary btn-lg">{{T .Lang "setup.submit"}}</button>
+    </div>
+  </form>
+</section>
+{{end}}

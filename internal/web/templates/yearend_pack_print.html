@@ -1,0 +1,170 @@
+{{define "content"}}
+<section class="stack-md">
+  <div class="btn-group no-print">
+    <a class="btn btn-ghost btn-sm" href="/year-end/{{.Status.Year}}">{{T .Lang "common.back"}}</a>
+    <button type="button" class="btn btn-primary btn-sm" data-print-btn>{{T .Lang "common.print"}}</button>
+  </div>
+
+  <article class="print-sheet stack-lg">
+    <header class="print-header">
+      <div>
+        <h1 class="page-title">{{T .Lang "yearend.pack_heading"}} {{.Status.Year}}</h1>
+        <p class="page-subtitle">{{.Company.Name}} · {{T .Lang "sales.print_bid"}}: {{.Company.BusinessID}}</p>
+      </div>
+      <div class="stack-sm">
+        <div><strong>{{T .Lang "yearend.pack_period"}}:</strong> {{.Status.FYStartDate}} – {{.Status.FYEndDate}}</div>
+        {{if .Company.Address}}<div>{{.Company.Address}}</div>{{end}}
+      </div>
+    </header>
+
+    <section class="stack-sm">
+      <h2 class="section-title">Tuloslaskelma (PMA) / {{T .Lang "reports.is_title"}}</h2>
+      <div class="table-wrap">
+        <table class="data-table">
+          <tbody>
+            {{range .IncomeStatement.Lines}}
+            <tr{{if .IsTotal}} class="row-total"{{else if .IsSubtotal}} class="row-subtotal"{{end}}>
+              <td>
+                <div><strong>{{.HeadingFI}}</strong></div>
+                <div class="field-hint">{{.HelperEN}}</div>
+              </td>
+              <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="stack-sm page-break">
+      <h2 class="section-title">Tase (PMA) / {{T .Lang "reports.bs_title"}}</h2>
+      <h3 class="section-title">Vastaavaa / Assets</h3>
+      <div class="table-wrap">
+        <table class="data-table">
+          <tbody>
+            {{range .BalanceSheet.AssetLines}}
+            <tr{{if .IsTotal}} class="row-total"{{else if .IsSubtotal}} class="row-subtotal"{{end}}>
+              <td>
+                <div><strong>{{.HeadingFI}}</strong></div>
+                <div class="field-hint">{{.HelperEN}}</div>
+              </td>
+              <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+
+      <h3 class="section-title">Vastattavaa / Equity &amp; Liabilities</h3>
+      <div class="table-wrap">
+        <table class="data-table">
+          <tbody>
+            {{range .BalanceSheet.EquityLines}}
+            <tr{{if .IsSubtotal}} class="row-subtotal"{{end}}>
+              <td>
+                <div><strong>{{.HeadingFI}}</strong></div>
+                <div class="field-hint">{{.HelperEN}}</div>
+              </td>
+              <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
+            </tr>
+            {{end}}
+            {{range .BalanceSheet.LiabilityLines}}
+            <tr{{if .IsSubtotal}} class="row-subtotal"{{end}}>
+              <td>
+                <div><strong>{{.HeadingFI}}</strong></div>
+                <div class="field-hint">{{.HelperEN}}</div>
+              </td>
+              <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
+            </tr>
+            {{end}}
+            <tr class="row-total">
+              <td>
+                <div><strong>Vastattavaa yhteensä</strong></div>
+                <div class="field-hint">Total equity and liabilities</div>
+              </td>
+              <td class="num"><strong>{{FormatEUR .BalanceSheet.TotalEquityAndLiabilities .Lang}}</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="stack-sm page-break">
+      <h2 class="section-title">Liitetiedot (PMA) / {{T .Lang "yearend.notes_title"}}</h2>
+      <div class="table-wrap">
+        <table class="data-table">
+          <tbody>
+            <tr>
+              <th>{{T .Lang "yearend.note_principles"}}</th>
+              <td>{{.Notes.AccountingPrinciples}}</td>
+            </tr>
+            <tr>
+              <th>{{T .Lang "yearend.note_employees"}}</th>
+              <td>{{.Notes.EmployeeAvg}}</td>
+            </tr>
+            <tr>
+              <th>{{T .Lang "yearend.note_share_capital"}}</th>
+              <td>{{FormatEUR .BalanceSheet.ShareCapitalCents .Lang}}</td>
+            </tr>
+            <tr>
+              <th>{{T .Lang "yearend.note_related"}}</th>
+              <td>{{.Notes.RelatedPartyNotes}}</td>
+            </tr>
+            <tr>
+              <th>{{T .Lang "yearend.note_commitments"}}</th>
+              <td>{{.Notes.Commitments}}</td>
+            </tr>
+            <tr>
+              <th>{{T .Lang "yearend.note_auditor"}}</th>
+              <td>{{.Notes.AuditorNote}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    {{if .TrialBalance.Rows}}
+    <section class="stack-sm">
+      <h2 class="section-title">{{T .Lang "reports.tb_title"}}</h2>
+      <div class="table-wrap">
+        <table class="data-table table-compact">
+          <thead>
+            <tr>
+              <th>{{T .Lang "accounts.code"}}</th>
+              <th>{{T .Lang "common.account"}}</th>
+              <th class="num">{{T .Lang "common.debit"}}</th>
+              <th class="num">{{T .Lang "common.credit"}}</th>
+              <th class="num">{{T .Lang "accounts.balance"}}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .TrialBalance.Rows}}
+            <tr>
+              <td>{{.Code}}</td>
+              <td>{{.Name $.Lang}}</td>
+              <td class="num">{{FormatEUR .DebitCents $.Lang}}</td>
+              <td class="num">{{FormatEUR .CreditCents $.Lang}}</td>
+              <td class="num">{{FormatEUR .BalanceCents $.Lang}}</td>
+            </tr>
+            {{end}}
+            <tr class="row-total">
+              <td colspan="2">{{T .Lang "reports.total"}}</td>
+              <td class="num">{{FormatEUR .TrialBalance.TotalDebitCents .Lang}}</td>
+              <td class="num">{{FormatEUR .TrialBalance.TotalCreditCents .Lang}}</td>
+              <td class="num">{{FormatEUR .TrialBalance.NetSumCents .Lang}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {{end}}
+
+    <section class="what-next-box stack-sm">
+      <h2 class="section-title">{{T .Lang "yearend.what_next_title"}}</h2>
+      <p>{{T .Lang "yearend.what_next_6b" .Status.Due6B}}</p>
+      <p>{{T .Lang "yearend.what_next_prh" .Status.DuePRH}}</p>
+      <p class="muted-note"><strong>{{T .Lang "yearend.not_tax_advice"}}</strong></p>
+    </section>
+  </article>
+</section>
+{{end}}

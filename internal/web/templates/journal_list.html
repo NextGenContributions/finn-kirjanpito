@@ -1,0 +1,93 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "journal.title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "journal.subtitle"}}</p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/journal/csv?period={{.PeriodFilter}}&account={{.AccountID}}&q={{.QueryFilter}}">{{T .Lang "common.export_csv"}}</a>
+      <a class="btn btn-primary btn-sm" href="/journal/new">{{T .Lang "journal.new"}}</a>
+    </div>
+  </div>
+
+  <section class="card">
+    <form method="get" action="/journal" class="form-inline">
+      <div class="field">
+        <label for="jf-period">{{T .Lang "common.period"}}</label>
+        <input id="jf-period" type="text" name="period" value="{{.PeriodFilter}}" placeholder="YYYY-MM">
+      </div>
+      <div class="field">
+        <label for="jf-account">{{T .Lang "common.account"}}</label>
+        <select id="jf-account" name="account">
+          <option value="0">{{T .Lang "common.all"}}</option>
+          {{range .Accounts}}
+          <option value="{{.ID}}"{{if eq $.AccountID .ID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>
+          {{end}}
+        </select>
+      </div>
+      <div class="field">
+        <label for="jf-q">{{T .Lang "common.search"}}</label>
+        <input id="jf-q" type="text" name="q" value="{{.QueryFilter}}">
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "common.filter"}}</button>
+      <a class="btn btn-ghost btn-sm" href="/journal">{{T .Lang "common.reset"}}</a>
+    </form>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2 class="section-title">{{T .Lang "journal.trial_balance"}}</h2>
+      <span class="badge {{if .TrialBalance.Balanced}}badge-success{{else}}badge-danger{{end}}">
+        {{T .Lang "journal.tb_balanced"}}
+      </span>
+    </div>
+    <div class="totals-bar">
+      <div class="totals-item"><span class="totals-label">{{T .Lang "journal.total_debit"}}</span><span class="totals-val">{{FormatEUR .TrialBalance.TotalDebitCents .Lang}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T .Lang "journal.total_credit"}}</span><span class="totals-val">{{FormatEUR .TrialBalance.TotalCreditCents .Lang}}</span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    {{if .Entries}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "journal.entry_no"}}</th>
+            <th>{{T .Lang "common.date"}}</th>
+            <th>{{T .Lang "common.description"}}</th>
+            <th>{{T .Lang "journal.source"}}</th>
+            <th>{{T .Lang "journal.voucher"}}</th>
+            <th class="num">{{T .Lang "common.amount"}}</th>
+            <th>{{T .Lang "common.actions"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Entries}}
+          <tr>
+            <td><strong>#{{.Number}}</strong></td>
+            <td>{{.Date}}</td>
+            <td>
+              <div>{{.Description}}</div>
+              {{if .ReversedBy}}<span class="badge badge-danger">{{T $.Lang "journal.reversed_by" (DerefInt64 .ReversedBy)}}</span>{{end}}
+              {{if .Reverses}}<span class="badge">{{T $.Lang "journal.reverses" (DerefInt64 .Reverses)}}</span>{{end}}
+            </td>
+            <td>{{.SourceType}}</td>
+            <td>
+              {{if .HasVoucher}}<span class="badge badge-success">{{T $.Lang "common.yes"}}</span>
+              {{else}}<span class="badge badge-warn">{{T $.Lang "common.no"}}</span>{{end}}
+            </td>
+            <td class="num"><strong>{{FormatEUR .TotalCents $.Lang}}</strong></td>
+            <td><a class="btn btn-ghost btn-sm" href="/journal/{{.ID}}">{{T $.Lang "common.view"}}</a></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "journal.empty"}}</p>
+    {{end}}
+  </section>
+</section>
+{{end}}

@@ -1,0 +1,76 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "bank.preview_title"}}</h1>
+      <p class="page-subtitle">{{.Filename}} · {{T .Lang "bank.preview_counts" (len .Result.ValidRows) .Result.ErrorCount}}</p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/bank">{{T .Lang "common.back"}}</a>
+    </div>
+  </div>
+
+  {{if gt .Result.ErrorCount 0}}
+  <div class="alert alert-warn" role="alert">
+    {{T .Lang "bank.preview_errors_warn" .Result.ErrorCount}}
+  </div>
+  {{end}}
+
+  {{if eq (len .Result.ValidRows) 0}}
+  <div class="alert alert-error" role="alert">
+    {{T .Lang "bank.err_no_valid_rows"}}
+  </div>
+  {{else}}
+  <section class="card stack-md">
+    <form method="post" action="/bank/import" class="form-inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="filename" value="{{.Filename}}">
+      <input type="hidden" name="csv_data" value="{{.CSVData}}">
+      <div class="field">
+        <label for="stmt-closing">{{T .Lang "bank.statement_closing_input"}}</label>
+        <input id="stmt-closing" type="text" name="statement_closing" placeholder="1234.56">
+        <span class="field-hint">{{T .Lang "bank.statement_closing_hint"}}</span>
+      </div>
+      <button type="submit" class="btn btn-primary">{{T .Lang "bank.import_valid_btn" (len .Result.ValidRows)}}</button>
+    </form>
+  </section>
+  {{end}}
+
+  <section class="card">
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>{{T .Lang "common.date"}}</th>
+            <th>{{T .Lang "common.description"}}</th>
+            <th>{{T .Lang "bank.reference"}}</th>
+            <th class="num">{{T .Lang "common.amount"}}</th>
+            <th>{{T .Lang "common.status"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Result.Rows}}
+          <tr{{if .Error}} class="is-error-row"{{else if .IsDuplicate}} class="is-flagged"{{end}}>
+            <td>{{.RowNum}}</td>
+            <td>{{if .Date}}{{.Date}}{{else}}{{.RawDate}}{{end}}</td>
+            <td>{{if .Description}}{{.Description}}{{else}}{{.RawDescription}}{{end}}</td>
+            <td>{{if .Reference}}{{.Reference}}{{else}}{{.RawReference}}{{end}}</td>
+            <td class="num">{{if .Error}}{{.RawAmount}}{{else}}{{FormatEUR .AmountCents $.Lang}}{{end}}</td>
+            <td>
+              {{if .Error}}
+                <span class="badge badge-danger">{{T $.Lang "bank.row_rejected"}}: {{.Error}}</span>
+              {{else if .IsDuplicate}}
+                <span class="badge badge-warn">{{T $.Lang "bank.row_duplicate"}}</span>
+              {{else}}
+                <span class="badge badge-success">{{T $.Lang "bank.row_valid"}}</span>
+              {{end}}
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</section>
+{{end}}

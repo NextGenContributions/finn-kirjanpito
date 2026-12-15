@@ -1,0 +1,99 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "contacts.title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "contacts.subtitle"}}</p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/contacts">{{T .Lang "common.all"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/contacts?type=customer">{{T .Lang "contacts.type_customer"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/contacts?type=supplier">{{T .Lang "contacts.type_supplier"}}</a>
+    </div>
+  </div>
+
+  <div class="two-col">
+    <section class="card">
+      {{if .Contacts}}
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>{{T .Lang "contacts.name"}}</th>
+              <th>{{T .Lang "contacts.type"}}</th>
+              <th>{{T .Lang "contacts.business_id"}}</th>
+              <th>{{T .Lang "contacts.vat_number"}}</th>
+              <th>{{T .Lang "common.actions"}}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .Contacts}}
+            <tr>
+              <td>
+                <strong>{{.Name}}</strong>
+                {{if .Email}}<div class="field-hint">{{.Email}}</div>{{end}}
+              </td>
+              <td>
+                {{if eq .Type "customer"}}<span class="badge badge-success">{{T $.Lang "contacts.type_customer"}}</span>
+                {{else}}<span class="badge">{{T $.Lang "contacts.type_supplier"}}</span>{{end}}
+              </td>
+              <td>{{.BusinessID}}</td>
+              <td>{{.VATNumber}}</td>
+              <td><a class="btn btn-ghost btn-sm" href="/contacts?edit={{.ID}}">{{T $.Lang "common.view"}}</a></td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}
+      <p class="empty-state">{{T .Lang "contacts.empty"}}</p>
+      {{end}}
+    </section>
+
+    <section class="card">
+      <h2 class="section-title">{{if .Edit}}{{T .Lang "contacts.edit_title"}}{{else}}{{T .Lang "contacts.add_title"}}{{end}}</h2>
+      <p class="why-box">{{T .Lang "contacts.why"}}</p>
+      <form method="post" action="{{if .Edit}}/contacts/{{.Edit.ID}}{{else}}/contacts{{end}}" class="stack-md">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="field">
+          <label for="c-type">{{T .Lang "contacts.type"}}</label>
+          <select id="c-type" name="type">
+            <option value="customer"{{if eq .Form.Type "customer"}} selected{{end}}>{{T .Lang "contacts.type_customer"}}</option>
+            <option value="supplier"{{if eq .Form.Type "supplier"}} selected{{end}}>{{T .Lang "contacts.type_supplier"}}</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="c-name">{{T .Lang "contacts.name"}}</label>
+          <input id="c-name" type="text" name="name" value="{{.Form.Name}}" required>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="c-bid">{{T .Lang "contacts.business_id"}}</label>
+            <input id="c-bid" type="text" name="business_id" value="{{.Form.BusinessID}}">
+          </div>
+          <div class="field">
+            <label for="c-vat">{{T .Lang "contacts.vat_number"}}</label>
+            <input id="c-vat" type="text" name="vat_number" value="{{.Form.VATNumber}}">
+          </div>
+        </div>
+        <div class="field">
+          <label for="c-email">{{T .Lang "contacts.email"}}</label>
+          <input id="c-email" type="email" name="email" value="{{.Form.Email}}">
+        </div>
+        <div class="field">
+          <label for="c-addr">{{T .Lang "contacts.address"}}</label>
+          <textarea id="c-addr" name="address">{{.Form.Address}}</textarea>
+        </div>
+        <div class="field">
+          <label for="c-iban">{{T .Lang "contacts.iban"}}</label>
+          <input id="c-iban" type="text" name="iban" value="{{.Form.IBAN}}">
+        </div>
+        <div class="form-actions">
+          {{if .Edit}}<a class="btn btn-ghost" href="/contacts">{{T .Lang "common.cancel"}}</a>{{end}}
+          <button type="submit" class="btn btn-primary">{{if .Edit}}{{T .Lang "common.update"}}{{else}}{{T .Lang "common.create"}}{{end}}</button>
+        </div>
+      </form>
+    </section>
+  </div>
+</section>
+{{end}}

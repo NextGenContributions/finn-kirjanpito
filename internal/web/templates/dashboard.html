@@ -1,0 +1,129 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "dashboard.welcome" .CompanyName}}</h1>
+      <p class="page-subtitle">
+        <span>{{T .Lang "dashboard.company_meta" .BusinessID}}</span>
+        <span aria-hidden="true">·</span>
+        {{if .VATRegistered}}
+        <span>{{T .Lang "dashboard.vat_status_registered" (T .Lang .VATPeriodKey)}}</span>
+        {{else}}
+        <span>{{T .Lang "dashboard.vat_status_exempt"}}</span>
+        {{end}}
+      </p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-primary btn-sm" href="/sales/new">{{T .Lang "sales.new"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/purchases/new">{{T .Lang "purchases.new"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/journal/new">{{T .Lang "journal.new"}}</a>
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <article class="card kpi-card">
+      <h2 class="kpi-label">{{T .Lang "dashboard.kpi_cash"}}</h2>
+      <p class="kpi-value">{{FormatEUR .CashCents .Lang}}</p>
+    </article>
+    <article class="card kpi-card">
+      <h2 class="kpi-label">{{T .Lang "dashboard.kpi_revenue"}}</h2>
+      <p class="kpi-value">{{FormatEUR .RevenueCents .Lang}}</p>
+    </article>
+    <article class="card kpi-card">
+      <h2 class="kpi-label">{{T .Lang "dashboard.kpi_expenses"}}</h2>
+      <p class="kpi-value">{{FormatEUR .ExpensesCents .Lang}}</p>
+    </article>
+    <article class="card kpi-card">
+      <h2 class="kpi-label">{{T .Lang "dashboard.kpi_profit"}}</h2>
+      <p class="kpi-value">{{FormatEUR .ProfitCents .Lang}}</p>
+    </article>
+    <article class="card kpi-card">
+      <h2 class="kpi-label">
+        {{if .VATPeriodCode}}{{T .Lang "dashboard.kpi_vat" .VATPeriodCode}}{{else}}{{T .Lang "dashboard.kpi_vat_none"}}{{end}}
+      </h2>
+      <p class="kpi-value">{{FormatEUR .VATCents .Lang}}</p>
+      {{if .VATDueDate}}
+      <p class="field-hint">{{T .Lang "dashboard.kpi_vat_due_hint" .VATDueDate}}</p>
+      {{end}}
+    </article>
+  </div>
+
+  <div class="dashboard-columns">
+    <section class="card">
+      <div class="card-head">
+        <h2 class="section-title">{{T .Lang "dashboard.checklist_title"}}</h2>
+        <span class="pill">{{T .Lang "dashboard.checklist_progress" .DoneCount .TotalCount}}</span>
+      </div>
+      <ul class="checklist">
+        {{range .Checklist}}
+        <li class="checklist-item{{if .Done}} is-done{{end}}">
+          <span class="check-badge" aria-hidden="true">{{if .Done}}✓{{else}}○{{end}}</span>
+          <a class="check-label" href="{{.Href}}">{{T $.Lang .LabelKey}}</a>
+          <span class="check-status">{{if .Done}}{{T $.Lang "dashboard.status_done"}}{{else}}{{T $.Lang "dashboard.status_pending"}}{{end}}</span>
+        </li>
+        {{end}}
+      </ul>
+    </section>
+
+    <div class="stack-md">
+      <section class="card">
+        <div class="card-head">
+          <h2 class="section-title">
+            {{T .Lang "dashboard.deadlines_title"}}
+            <a class="help-q" href="/help/deadlines-and-penalties" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+          </h2>
+          <a class="btn btn-ghost btn-sm" href="/deadlines">{{T .Lang "dashboard.deadlines_view_all"}}</a>
+        </div>
+        {{if .Deadlines}}
+        <ul class="item-list">
+          {{range .Deadlines}}
+          <li class="item-row{{if .IsOverdue}} is-danger{{end}}">
+            <a href="{{.Href}}" class="item-title">
+              {{if .Arg}}{{T $.Lang .KindKey .Arg}}{{else}}{{T $.Lang .KindKey}}{{end}}
+            </a>
+            <span class="badge {{if .IsOverdue}}badge-danger{{else}}badge-muted{{end}}">
+              {{if .IsOverdue}}{{T $.Lang "dashboard.deadline_overdue" .DueDate}}{{else}}{{T $.Lang "dashboard.deadline_days" .DueDate .DaysLeft}}{{end}}
+            </span>
+          </li>
+          {{end}}
+        </ul>
+        {{else}}
+        <p class="empty-state">{{T .Lang "dashboard.deadlines_empty"}}</p>
+        {{end}}
+      </section>
+
+      <section class="card">
+        <h2 class="section-title">{{T .Lang "dashboard.attention_title"}}</h2>
+        {{if .Attention}}
+        <ul class="item-list">
+          {{range .Attention}}
+          <li class="item-row {{if .IsError}}is-danger{{else}}is-warn{{end}}">
+            <a href="{{.Href}}" class="item-title">
+              {{if .Arg2}}{{T $.Lang .TextKey .Arg1 .Arg2}}{{else if .Arg1}}{{T $.Lang .TextKey .Arg1}}{{else}}{{T $.Lang .TextKey}}{{end}}
+            </a>
+          </li>
+          {{end}}
+        </ul>
+        {{else}}
+        <p class="empty-state">{{T .Lang "dashboard.attention_empty"}}</p>
+        {{end}}
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2 class="section-title">{{T .Lang "dashboard.guides_title"}}</h2>
+          <a class="btn btn-ghost btn-sm" href="/help">{{T .Lang "dashboard.guides_all"}}</a>
+        </div>
+        <ul class="item-list">
+          {{range .Guides}}
+          <li class="item-row">
+            <a href="/help/{{.Slug}}" class="item-title">{{T $.Lang .TitleKey}}</a>
+            <span class="muted-note">→</span>
+          </li>
+          {{end}}
+        </ul>
+      </section>
+    </div>
+  </div>
+</section>
+{{end}}

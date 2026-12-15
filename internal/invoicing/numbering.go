@@ -1,0 +1,128 @@
+package invoicing
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// AllocateSalesInvoiceNumber allocates the next sequential, gap-free YYYY-NNNN number
+// for year using the sequences table inside an active transaction.
+func AllocateSalesInvoiceNumber(ctx context.Context, tx *sql.Tx, year int) (string, error) {
+	key := fmt.Sprintf("sales_invoice_%04d", year)
+	var lastVal int64
+	err := tx.QueryRowContext(ctx, `SELECT last_val FROM sequences WHERE key = ?`, key).Scan(&lastVal)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("query sequence %s: %w", key, err)
+		}
+		prefix := fmt.Sprintf("%04d-%%", year)
+		if scanErr := tx.QueryRowContext(
+			ctx,
+			`SELECT COALESCE(MAX(CAST(SUBSTR(number, 6) AS INTEGER)), 0) FROM sales_invoices WHERE number LIKE ?`,
+			prefix,
+		).Scan(&lastVal); scanErr != nil {
+			return "", fmt.Errorf("fallback max invoice number: %w", scanErr)
+		}
+		next := lastVal + 1
+		if _, insErr := tx.ExecContext(ctx, `INSERT INTO sequences (key, last_val) VALUES (?, ?)`, key, next); insErr != nil {
+			return "", fmt.Errorf("insert sequence %s: %w", key, insErr)
+		}
+		return fmt.Sprintf("%04d-%04d", year, next), nil
+	}
+
+	next := lastVal + 1
+	if _, updErr := tx.ExecContext(ctx, `UPDATE sequences SET last_val = ? WHERE key = ?`, next, key); updErr != nil {
+		return "", fmt.Errorf("update sequence %s: %w", key, updErr)
+	}
+	return fmt.Sprintf("%04d-%04d", year, next), nil
+}
+
+// CalcLine computes net, VAT, and gross euro cents using pure integer half-up rounding.
+// qtyMilli is quantity * 1000 (e.g. 1.500 = 1500), unitPriceCents is net unit price in cents,
+// and vatRateBP is VAT rate in basis points (e.g. 2550 = 25.5%).
+func CalcLine(qtyMilli, unitPriceCents int64, vatRateBP int) (netCents, vatCents, grossCents int64) {
+	netCents = halfUpDiv(qtyMilli*unitPriceCents, 1000)
+	vatCents = halfUpDiv(netCents*int64(vatRateBP), 10000)
+	grossCents = netCents + vatCents
+	return netCents, vatCents, grossCents
+}
+
+// halfUpDiv performs exact integer division rounded half-up (symmetric for negative numbers).
+func halfUpDiv(num, den int64) int64 {
+	if den <= 0 {
+		return 0
+	}
+	if num >= 0 {
+		return (num + den/2) / den
+	}
+	return -((-num + den/2) / den)
+}
+
+// ParseQtyMilli parses a quantity string (accepting '.' or ',' and up to 3 decimals) into milli-units.
+func ParseQtyMilli(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return 0, errors.New("quantity is required")
+	}
+	s = strings.ReplaceAll(s, " ", "")
+	s = strings.ReplaceAll(s, ",", ".")
+	if strings.HasPrefix(s, "-") {
+		return 0, errors.New("quantity must be positive")
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) > 2 {
+		return 0, errors.New("invalid quantity format")
+	}
+	wholeStr := parts[0]
+	if wholeStr == "" {
+		wholeStr = "0"
+	}
+	whole, err := strconv.ParseInt(wholeStr, 10, 64)
+	if err != nil || whole < 0 {
+		return 0, errors.New("invalid quantity")
+	}
+	var frac int64
+	if len(parts) == 2 {
+		f := parts[1]
+		if len(f) > 3 {
+			return 0, errors.New("at most 3 decimal places supported for quantity")
+		}
+		for len(f) < 3 {
+			f += "0"
+		}
+		if f != "" {
+			frac, err = strconv.ParseInt(f, 10, 64)
+			if err != nil || frac < 0 {
+				return 0, errors.New("invalid quantity decimals")
+			}
+		}
+	}
+	val := whole*1000 + frac
+	if val <= 0 {
+		return 0, errors.New("quantity must be greater than zero")
+	}
+	return val, nil
+}
+
+// FormatQtyMilli formats milli-units cleanly for display (e.g. 1000 -> "1", 1500 -> "1,5" in fi or "1.5" in en).
+func FormatQtyMilli(qtyMilli int64, lang string) string {
+	whole := qtyMilli / 1000
+	rem := qtyMilli % 1000
+	if rem < 0 {
+		rem = -rem
+	}
+	if rem == 0 {
+		return strconv.FormatInt(whole, 10)
+	}
+	sep := "."
+	if lang == "fi" {
+		sep = ","
+	}
+	frac := fmt.Sprintf("%03d", rem)
+	frac = strings.TrimRight(frac, "0")
+	return fmt.Sprintf("%d%s%s", whole, sep, frac)
+}

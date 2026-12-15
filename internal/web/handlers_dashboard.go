@@ -1,0 +1,318 @@
+package web
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
+)
+
+type checklistItem struct {
+	LabelKey string
+	Href     string
+	Done     bool
+}
+
+type dashboardDeadline struct {
+	KindKey   string
+	Arg       string
+	DueDate   string
+	DaysLeft  int
+	IsOverdue bool
+	Href      string
+}
+
+type attentionItem struct {
+	TextKey string
+	Arg1    string
+	Arg2    string
+	Href    string
+	IsError bool
+}
+
+type dashboardView struct {
+	baseView
+	CompanyName   string
+	BusinessID    string
+	VATRegistered bool
+	VATPeriodKey  string
+	Checklist     []checklistItem
+	DoneCount     int
+	TotalCount    int
+	CashCents     int64
+	RevenueCents  int64
+	ExpensesCents int64
+	ProfitCents   int64
+	VATCents      int64
+	VATPeriodCode string
+	VATDueDate    string
+	Deadlines     []dashboardDeadline
+	Attention     []attentionItem
+	Guides        []helpArticleMeta
+}
+
+func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
+	lang := i18n.DetectLang(r)
+	ctx := r.Context()
+	now := time.Now().UTC()
+	todayStr := now.Format("2006-01-02")
+
+	view := dashboardView{
+		baseView: s.newBaseView(r, "dashboard.title", "dashboard"),
+	}
+
+	var vatReg, fyStartMonth int
+	var vatPeriod string
+	var onboardedAt sql.NullString
+	err := s.db.QueryRowContext(
+		ctx,
+		`SELECT name, business_id, vat_registered, vat_period, fy_start_month, onboarded_at FROM company WHERE id = 1`,
+	).Scan(&view.CompanyName, &view.BusinessID, &vatReg, &vatPeriod, &fyStartMonth, &onboardedAt)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		slog.Error("load company for dashboard", "error", err)
+		view.ErrorMsg = i18n.T(lang, "err.internal")
+	}
+
+	view.VATRegistered = vatReg == 1
+	switch vatPeriod {
+	case "quarterly":
+		view.VATPeriodKey = "setup.vat_period_quarterly"
+	case "annual":
+		view.VATPeriodKey = "setup.vat_period_annual"
+	default:
+		vatPeriod = "monthly"
+		view.VATPeriodKey = "setup.vat_period_monthly"
+	}
+	if fyStartMonth < 1 || fyStartMonth > 12 {
+		fyStartMonth = 1
+	}
+
+	// Financial year bounds for YTD KPIs.
+	fyStartYear := now.Year()
+	if int(now.Month()) < fyStartMonth {
+		fyStartYear--
+	}
+	fyStart, fyEnd := tax.FinancialYearBounds(fyStartYear, fyStartMonth)
+	fyStartStr := fyStart.Format("2006-01-02")
+	fyEndStr := fyEnd.Format("2006-01-02")
+
+	_ = s.db.QueryRowContext(
+		ctx,
+		`SELECT COALESCE(SUM(p.debit_cents - p.credit_cents), 0)
+		 FROM postings p JOIN accounts a ON a.id = p.account_id WHERE a.code = '1910'`,
+	).Scan(&view.CashCents)
+
+	_ = s.db.QueryRowContext(
+		ctx,
+		`SELECT COALESCE(SUM(p.credit_cents - p.debit_cents), 0)
+		 FROM postings p
+		 JOIN accounts a ON a.id = p.account_id
+		 JOIN journal_entries j ON j.id = p.entry_id
+		 WHERE a.type = 'income' AND j.date >= ? AND j.date <= ?`,
+		fyStartStr, fyEndStr,
+	).Scan(&view.RevenueCents)
+
+	_ = s.db.QueryRowContext(
+		ctx,
+		`SELECT COALESCE(SUM(p.debit_cents - p.credit_cents), 0)
+		 FROM postings p
+		 JOIN accounts a ON a.id = p.account_id
+		 JOIN journal_entries j ON j.id = p.entry_id
+		 WHERE a.type = 'expense' AND j.date >= ? AND j.date <= ?`,
+		fyStartStr, fyEndStr,
+	).Scan(&view.ExpensesCents)
+
+	view.ProfitCents = view.RevenueCents - view.ExpensesCents
+
+	// Current VAT period KPI (skipped if not VAT-registered).
+	if view.VATRegistered {
+		if curPeriod, pErr := vat.PeriodForDate(vatPeriod, now); pErr == nil {
+			if sum, cErr := vat.ComputeReturn(ctx, s.db, curPeriod, now); cErr == nil {
+				view.VATCents = sum.NetPayableCents
+				view.VATPeriodCode = curPeriod.Code
+				view.VATDueDate = curPeriod.DueDate
+			}
+		}
+	}
+
+	// Checklist progress.
+	var customerCount, salesCount, purchaseCount, voucherCount, vatFiledCount int
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM contacts WHERE type = 'customer'`).Scan(&customerCount)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sales_invoices WHERE status != 'draft'`).Scan(&salesCount)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM purchase_invoices`).Scan(&purchaseCount)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM vouchers`).Scan(&voucherCount)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM period_locks WHERE kind = 'vat'`).Scan(&vatFiledCount)
+
+	view.Checklist = []checklistItem{
+		{LabelKey: "dashboard.step_company", Href: "/accounts", Done: onboardedAt.Valid && onboardedAt.String != ""},
+		{LabelKey: "dashboard.step_customer", Href: "/contacts", Done: customerCount > 0},
+		{LabelKey: "dashboard.step_sales", Href: "/sales/new", Done: salesCount > 0},
+		{LabelKey: "dashboard.step_purchase", Href: "/purchases/new", Done: purchaseCount > 0},
+		{LabelKey: "dashboard.step_receipt", Href: "/purchases", Done: voucherCount > 0},
+		{LabelKey: "dashboard.step_vat", Href: "/vat", Done: vatFiledCount > 0},
+	}
+	view.TotalCount = len(view.Checklist)
+	for _, item := range view.Checklist {
+		if item.Done {
+			view.DoneCount++
+		}
+	}
+
+	// Sync & load persisted deadlines for countdown and Needs Attention.
+	todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	if synced, syncErr := tax.SyncDeadlines(ctx, s.db, now); syncErr == nil {
+		for _, d := range synced {
+			if d.Status != "open" {
+				continue
+			}
+			dueT, _ := time.Parse("2006-01-02", d.DueDate)
+			daysLeft := int(dueT.Sub(todayMidnight).Hours() / 24)
+			isOverdue := d.DueDate < todayStr
+
+			if d.Kind == "vat" {
+				if p, pErr := vat.ParsePeriod(d.Period); pErr == nil && p.EndDate < todayStr {
+					view.Attention = append(view.Attention, attentionItem{
+						TextKey: "dashboard.att_vat_unfiled",
+						Arg1:    d.Period,
+						Arg2:    d.DueDate,
+						Href:    "/vat/" + d.Period,
+						IsError: isOverdue,
+					})
+				}
+			} else if isOverdue {
+				view.Attention = append(view.Attention, attentionItem{
+					TextKey: "dashboard.att_deadline_overdue",
+					Arg1:    d.Period,
+					Arg2:    d.DueDate,
+					Href:    "/deadlines",
+					IsError: true,
+				})
+			}
+
+			if len(view.Deadlines) < 5 && (isOverdue || daysLeft <= 365) {
+				kindKey, arg := dashboardDeadlineLabel(d)
+				view.Deadlines = append(view.Deadlines, dashboardDeadline{
+					KindKey:   kindKey,
+					Arg:       arg,
+					DueDate:   d.DueDate,
+					DaysLeft:  daysLeft,
+					IsOverdue: isOverdue,
+					Href:      deadlineHref(d.Kind, d.Period),
+				})
+			}
+		}
+	} else {
+		slog.Error("sync deadlines for dashboard", "error", syncErr)
+	}
+
+	view.Guides = []helpArticleMeta{
+		helpArticlesOrder[0], // start-here-for-founders
+		helpArticlesOrder[3], // vat-basics
+		helpArticlesOrder[4], // reverse-charge
+	}
+
+	// Needs attention: overdue sales, overdue purchases, missing receipts, statutory thresholds.
+	view.Attention = append(view.Attention, s.queryAttentionRows(
+		ctx,
+		`SELECT id, COALESCE(number, ''), due_date FROM sales_invoices WHERE status = 'sent' AND due_date < ? ORDER BY due_date ASC LIMIT 5`,
+		[]any{todayStr},
+		"dashboard.att_sales_overdue",
+		"/sales/",
+		true,
+	)...)
+	view.Attention = append(view.Attention, s.queryAttentionRows(
+		ctx,
+		`SELECT id, supplier_name, due_date FROM purchase_invoices WHERE status = 'unpaid' AND due_date < ? ORDER BY due_date ASC LIMIT 5`,
+		[]any{todayStr},
+		"dashboard.att_purchase_overdue",
+		"/purchases/",
+		true,
+	)...)
+	view.Attention = append(view.Attention, s.queryAttentionRows(
+		ctx,
+		`SELECT id, supplier_name, date FROM purchase_invoices WHERE status != 'reversed' AND voucher_id IS NULL ORDER BY date DESC LIMIT 5`,
+		nil,
+		"dashboard.att_missing_receipt",
+		"/purchases/",
+		false,
+	)...)
+
+	var unmatchedBankCount int
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM bank_transactions WHERE matched_type = ''`).Scan(&unmatchedBankCount)
+	if unmatchedBankCount > 0 {
+		view.Attention = append(view.Attention, attentionItem{
+			TextKey: "dashboard.att_unmatched_bank",
+			Arg1:    int64Str(int64(unmatchedBankCount)),
+			Href:    "/bank",
+			IsError: false,
+		})
+	}
+
+	rates := tax.CurrentRates(now)
+	if !view.VATRegistered && view.RevenueCents >= (rates.VATRegistrationTurnover*80)/100 {
+		view.Attention = append(view.Attention, attentionItem{
+			TextKey: "dashboard.att_vat_threshold",
+			Href:    "/vat",
+			IsError: view.RevenueCents >= rates.VATRegistrationTurnover,
+		})
+	}
+	if view.RevenueCents >= (rates.AuditTurnoverLimit*80)/100 {
+		view.Attention = append(view.Attention, attentionItem{
+			TextKey: "dashboard.att_audit_threshold",
+			Href:    "/journal",
+		})
+	}
+
+	s.render(w, r, http.StatusOK, "dashboard.html", view)
+}
+
+func (s *Server) queryAttentionRows(ctx context.Context, query string, args []any, textKey, hrefPrefix string, isError bool) []attentionItem {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		slog.Error("query attention items", "key", textKey, "error", err)
+		return nil
+	}
+	defer rows.Close()
+
+	var out []attentionItem
+	for rows.Next() {
+		var id int64
+		var arg1, arg2 string
+		if scanErr := rows.Scan(&id, &arg1, &arg2); scanErr != nil {
+			slog.Error("scan attention item", "key", textKey, "error", scanErr)
+			continue
+		}
+		out = append(out, attentionItem{
+			TextKey: textKey,
+			Arg1:    arg1,
+			Arg2:    arg2,
+			Href:    hrefPrefix + int64Str(id),
+			IsError: isError,
+		})
+	}
+	if rowErr := rows.Err(); rowErr != nil {
+		slog.Error("iterate attention items", "key", textKey, "error", rowErr)
+	}
+	return out
+}
+
+func dashboardDeadlineLabel(d tax.Deadline) (string, string) {
+	switch d.Kind {
+	case "vat":
+		return "dashboard.deadline_vat", d.Period
+	case "6b":
+		return "dashboard.deadline_6b_fy", d.Period
+	case "prh":
+		return "dashboard.deadline_prh_fy", d.Period
+	case "eu_sales":
+		return "dashboard.deadline_eu_sales", d.Period
+	default:
+		return "dashboard.deadline_vat", d.Period
+	}
+}

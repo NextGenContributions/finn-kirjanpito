@@ -1,0 +1,59 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "settings.backup_title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "settings.backup_subtitle"}}</p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-primary btn-sm" href="/settings/backup/download">{{T .Lang "settings.backup_download_btn"}}</a>
+      <form method="post" action="/settings/backup/run" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-ghost btn-sm">{{T .Lang "settings.backup_run_btn"}}</button>
+      </form>
+    </div>
+  </div>
+
+  <nav class="subnav" aria-label="{{T .Lang "settings.title"}}">
+    <a href="/settings" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_general"}}</a>
+    <a href="/settings/locks" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_locks"}}</a>
+    <a href="/settings/retention" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_retention"}}</a>
+    <a href="/settings/backup" class="btn btn-sm btn-primary">{{T .Lang "settings.tab_backup"}}</a>
+    <a href="/settings/audit" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_audit"}}</a>
+  </nav>
+
+  {{if .SuccessMsg}}
+  <div class="alert alert-success" role="status">{{.SuccessMsg}}</div>
+  {{end}}
+
+  <section class="card stack-md">
+    <p class="why-box">{{T .Lang "settings.backup_why"}}</p>
+    <p class="muted-note">{{T .Lang "settings.backup_dir_note" .BackupsDir}}</p>
+
+    {{if .Backups}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "bank.import_file"}}</th>
+            <th class="num">{{T .Lang "settings.backup_size"}}</th>
+            <th>{{T .Lang "settings.backup_created"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Backups}}
+          <tr>
+            <td><code>{{.Name}}</code></td>
+            <td class="num">{{.Size}} B</td>
+            <td>{{.ModTime.Format "2006-01-02 15:04:05 UTC"}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "settings.backup_empty"}}</p>
+    {{end}}
+  </section>
+</section>
+{{end}}

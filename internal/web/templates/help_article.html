@@ -1,0 +1,30 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <p class="muted-note"><a href="/help">{{T .Lang "help.title"}}</a></p>
+      <h1 class="page-title">{{T .Lang .Article.TitleKey}}</h1>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="/help">{{T .Lang "common.back"}}</a>
+  </div>
+
+  <div class="help-layout">
+    <article class="card markdown-body">
+      {{.BodyHTML}}
+    </article>
+
+    <aside class="card stack-sm">
+      <h2 class="section-title">{{T .Lang "help.all_articles"}}</h2>
+      <ul class="help-nav-list">
+        {{range .Articles}}
+        <li>
+          <a href="/help/{{.Slug}}" class="help-nav-link{{if eq .Slug $.Article.Slug}} is-active{{end}}">
+            {{T $.Lang .TitleKey}}
+          </a>
+        </li>
+        {{end}}
+      </ul>
+    </aside>
+  </div>
+</section>
+{{end}}

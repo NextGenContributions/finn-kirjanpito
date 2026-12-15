@@ -1,0 +1,64 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "settings.audit_title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "settings.audit_subtitle"}}</p>
+    </div>
+    <span class="pill">{{T .Lang "settings.audit_count" .TotalCount}}</span>
+  </div>
+
+  <nav class="subnav" aria-label="{{T .Lang "settings.title"}}">
+    <a href="/settings" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_general"}}</a>
+    <a href="/settings/locks" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_locks"}}</a>
+    <a href="/settings/retention" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_retention"}}</a>
+    <a href="/settings/backup" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_backup"}}</a>
+    <a href="/settings/audit" class="btn btn-sm btn-primary">{{T .Lang "settings.tab_audit"}}</a>
+  </nav>
+
+  <section class="card stack-md">
+    {{if .Entries}}
+    <div class="table-wrap">
+      <table class="data-table table-compact">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>{{T .Lang "settings.audit_at"}}</th>
+            <th>{{T .Lang "settings.audit_user"}}</th>
+            <th>{{T .Lang "settings.audit_action"}}</th>
+            <th>{{T .Lang "settings.audit_entity"}}</th>
+            <th>{{T .Lang "settings.audit_detail"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Entries}}
+          <tr>
+            <td>{{.ID}}</td>
+            <td>{{.At}}</td>
+            <td>{{if .UserEmail}}{{.UserEmail}}{{else}}—{{end}}</td>
+            <td><code>{{.Action}}</code></td>
+            <td>{{.Entity}}{{if .EntityID}} #{{DerefInt64 .EntityID}}{{end}}</td>
+            <td>{{.Detail}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="page-head-row">
+      <span class="muted-note">{{T .Lang "settings.audit_page" .Page .TotalPages}}</span>
+      <div class="btn-group">
+        {{if .HasPrev}}
+        <a class="btn btn-ghost btn-sm" href="/settings/audit?page={{.PrevPage}}">{{T .Lang "settings.audit_prev"}}</a>
+        {{end}}
+        {{if .HasNext}}
+        <a class="btn btn-ghost btn-sm" href="/settings/audit?page={{.NextPage}}">{{T .Lang "settings.audit_next"}}</a>
+        {{end}}
+      </div>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "settings.audit_empty"}}</p>
+    {{end}}
+  </section>
+</section>
+{{end}}

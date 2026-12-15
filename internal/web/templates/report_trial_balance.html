@@ -1,0 +1,83 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row no-print">
+    <div>
+      <h1 class="page-title">{{T .Lang "reports.tb_title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "reports.subtitle"}}</p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/reports/trial-balance?as_of={{.AsOf}}&format=csv">{{T .Lang "common.export_csv"}}</a>
+      <button type="button" class="btn btn-primary btn-sm" data-print-btn>{{T .Lang "common.print"}}</button>
+    </div>
+  </div>
+
+  <div class="btn-group no-print">
+    <a class="btn btn-sm btn-primary" href="/reports/trial-balance">{{T .Lang "reports.nav_tb"}}</a>
+    <a class="btn btn-sm btn-ghost" href="/reports/income-statement">{{T .Lang "reports.nav_is"}}</a>
+    <a class="btn btn-sm btn-ghost" href="/reports/balance-sheet">{{T .Lang "reports.nav_bs"}}</a>
+    <a class="btn btn-sm btn-ghost" href="/reports/monthly-pl">{{T .Lang "reports.nav_monthly"}}</a>
+  </div>
+
+  <section class="card no-print">
+    <form method="get" action="/reports/trial-balance" class="form-inline">
+      <div class="field">
+        <label for="tb-as-of">{{T .Lang "reports.as_of"}}</label>
+        <input id="tb-as-of" type="date" name="as_of" value="{{.AsOf}}">
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "common.filter"}}</button>
+      <a class="btn btn-ghost btn-sm" href="/reports/trial-balance">{{T .Lang "common.reset"}}</a>
+    </form>
+  </section>
+
+  <article class="print-sheet stack-md">
+    <header class="print-header">
+      <div>
+        <h2 class="section-title">{{.Company.Name}} ({{.Company.BusinessID}})</h2>
+        <p class="page-subtitle">{{T .Lang "reports.tb_title"}}{{if .AsOf}} · {{T .Lang "reports.as_of"}} {{.AsOf}}{{end}}</p>
+      </div>
+      <div>
+        {{if .Report.Balanced}}
+        <span class="badge badge-success">{{T .Lang "journal.tb_balanced"}}</span>
+        {{else}}
+        <span class="badge badge-danger">{{T .Lang "journal.balance_bad"}}</span>
+        {{end}}
+      </div>
+    </header>
+
+    {{if .Report.Rows}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "accounts.code"}}</th>
+            <th>{{T .Lang "common.account"}}</th>
+            <th class="num">{{T .Lang "common.debit"}}</th>
+            <th class="num">{{T .Lang "common.credit"}}</th>
+            <th class="num">{{T .Lang "accounts.balance"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Report.Rows}}
+          <tr>
+            <td><strong>{{.Code}}</strong></td>
+            <td><a href="/journal?account={{.AccountID}}">{{.Name $.Lang}}</a></td>
+            <td class="num">{{FormatEUR .DebitCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .CreditCents $.Lang}}</td>
+            <td class="num"><a href="/journal?account={{.AccountID}}">{{FormatEUR .BalanceCents $.Lang}}</a></td>
+          </tr>
+          {{end}}
+          <tr class="row-total">
+            <td colspan="2">{{T .Lang "reports.total"}}</td>
+            <td class="num">{{FormatEUR .Report.TotalDebitCents .Lang}}</td>
+            <td class="num">{{FormatEUR .Report.TotalCreditCents .Lang}}</td>
+            <td class="num">{{FormatEUR .Report.NetSumCents .Lang}}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "reports.empty"}}</p>
+    {{end}}
+  </article>
+</section>
+{{end}}

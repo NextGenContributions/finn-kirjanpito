@@ -1,0 +1,168 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "bank.title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "bank.subtitle"}}</p>
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <article class="card kpi-card">
+      <h2 class="kpi-label">{{T .Lang "bank.ledger_balance"}}</h2>
+      <p class="kpi-value">{{FormatEUR .Reconcile.Ledger1910Cents .Lang}}</p>
+    </article>
+    <article class="card kpi-card">
+      <h2 class="kpi-label">{{T .Lang "bank.statement_closing"}}</h2>
+      <p class="kpi-value">
+        {{if .Reconcile.StatementClosingCents}}
+          {{FormatEUR (DerefInt64 .Reconcile.StatementClosingCents) .Lang}}
+        {{else}}
+          —
+        {{end}}
+      </p>
+      {{if .Reconcile.LatestImport}}
+      <p class="field-hint">{{.Reconcile.LatestImport.Filename}}</p>
+      {{end}}
+    </article>
+  </div>
+
+  {{if .Reconcile.Mismatch}}
+  <div class="alert alert-warn" role="alert">
+    <strong>{{T .Lang "bank.mismatch_title"}}:</strong>
+    {{T .Lang "bank.mismatch_msg" (FormatEUR .Reconcile.Ledger1910Cents .Lang) (FormatEUR (DerefInt64 .Reconcile.StatementClosingCents) .Lang) (FormatEUR .Reconcile.DiffCents .Lang)}}
+  </div>
+  {{else if .Reconcile.StatementClosingCents}}
+  <div class="alert alert-success">
+    {{T .Lang "bank.balance_ok"}}
+  </div>
+  {{end}}
+
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "bank.upload_title"}}</h2>
+    <p class="why-box">{{T .Lang "bank.why_csv"}}</p>
+    <form method="post" action="/bank/preview" enctype="multipart/form-data" class="form-inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field">
+        <label for="bank-csv-file">{{T .Lang "bank.csv_file"}}</label>
+        <input id="bank-csv-file" type="file" name="csv_file" accept=".csv,text/csv" required>
+      </div>
+      <button type="submit" class="btn btn-primary">{{T .Lang "bank.preview_btn"}}</button>
+    </form>
+  </section>
+
+  <div class="btn-group">
+    <a class="btn btn-sm {{if eq .StatusFilter "unmatched"}}btn-primary{{else}}btn-ghost{{end}}" href="/bank?status=unmatched">{{T .Lang "bank.filter_unmatched"}}</a>
+    <a class="btn btn-sm {{if eq .StatusFilter "matched"}}btn-primary{{else}}btn-ghost{{end}}" href="/bank?status=matched">{{T .Lang "bank.filter_matched"}}</a>
+    <a class="btn btn-sm {{if eq .StatusFilter "all"}}btn-primary{{else}}btn-ghost{{end}}" href="/bank?status=all">{{T .Lang "common.all"}}</a>
+  </div>
+
+  <section class="card">
+    {{if .Transactions}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "common.date"}}</th>
+            <th>{{T .Lang "common.description"}}</th>
+            <th class="num">{{T .Lang "common.amount"}}</th>
+            <th>{{T .Lang "common.status"}}</th>
+            <th>{{T .Lang "bank.reconcile_actions"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Transactions}}
+          {{$txn := .}}
+          <tr>
+            <td>{{$txn.Date}}</td>
+            <td>
+              <div><strong>{{$txn.Description}}</strong></div>
+              {{if $txn.Reference}}<div class="field-hint">{{T $.Lang "bank.reference"}}: {{$txn.Reference}}</div>{{end}}
+            </td>
+            <td class="num"><strong>{{FormatEUR $txn.AmountCents $.Lang}}</strong></td>
+            <td>
+              {{if eq $txn.MatchedType ""}}
+                <span class="badge badge-warn">{{T $.Lang "bank.status_unmatched"}}</span>
+              {{else if eq $txn.MatchedType "ignored"}}
+                <span class="badge badge-muted">{{T $.Lang "bank.status_ignored"}}</span>
+              {{else}}
+                <span class="badge badge-success">{{T $.Lang "bank.status_matched"}}</span>
+                {{if $txn.JournalEntryID}}
+                <div><a href="/journal/{{DerefInt64 $txn.JournalEntryID}}">#{{DerefInt64 $txn.JournalEntryID}}</a></div>
+                {{end}}
+              {{end}}
+            </td>
+            <td>
+              {{if eq $txn.MatchedType ""}}
+              <div class="stack-sm">
+                {{range $txn.Suggestions}}
+                <form method="post" action="/bank/{{$txn.ID}}/match-invoice" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <input type="hidden" name="kind" value="{{.Kind}}">
+                  <input type="hidden" name="invoice_id" value="{{.ID}}">
+                  <button type="submit" class="btn btn-primary btn-sm">{{T $.Lang "bank.match_invoice_btn"}}: {{.Label}}</button>
+                </form>
+                {{end}}
+
+                <form method="post" action="/bank/{{$txn.ID}}/create-entry" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <select name="account_id" aria-label="{{T $.Lang "common.account"}}" class="compact-input">
+                    {{range $.Accounts}}
+                    <option value="{{.ID}}">{{.Code}} — {{.Name $.Lang}}</option>
+                    {{end}}
+                  </select>
+                  <input type="text" name="description" class="compact-input" value="{{$txn.Description}}" placeholder="{{T $.Lang "common.description"}}" aria-label="{{T $.Lang "common.description"}}">
+                  <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "bank.create_entry_btn"}}</button>
+                </form>
+
+                <form method="post" action="/bank/{{$txn.ID}}/ignore" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <input type="text" name="reason" class="compact-input" placeholder="{{T $.Lang "bank.ignore_reason_placeholder"}}" aria-label="{{T $.Lang "bank.ignore_reason_placeholder"}}" required>
+                  <button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "bank.ignore_btn"}}</button>
+                </form>
+              </div>
+              {{else}}
+              <span class="muted-note">—</span>
+              {{end}}
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "bank.empty"}}</p>
+    {{end}}
+  </section>
+
+  {{if .Imports}}
+  <section class="card stack-sm">
+    <h2 class="section-title">{{T .Lang "bank.recent_imports"}}</h2>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "bank.import_file"}}</th>
+            <th class="num">{{T .Lang "bank.import_rows"}}</th>
+            <th class="num">{{T .Lang "bank.statement_closing"}}</th>
+            <th>{{T .Lang "common.date"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Imports}}
+          <tr>
+            <td>{{.Filename}}</td>
+            <td class="num">{{.RowCount}}</td>
+            <td class="num">
+              {{if .StatementClosingCents}}{{FormatEUR (DerefInt64 .StatementClosingCents) $.Lang}}{{else}}—{{end}}
+            </td>
+            <td>{{.ImportedAt}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
+</section>
+{{end}}

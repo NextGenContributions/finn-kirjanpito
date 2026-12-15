@@ -1,0 +1,212 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">
+        {{T .Lang "sales.detail_title"}}
+        {{if .Invoice.Number}}#{{.Invoice.Number}}{{else}}({{T .Lang "sales.draft_badge"}}){{end}}
+      </h1>
+      <p class="page-subtitle">
+        <span>{{.Invoice.CustomerName}}</span>
+        <span aria-hidden="true">·</span>
+        <span>{{.Invoice.Date}}</span>
+        <span aria-hidden="true">·</span>
+        {{if eq .Invoice.Status "paid"}}<span class="badge badge-success">{{T .Lang "sales.status_paid"}}</span>
+        {{else if eq .Invoice.Status "sent"}}<span class="badge badge-warn">{{T .Lang "sales.status_sent"}}</span>
+        {{else if eq .Invoice.Status "credited"}}<span class="badge badge-danger">{{T .Lang "sales.status_credited"}}</span>
+        {{else}}<span class="badge">{{T .Lang "sales.status_draft"}}</span>{{end}}
+      </p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/sales">{{T .Lang "common.back"}}</a>
+      {{if ne .Invoice.Status "draft"}}
+      <a class="btn btn-ghost btn-sm" href="/sales/{{.Invoice.ID}}/print">{{T .Lang "common.print"}}</a>
+      {{end}}
+      {{if .Invoice.JournalEntryID}}
+      <a class="btn btn-ghost btn-sm" href="/journal/{{DerefInt64 .Invoice.JournalEntryID}}">{{T .Lang "sales.ledger_link"}}</a>
+      {{end}}
+    </div>
+  </div>
+
+  {{if eq .Invoice.Status "draft"}}
+  <section class="card">
+    <div class="card-head">
+      <h2 class="section-title">{{T .Lang "sales.update_draft"}}</h2>
+      <form method="post" action="/sales/{{.Invoice.ID}}/finalise">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-primary">{{T .Lang "sales.finalise"}}</button>
+      </form>
+    </div>
+    <form method="post" action="/sales/{{.Invoice.ID}}" class="stack-md" data-invoice-form="sales" data-vat-registered="{{if .DraftForm.VATRegistered}}1{{else}}0{{end}}">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="sd-contact">{{T .Lang "sales.select_customer"}}</label>
+          <select id="sd-contact" name="contact_id" data-contact-select>
+            <option value="">{{T .Lang "common.none"}}</option>
+            {{range .Customers}}
+            <option value="{{.ID}}" data-name="{{.Name}}"{{if eq $.DraftForm.ContactID .ID}} selected{{end}}>{{.Name}}</option>
+            {{end}}
+          </select>
+        </div>
+        <div class="field">
+          <label for="sd-cname">{{T .Lang "sales.customer_name"}}</label>
+          <input id="sd-cname" type="text" name="customer_name" value="{{.DraftForm.CustomerName}}" data-contact-name required>
+        </div>
+        <div class="field">
+          <label for="sd-date">{{T .Lang "common.date"}}</label>
+          <input id="sd-date" type="date" name="date" value="{{.DraftForm.Date}}" required>
+        </div>
+        <div class="field">
+          <label for="sd-due">{{T .Lang "common.due_date"}}</label>
+          <input id="sd-due" type="date" name="due_date" value="{{.DraftForm.DueDate}}" required>
+        </div>
+        <div class="field field-full">
+          <label for="sd-treat">{{T .Lang "sales.vat_treatment"}}</label>
+          <select id="sd-treat" name="vat_treatment" data-vat-treatment>
+            <option value="domestic"{{if eq .DraftForm.VATTreatment "domestic"}} selected{{end}}>{{T .Lang "sales.treat_domestic"}}</option>
+            <option value="eu_b2b"{{if eq .DraftForm.VATTreatment "eu_b2b"}} selected{{end}}>{{T .Lang "sales.treat_eu_b2b"}}</option>
+            <option value="exempt"{{if eq .DraftForm.VATTreatment "exempt"}} selected{{end}}>{{T .Lang "sales.treat_exempt"}}</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>{{T .Lang "common.description"}}</th>
+              <th>{{T .Lang "common.qty"}}</th>
+              <th>{{T .Lang "common.unit_price"}}</th>
+              <th>{{T .Lang "common.vat_rate"}}</th>
+              <th class="num">{{T .Lang "common.net"}}</th>
+              <th class="num">{{T .Lang "common.vat"}}</th>
+              <th class="num">{{T .Lang "common.gross"}}</th>
+              <th>{{T .Lang "common.actions"}}</th>
+            </tr>
+          </thead>
+          <tbody data-lines-body>
+            {{range .DraftForm.Lines}}
+            <tr data-line-row>
+              <td><input type="text" name="line_description" value="{{.Description}}" required></td>
+              <td><input type="text" name="line_qty" value="{{.Qty}}" data-line-qty required></td>
+              <td><input type="text" name="line_unit_price" value="{{.UnitPrice}}" data-line-price required></td>
+              <td>
+                <select name="line_vat_rate_bp" data-line-rate>
+                  {{$lineRate := .VATRateBP}}
+                  {{range $.VATRates}}
+                  <option value="{{.BasisPoints}}"{{if eq $lineRate .BasisPoints}} selected{{end}}>{{FormatVATRate .BasisPoints $.Lang}}</option>
+                  {{end}}
+                </select>
+              </td>
+              <td class="num" data-line-net>{{FormatEUR 0 $.Lang}}</td>
+              <td class="num" data-line-vat>{{FormatEUR 0 $.Lang}}</td>
+              <td class="num" data-line-gross>{{FormatEUR 0 $.Lang}}</td>
+              <td><button type="button" class="btn btn-ghost btn-sm" data-remove-line>{{T $.Lang "common.remove"}}</button></td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="btn-group">
+        <button type="button" class="btn btn-ghost btn-sm" data-add-line>{{T .Lang "common.add_line"}}</button>
+      </div>
+
+      <div class="totals-bar">
+        <div class="totals-item"><span class="totals-label">{{T .Lang "common.net"}}</span><span class="totals-val" data-total-net>{{FormatEUR .Invoice.TotalNetCents .Lang}}</span></div>
+        <div class="totals-item"><span class="totals-label">{{T .Lang "common.vat"}}</span><span class="totals-val" data-total-vat>{{FormatEUR .Invoice.TotalVATCents .Lang}}</span></div>
+        <div class="totals-item"><span class="totals-label">{{T .Lang "common.gross"}}</span><span class="totals-val" data-total-gross>{{FormatEUR .Invoice.TotalGrossCents .Lang}}</span></div>
+      </div>
+
+      <div class="field">
+        <label for="sd-notes">{{T .Lang "common.notes"}}</label>
+        <textarea id="sd-notes" name="notes">{{.DraftForm.Notes}}</textarea>
+      </div>
+
+      <div class="form-actions">
+        <button type="submit" class="btn btn-ghost">{{T .Lang "sales.update_draft"}}</button>
+      </div>
+    </form>
+  </section>
+  {{else}}
+  <section class="card stack-md">
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "common.description"}}</th>
+            <th class="num">{{T .Lang "common.qty"}}</th>
+            <th class="num">{{T .Lang "common.unit_price"}}</th>
+            <th class="num">{{T .Lang "common.vat_rate"}}</th>
+            <th class="num">{{T .Lang "common.net"}}</th>
+            <th class="num">{{T .Lang "common.vat"}}</th>
+            <th class="num">{{T .Lang "common.gross"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Invoice.Lines}}
+          <tr>
+            <td>{{.Description}}</td>
+            <td class="num">{{FormatQty .QtyMilli $.Lang}}</td>
+            <td class="num">{{FormatEUR .UnitPriceCents $.Lang}}</td>
+            <td class="num">{{FormatVATRate .VATRateBP $.Lang}}</td>
+            <td class="num">{{FormatEUR .NetCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .VATCents $.Lang}}</td>
+            <td class="num"><strong>{{FormatEUR .GrossCents $.Lang}}</strong></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="totals-bar">
+      <div class="totals-item"><span class="totals-label">{{T .Lang "common.net"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalNetCents .Lang}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T .Lang "common.vat"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalVATCents .Lang}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T .Lang "common.gross"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalGrossCents .Lang}}</span></div>
+    </div>
+
+    {{if .Invoice.Notes}}
+    <p class="why-box">{{.Invoice.Notes}}</p>
+    {{end}}
+  </section>
+
+  {{if eq .Invoice.Status "sent"}}
+  <div class="two-col">
+    <section class="card">
+      <h2 class="section-title">{{T .Lang "sales.mark_paid"}}</h2>
+      <form method="post" action="/sales/{{.Invoice.ID}}/pay" class="form-inline">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="field">
+          <label for="sp-date">{{T .Lang "sales.pay_date"}}</label>
+          <input id="sp-date" type="date" name="pay_date" value="{{.Today}}" required>
+        </div>
+        <button type="submit" class="btn btn-primary">{{T .Lang "sales.mark_paid"}}</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2 class="section-title">{{T .Lang "sales.credit"}}</h2>
+      <form method="post" action="/sales/{{.Invoice.ID}}/credit" class="stack-md">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="form-grid">
+          <div class="field">
+            <label for="sc-date">{{T .Lang "common.date"}}</label>
+            <input id="sc-date" type="date" name="credit_date" value="{{.Today}}" required>
+          </div>
+          <div class="field">
+            <label for="sc-reason">{{T .Lang "sales.credit_reason"}}</label>
+            <input id="sc-reason" type="text" name="reason">
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-danger">{{T .Lang "sales.credit"}}</button>
+        </div>
+      </form>
+    </section>
+  </div>
+  {{end}}
+  {{end}}
+</section>
+{{end}}

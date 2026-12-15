@@ -1,0 +1,139 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">
+        {{T .Lang "purchases.new"}}
+        <a class="help-q" href="/help/receipts-and-retention" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+      </h1>
+      <p class="page-subtitle">{{T .Lang "purchases.subtitle"}}</p>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="/purchases">{{T .Lang "common.back"}}</a>
+  </div>
+
+  <section class="card">
+    <p class="why-box">{{T .Lang "purchases.why"}}</p>
+    <form method="post" action="/purchases" enctype="multipart/form-data" class="stack-md" data-invoice-form="purchase" data-vat-registered="{{if .VATRegistered}}1{{else}}0{{end}}">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="p-contact">{{T .Lang "purchases.select_supplier"}}</label>
+          <select id="p-contact" name="contact_id" data-contact-select>
+            <option value="">{{T .Lang "common.none"}}</option>
+            {{range .Suppliers}}
+            <option value="{{.ID}}" data-name="{{.Name}}"{{if eq $.ContactID .ID}} selected{{end}}>{{.Name}}</option>
+            {{end}}
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="p-sname">{{T .Lang "purchases.supplier_name"}}</label>
+          <input id="p-sname" type="text" name="supplier_name" value="{{.SupplierName}}" data-contact-name required>
+        </div>
+
+        <div class="field">
+          <label for="p-ref">{{T .Lang "purchases.invoice_ref"}}</label>
+          <input id="p-ref" type="text" name="invoice_ref" value="{{.InvoiceRef}}">
+        </div>
+
+        <div class="field">
+          <label for="p-treat">
+            {{T .Lang "purchases.vat_treatment"}}
+            <a class="help-q" href="/help/reverse-charge" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+          </label>
+          <select id="p-treat" name="vat_treatment" data-vat-treatment>
+            <option value="domestic"{{if eq .VATTreatment "domestic"}} selected{{end}}>{{T .Lang "purchases.treat_domestic"}}</option>
+            <option value="reverse_charge"{{if eq .VATTreatment "reverse_charge"}} selected{{end}}>{{T .Lang "purchases.treat_rc"}}</option>
+            <option value="eu_b2b"{{if eq .VATTreatment "eu_b2b"}} selected{{end}}>{{T .Lang "purchases.treat_eu_b2b"}}</option>
+            <option value="exempt"{{if eq .VATTreatment "exempt"}} selected{{end}}>{{T .Lang "purchases.treat_exempt"}}</option>
+          </select>
+          <span class="field-hint">{{T .Lang "purchases.treat_why"}}</span>
+        </div>
+
+        <div class="field">
+          <label for="p-date">{{T .Lang "common.date"}}</label>
+          <input id="p-date" type="date" name="date" value="{{.Date}}" required>
+        </div>
+
+        <div class="field">
+          <label for="p-due">{{T .Lang "common.due_date"}}</label>
+          <input id="p-due" type="date" name="due_date" value="{{.DueDate}}" required>
+        </div>
+      </div>
+
+      <p class="alert alert-warn is-hidden" data-rc-hint>{{T .Lang "purchases.rc_hint"}}</p>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>{{T .Lang "common.description"}}</th>
+              <th>{{T .Lang "common.account"}}</th>
+              <th>{{T .Lang "common.qty"}}</th>
+              <th>{{T .Lang "common.unit_price"}}</th>
+              <th>
+                {{T .Lang "common.vat_rate"}}
+                <a class="help-q" href="/help/vat-basics" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+              </th>
+              <th class="num">{{T .Lang "common.net"}}</th>
+              <th class="num">{{T .Lang "common.vat"}}</th>
+              <th class="num">{{T .Lang "common.gross"}}</th>
+              <th>{{T .Lang "common.actions"}}</th>
+            </tr>
+          </thead>
+          <tbody data-lines-body>
+            {{range .Lines}}
+            <tr data-line-row>
+              <td><input type="text" name="line_description" value="{{.Description}}" required></td>
+              <td>
+                <select name="line_account_id">
+                  {{$accID := .AccountID}}
+                  {{range $.ExpenseAccounts}}
+                  <option value="{{.ID}}"{{if eq $accID .ID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>
+                  {{end}}
+                </select>
+              </td>
+              <td><input type="text" name="line_qty" value="{{.Qty}}" data-line-qty required></td>
+              <td><input type="text" name="line_unit_price" value="{{.UnitPrice}}" data-line-price required></td>
+              <td>
+                <select name="line_vat_rate_bp" data-line-rate>
+                  {{$lineRate := .VATRateBP}}
+                  {{range $.VATRates}}
+                  <option value="{{.BasisPoints}}"{{if eq $lineRate .BasisPoints}} selected{{end}}>{{FormatVATRate .BasisPoints $.Lang}}</option>
+                  {{end}}
+                </select>
+              </td>
+              <td class="num" data-line-net>{{FormatEUR 0 $.Lang}}</td>
+              <td class="num" data-line-vat>{{FormatEUR 0 $.Lang}}</td>
+              <td class="num" data-line-gross>{{FormatEUR 0 $.Lang}}</td>
+              <td><button type="button" class="btn btn-ghost btn-sm" data-remove-line>{{T $.Lang "common.remove"}}</button></td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="btn-group">
+        <button type="button" class="btn btn-ghost btn-sm" data-add-line>{{T .Lang "common.add_line"}}</button>
+      </div>
+
+      <div class="totals-bar">
+        <div class="totals-item"><span class="totals-label">{{T .Lang "common.net"}}</span><span class="totals-val" data-total-net>{{FormatEUR 0 .Lang}}</span></div>
+        <div class="totals-item"><span class="totals-label">{{T .Lang "common.vat"}}</span><span class="totals-val" data-total-vat>{{FormatEUR 0 .Lang}}</span></div>
+        <div class="totals-item"><span class="totals-label">{{T .Lang "common.gross"}}</span><span class="totals-val" data-total-gross>{{FormatEUR 0 .Lang}}</span></div>
+      </div>
+
+      <div class="field">
+        <label for="p-receipt">{{T .Lang "purchases.receipt_upload"}}</label>
+        <input id="p-receipt" type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png">
+        <span class="field-hint">{{T .Lang "purchases.receipt_why"}}</span>
+      </div>
+
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">{{T .Lang "common.save"}}</button>
+      </div>
+    </form>
+  </section>
+</section>
+{{end}}

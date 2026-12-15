@@ -1,0 +1,69 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row no-print">
+    <div>
+      <h1 class="page-title">{{T .Lang "reports.is_title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "reports.subtitle"}}</p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/reports/income-statement?year={{.Year}}&format=csv">{{T .Lang "common.export_csv"}}</a>
+      <button type="button" class="btn btn-primary btn-sm" data-print-btn>{{T .Lang "common.print"}}</button>
+    </div>
+  </div>
+
+  <div class="btn-group no-print">
+    <a class="btn btn-sm btn-ghost" href="/reports/trial-balance">{{T .Lang "reports.nav_tb"}}</a>
+    <a class="btn btn-sm btn-primary" href="/reports/income-statement">{{T .Lang "reports.nav_is"}}</a>
+    <a class="btn btn-sm btn-ghost" href="/reports/balance-sheet">{{T .Lang "reports.nav_bs"}}</a>
+    <a class="btn btn-sm btn-ghost" href="/reports/monthly-pl">{{T .Lang "reports.nav_monthly"}}</a>
+  </div>
+
+  <section class="card no-print">
+    <form method="get" action="/reports/income-statement" class="form-inline">
+      <div class="field">
+        <label for="is-year">{{T .Lang "reports.fy_year"}}</label>
+        <select id="is-year" name="year">
+          {{range .Years}}
+          <option value="{{.}}"{{if eq . $.Year}} selected{{end}}>{{.}}</option>
+          {{end}}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "common.filter"}}</button>
+    </form>
+  </section>
+
+  <article class="print-sheet stack-md">
+    <header class="print-header">
+      <div>
+        <h2 class="section-title">{{.Company.Name}} ({{.Company.BusinessID}})</h2>
+        <p class="page-subtitle">Tuloslaskelma (PMA) / {{T .Lang "reports.is_title"}} · {{.Report.FromDate}} – {{.Report.ToDate}}</p>
+      </div>
+    </header>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "reports.pma_line"}}</th>
+            <th class="num">{{T .Lang "common.amount"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Report.Lines}}
+          <tr{{if .IsTotal}} class="row-total"{{else if .IsSubtotal}} class="row-subtotal"{{end}}>
+            <td>
+              <div><strong>{{.HeadingFI}}</strong></div>
+              <div class="field-hint">{{.HelperEN}}</div>
+              {{range .Accounts}}
+              <div class="field-hint">{{.Code}} {{.Name $.Lang}}: {{FormatEUR .AmountCents $.Lang}}</div>
+              {{end}}
+            </td>
+            <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+{{end}}

@@ -1,0 +1,88 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "journal.new"}}</h1>
+      <p class="page-subtitle">{{T .Lang "journal.subtitle"}}</p>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="/journal">{{T .Lang "common.back"}}</a>
+  </div>
+
+  <section class="card">
+    <p class="why-box">{{T .Lang "journal.why"}}</p>
+    <p class="alert alert-warn">{{T .Lang "journal.voucher_warn"}}</p>
+
+    <form method="post" action="/journal" enctype="multipart/form-data" class="stack-md"
+          data-journal-form data-ok-label="{{T .Lang "journal.balance_ok"}}" data-bad-label="{{T .Lang "journal.balance_bad"}}">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="j-date">{{T .Lang "common.date"}}</label>
+          <input id="j-date" type="date" name="date" value="{{.Date}}" required>
+        </div>
+        <div class="field">
+          <label for="j-desc">{{T .Lang "common.description"}}</label>
+          <input id="j-desc" type="text" name="description" value="{{.Description}}" required>
+        </div>
+        <div class="field field-full">
+          <label for="j-memo">{{T .Lang "common.notes"}}</label>
+          <input id="j-memo" type="text" name="memo" value="{{.Memo}}">
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>{{T .Lang "common.account"}}</th>
+              <th>{{T .Lang "common.debit"}}</th>
+              <th>{{T .Lang "common.credit"}}</th>
+              <th>{{T .Lang "common.description"}}</th>
+              <th>{{T .Lang "common.actions"}}</th>
+            </tr>
+          </thead>
+          <tbody data-jlines-body>
+            {{range .Lines}}
+            <tr data-jline-row>
+              <td>
+                <select name="line_account_id">
+                  {{$accID := .AccountID}}
+                  {{range $.Accounts}}
+                  <option value="{{.ID}}"{{if eq $accID .ID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>
+                  {{end}}
+                </select>
+              </td>
+              <td><input type="text" name="line_debit" value="{{.Debit}}" data-j-debit placeholder="0.00"></td>
+              <td><input type="text" name="line_credit" value="{{.Credit}}" data-j-credit placeholder="0.00"></td>
+              <td><input type="text" name="line_description" value="{{.Description}}"></td>
+              <td><button type="button" class="btn btn-ghost btn-sm" data-remove-jline>{{T $.Lang "common.remove"}}</button></td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="btn-group">
+        <button type="button" class="btn btn-ghost btn-sm" data-add-jline>{{T .Lang "common.add_line"}}</button>
+      </div>
+
+      <div class="totals-bar">
+        <div class="totals-item"><span class="totals-label">{{T .Lang "journal.total_debit"}}</span><span class="totals-val" data-j-debit-total>{{FormatEUR 0 .Lang}}</span></div>
+        <div class="totals-item"><span class="totals-label">{{T .Lang "journal.total_credit"}}</span><span class="totals-val" data-j-credit-total>{{FormatEUR 0 .Lang}}</span></div>
+        <div class="totals-item"><span class="totals-label">{{T .Lang "journal.difference"}}</span><span class="totals-val" data-j-diff>{{FormatEUR 0 .Lang}}</span></div>
+        <div class="totals-item"><span class="badge badge-danger" data-j-status>{{T .Lang "journal.balance_bad"}}</span></div>
+      </div>
+
+      <div class="field">
+        <label for="j-receipt">{{T .Lang "purchases.receipt_upload"}}</label>
+        <input id="j-receipt" type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png">
+      </div>
+
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">{{T .Lang "journal.post_entry"}}</button>
+      </div>
+    </form>
+  </section>
+</section>
+{{end}}

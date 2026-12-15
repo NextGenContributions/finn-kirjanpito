@@ -1,0 +1,26 @@
+{{define "content"}}
+<section class="auth-shell">
+  <div class="card auth-card">
+    <h1 class="page-title">{{T .Lang "login.title"}}</h1>
+    <p class="page-subtitle">{{T .Lang "login.subtitle"}}</p>
+
+    <form method="post" action="/login" class="stack-md">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+
+      <div class="field">
+        <label for="login-email">{{T .Lang "login.email"}}</label>
+        <input id="login-email" name="email" type="email" value="{{.Email}}" required autocomplete="username" autofocus>
+      </div>
+
+      <div class="field">
+        <label for="login-password">{{T .Lang "login.password"}}</label>
+        <input id="login-password" name="password" type="password" required autocomplete="current-password">
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block">{{T .Lang "login.submit"}}</button>
+    </form>
+
+    <p class="hint-text">{{T .Lang "login.forgot_hint"}}</p>
+  </div>
+</section>
+{{end}}

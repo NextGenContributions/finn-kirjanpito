@@ -1,0 +1,106 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row no-print">
+    <div>
+      <h1 class="page-title">{{T .Lang "reports.bs_title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "reports.subtitle"}}</p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/reports/balance-sheet?as_of={{.AsOf}}&format=csv">{{T .Lang "common.export_csv"}}</a>
+      <button type="button" class="btn btn-primary btn-sm" data-print-btn>{{T .Lang "common.print"}}</button>
+    </div>
+  </div>
+
+  <div class="btn-group no-print">
+    <a class="btn btn-sm btn-ghost" href="/reports/trial-balance">{{T .Lang "reports.nav_tb"}}</a>
+    <a class="btn btn-sm btn-ghost" href="/reports/income-statement">{{T .Lang "reports.nav_is"}}</a>
+    <a class="btn btn-sm btn-primary" href="/reports/balance-sheet">{{T .Lang "reports.nav_bs"}}</a>
+    <a class="btn btn-sm btn-ghost" href="/reports/monthly-pl">{{T .Lang "reports.nav_monthly"}}</a>
+  </div>
+
+  <section class="card no-print">
+    <form method="get" action="/reports/balance-sheet" class="form-inline">
+      <div class="field">
+        <label for="bs-as-of">{{T .Lang "reports.as_of"}}</label>
+        <input id="bs-as-of" type="date" name="as_of" value="{{.AsOf}}">
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "common.filter"}}</button>
+    </form>
+  </section>
+
+  <article class="print-sheet stack-md">
+    <header class="print-header">
+      <div>
+        <h2 class="section-title">{{.Company.Name}} ({{.Company.BusinessID}})</h2>
+        <p class="page-subtitle">Tase (PMA) / {{T .Lang "reports.bs_title"}} · {{T .Lang "reports.as_of"}} {{.Report.AsOfDate}}</p>
+      </div>
+      <div>
+        {{if .Report.Balanced}}
+        <span class="badge badge-success">{{T .Lang "reports.bs_balanced"}}</span>
+        {{else}}
+        <span class="badge badge-danger">{{T .Lang "journal.balance_bad"}}</span>
+        {{end}}
+      </div>
+    </header>
+
+    <h3 class="section-title">Vastaavaa / Assets</h3>
+    <div class="table-wrap">
+      <table class="data-table">
+        <tbody>
+          {{range .Report.AssetLines}}
+          <tr{{if .IsTotal}} class="row-total"{{else if .IsSubtotal}} class="row-subtotal"{{end}}>
+            <td>
+              <div><strong>{{.HeadingFI}}</strong></div>
+              <div class="field-hint">{{.HelperEN}}</div>
+              {{range .Accounts}}
+              <div class="field-hint">{{.Code}} {{.Name $.Lang}}: {{FormatEUR .AmountCents $.Lang}}</div>
+              {{end}}
+            </td>
+            <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+
+    <h3 class="section-title">Vastattavaa / Equity &amp; Liabilities</h3>
+    <div class="table-wrap">
+      <table class="data-table">
+        <tbody>
+          {{range .Report.EquityLines}}
+          <tr{{if .IsSubtotal}} class="row-subtotal"{{end}}>
+            <td>
+              <div><strong>{{.HeadingFI}}</strong></div>
+              <div class="field-hint">{{.HelperEN}}</div>
+              {{range .Accounts}}
+              <div class="field-hint">{{.Code}} {{.Name $.Lang}}: {{FormatEUR .AmountCents $.Lang}}</div>
+              {{end}}
+            </td>
+            <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
+          </tr>
+          {{end}}
+          {{range .Report.LiabilityLines}}
+          <tr{{if .IsSubtotal}} class="row-subtotal"{{end}}>
+            <td>
+              <div><strong>{{.HeadingFI}}</strong></div>
+              <div class="field-hint">{{.HelperEN}}</div>
+              {{range .Accounts}}
+              <div class="field-hint">{{.Code}} {{.Name $.Lang}}: {{FormatEUR .AmountCents $.Lang}}</div>
+              {{end}}
+            </td>
+            <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
+          </tr>
+          {{end}}
+          <tr class="row-total">
+            <td>
+              <div><strong>Vastattavaa yhteensä</strong></div>
+              <div class="field-hint">Total equity and liabilities</div>
+            </td>
+            <td class="num"><strong>{{FormatEUR .Report.TotalEquityAndLiabilities .Lang}}</strong></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+{{end}}

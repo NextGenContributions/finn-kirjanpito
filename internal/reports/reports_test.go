@@ -1,0 +1,178 @@
+package reports
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"testing"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+)
+
+func setupReportsDB(t *testing.T) *sql.DB {
+	t.Helper()
+	sqlDB, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	_, err = sqlDB.Exec(`
+		INSERT INTO company (id, name, business_id, vat_number, vat_registered, vat_period, fy_start_month, created_at, onboarded_at)
+		VALUES (1, 'Report Oy', '2345678-9', 'FI23456789', 1, 'quarterly', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+	`)
+	if err != nil {
+		t.Fatalf("insert company: %v", err)
+	}
+	return sqlDB
+}
+
+func accountID(t *testing.T, sqlDB *sql.DB, code string) int64 {
+	t.Helper()
+	acc, err := ledger.GetAccountByCode(context.Background(), sqlDB, code)
+	if err != nil {
+		t.Fatalf("get account %s: %v", code, err)
+	}
+	return acc.ID
+}
+
+func TestTrialBalancePMAReportsAndCSV(t *testing.T) {
+	ctx := context.Background()
+	sqlDB := setupReportsDB(t)
+
+	acc1910 := accountID(t, sqlDB, "1910")
+	acc2010 := accountID(t, sqlDB, "2010")
+	acc4000 := accountID(t, sqlDB, "4000")
+	acc6100 := accountID(t, sqlDB, "6100")
+	acc1250 := accountID(t, sqlDB, "1250")
+
+	// 1. Share capital 2,500.00 EUR on 2026-01-10.
+	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
+		Date:        "2026-01-10",
+		Description: "Share capital",
+		Lines: []ledger.PostingInput{
+			{AccountID: acc1910, DebitCents: 250000},
+			{AccountID: acc2010, CreditCents: 250000},
+		},
+	}); err != nil {
+		t.Fatalf("share capital entry: %v", err)
+	}
+
+	// 2. Sales revenue 1,000.00 EUR on 2026-03-15.
+	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
+		Date:        "2026-03-15",
+		Description: "Cash sale",
+		Lines: []ledger.PostingInput{
+			{AccountID: acc1910, DebitCents: 100000},
+			{AccountID: acc4000, CreditCents: 100000},
+		},
+	}); err != nil {
+		t.Fatalf("sales entry: %v", err)
+	}
+
+	// 3. Cloud expense 200.00 EUR on 2026-04-05.
+	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
+		Date:        "2026-04-05",
+		Description: "Cloud hosting",
+		Lines: []ledger.PostingInput{
+			{AccountID: acc6100, DebitCents: 20000},
+			{AccountID: acc1910, CreditCents: 20000},
+		},
+	}); err != nil {
+		t.Fatalf("expense entry: %v", err)
+	}
+
+	// 4. Equipment purchase 600.00 EUR on 2026-06-01.
+	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
+		Date:        "2026-06-01",
+		Description: "Laptop",
+		Lines: []ledger.PostingInput{
+			{AccountID: acc1250, DebitCents: 60000},
+			{AccountID: acc1910, CreditCents: 60000},
+		},
+	}); err != nil {
+		t.Fatalf("equipment entry: %v", err)
+	}
+
+	// Trial balance sums to zero as of 2026-03-31 and as of 2026-12-31.
+	tbQ1, err := BuildTrialBalance(ctx, sqlDB, "2026-03-31")
+	if err != nil {
+		t.Fatalf("BuildTrialBalance Q1: %v", err)
+	}
+	if !tbQ1.Balanced || tbQ1.NetSumCents != 0 || tbQ1.TotalDebitCents != 350000 {
+		t.Fatalf("unexpected Q1 trial balance: %+v", tbQ1)
+	}
+
+	tbFull, err := BuildTrialBalance(ctx, sqlDB, "2026-12-31")
+	if err != nil {
+		t.Fatalf("BuildTrialBalance full: %v", err)
+	}
+	if !tbFull.Balanced || tbFull.NetSumCents != 0 {
+		t.Fatalf("full trial balance unbalanced: %+v", tbFull)
+	}
+
+	// PMA Income Statement before closing.
+	isRep, err := PMAIncomeStatement(ctx, sqlDB, "2026-01-01", "2026-12-31")
+	if err != nil {
+		t.Fatalf("PMAIncomeStatement: %v", err)
+	}
+	if isRep.TurnoverCents != 100000 || isRep.OtherExpensesCents != 20000 || isRep.OperatingProfitCents != 80000 || isRep.NetProfitCents != 80000 {
+		t.Fatalf("unexpected income statement: %+v", isRep)
+	}
+
+	// PMA Balance Sheet before closing: cash = 2500 + 1000 - 200 - 600 = 2700, equipment = 600 -> Assets = 3300; Equity = 2500 + 800 = 3300.
+	bsBefore, err := PMABalanceSheet(ctx, sqlDB, "2026-12-31")
+	if err != nil {
+		t.Fatalf("PMABalanceSheet before closing: %v", err)
+	}
+	if !bsBefore.Balanced || bsBefore.TotalAssetsCents != 330000 || bsBefore.CurrentPeriodProfitCents != 80000 {
+		t.Fatalf("unexpected balance sheet before closing: %+v", bsBefore)
+	}
+
+	// Monthly P&L matches annual profit across 12 months.
+	mpl, err := MonthlyPL(ctx, sqlDB, 2026, 1)
+	if err != nil {
+		t.Fatalf("MonthlyPL: %v", err)
+	}
+	if mpl.NetProfits[2] != 100000 || mpl.NetProfits[3] != -20000 || mpl.TotalNet != 80000 {
+		t.Fatalf("unexpected monthly PL: %+v", mpl)
+	}
+
+	// Post year-end closing entry and verify Income Statement, Balance Sheet, and Monthly P&L still report correctly!
+	if _, closeErr := PostYearEndClosing(ctx, sqlDB, 2026, nil); closeErr != nil {
+		t.Fatalf("PostYearEndClosing: %v", closeErr)
+	}
+	isAfter, err := PMAIncomeStatement(ctx, sqlDB, "2026-01-01", "2026-12-31")
+	if err != nil {
+		t.Fatalf("PMAIncomeStatement after closing: %v", err)
+	}
+	if isAfter.NetProfitCents != 80000 {
+		t.Fatalf("income statement after closing profit = %d, want 80000", isAfter.NetProfitCents)
+	}
+	bsAfter, err := PMABalanceSheet(ctx, sqlDB, "2026-12-31")
+	if err != nil {
+		t.Fatalf("PMABalanceSheet after closing: %v", err)
+	}
+	if !bsAfter.Balanced || bsAfter.TotalAssetsCents != 330000 || bsAfter.CurrentPeriodProfitCents != 80000 {
+		t.Fatalf("unexpected balance sheet after closing: %+v", bsAfter)
+	}
+
+	// Verify CSV exports.
+	tbCSV, err := ExportTrialBalanceCSV(tbFull, "en")
+	if err != nil || !strings.Contains(string(tbCSV), "TOTAL") {
+		t.Fatalf("ExportTrialBalanceCSV failed: err=%v", err)
+	}
+	isCSV, err := ExportIncomeStatementCSV(isAfter, "fi")
+	if err != nil || !strings.Contains(string(isCSV), "Liikevaihto") {
+		t.Fatalf("ExportIncomeStatementCSV failed: err=%v", err)
+	}
+	bsCSV, err := ExportBalanceSheetCSV(bsAfter, "fi")
+	if err != nil || !strings.Contains(string(bsCSV), "Vastaavaa") {
+		t.Fatalf("ExportBalanceSheetCSV failed: err=%v", err)
+	}
+	mplCSV, err := ExportMonthlyPLCSV(mpl, "en")
+	if err != nil || !strings.Contains(string(mplCSV), "2026-03") {
+		t.Fatalf("ExportMonthlyPLCSV failed: err=%v", err)
+	}
+}

@@ -1,0 +1,271 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "yearend.title"}} — {{.Status.Year}}</h1>
+      <p class="page-subtitle">{{.Company.Name}} · {{.Status.FYStartDate}} – {{.Status.FYEndDate}}</p>
+    </div>
+    <div class="btn-group">
+      {{range .Years}}
+      <a class="btn btn-sm {{if eq . $.Status.Year}}btn-primary{{else}}btn-ghost{{end}}" href="/year-end/{{.}}">{{.}}</a>
+      {{end}}
+      <a class="btn btn-primary btn-sm" href="/year-end/{{.Status.Year}}/pack">{{T .Lang "yearend.pack_btn"}}</a>
+    </div>
+  </div>
+
+  {{if .Status.YearLocked}}
+  <div class="alert alert-success">
+    <strong>{{T .Lang "yearend.locked_banner"}}</strong>
+  </div>
+  {{end}}
+
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "yearend.checklist_title"}}</h2>
+    <p class="why-box">{{T .Lang "yearend.checklist_why"}}</p>
+    <ol class="checklist">
+      <li class="checklist-item{{if eq .Status.MissingReceiptsCount 0}} is-done{{end}}">
+        <span class="check-badge">{{if eq .Status.MissingReceiptsCount 0}}✓{{else}}1{{end}}</span>
+        <a class="check-label" href="/purchases">{{T .Lang "yearend.step_receipts" .Status.MissingReceiptsCount}}</a>
+        <span class="check-status">{{if eq .Status.MissingReceiptsCount 0}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
+      </li>
+      <li class="checklist-item{{if eq .Status.UnmatchedBankCount 0}} is-done{{end}}">
+        <span class="check-badge">{{if eq .Status.UnmatchedBankCount 0}}✓{{else}}2{{end}}</span>
+        <a class="check-label" href="/bank">{{T .Lang "yearend.step_bank" .Status.UnmatchedBankCount}}</a>
+        <span class="check-status">{{if eq .Status.UnmatchedBankCount 0}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
+      </li>
+      <li class="checklist-item{{if eq .Status.UnfiledVATCount 0}} is-done{{end}}">
+        <span class="check-badge">{{if eq .Status.UnfiledVATCount 0}}✓{{else}}3{{end}}</span>
+        <a class="check-label" href="/vat">{{T .Lang "yearend.step_vat" .Status.UnfiledVATCount}}</a>
+        <span class="check-status">{{if eq .Status.UnfiledVATCount 0}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
+      </li>
+      <li class="checklist-item">
+        <span class="check-badge">4</span>
+        <a class="check-label" href="/journal/new">{{T .Lang "yearend.step_accruals" .Status.ManualAccrualsCount}}</a>
+        <span class="check-status">{{T .Lang "yearend.status_optional"}}</span>
+      </li>
+      <li class="checklist-item{{if eq .Status.UndepreciatedAssetsCount 0}} is-done{{end}}">
+        <span class="check-badge">{{if eq .Status.UndepreciatedAssetsCount 0}}✓{{else}}5{{end}}</span>
+        <span class="check-label">{{T .Lang "yearend.step_depreciation" .Status.UndepreciatedAssetsCount}}</span>
+        <span class="check-status">{{if eq .Status.UndepreciatedAssetsCount 0}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
+      </li>
+      <li class="checklist-item{{if .Status.ClosingDone}} is-done{{end}}">
+        <span class="check-badge">{{if .Status.ClosingDone}}✓{{else}}6{{end}}</span>
+        <span class="check-label">
+          {{T .Lang "yearend.step_closing"}}
+          {{if .Status.ClosingEntryID}} (<a href="/journal/{{DerefInt64 .Status.ClosingEntryID}}">#{{DerefInt64 .Status.ClosingEntryID}}</a>){{end}}
+        </span>
+        <span class="check-status">{{if .Status.ClosingDone}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
+      </li>
+      <li class="checklist-item{{if .Status.NotesSaved}} is-done{{end}}">
+        <span class="check-badge">{{if .Status.NotesSaved}}✓{{else}}7{{end}}</span>
+        <a class="check-label" href="/year-end/{{.Status.Year}}/pack">{{T .Lang "yearend.step_notes"}}</a>
+        <span class="check-status">{{if .Status.NotesSaved}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
+      </li>
+      <li class="checklist-item{{if .Status.YearLocked}} is-done{{end}}">
+        <span class="check-badge">{{if .Status.YearLocked}}✓{{else}}8{{end}}</span>
+        <span class="check-label">{{T .Lang "yearend.step_lock"}}</span>
+        <span class="check-status">{{if .Status.YearLocked}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
+      </li>
+    </ol>
+  </section>
+
+  <section class="card stack-md">
+    <div class="card-head">
+      <h2 class="section-title">{{T .Lang "yearend.assets_title"}}</h2>
+      {{if not .Status.YearLocked}}
+      <form method="post" action="/year-end/{{.Status.Year}}/depreciate">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "yearend.post_depreciation_btn"}}</button>
+      </form>
+      {{end}}
+    </div>
+    <p class="why-box">{{T .Lang "yearend.assets_why"}}</p>
+
+    {{if .Assets}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "yearend.asset_name"}}</th>
+            <th>{{T .Lang "yearend.asset_acquired"}}</th>
+            <th>{{T .Lang "common.account"}}</th>
+            <th class="num">{{T .Lang "yearend.asset_cost"}}</th>
+            <th class="num">{{T .Lang "yearend.asset_salvage"}}</th>
+            <th class="num">{{T .Lang "yearend.asset_life"}}</th>
+            <th class="num">{{T .Lang "yearend.asset_year_dep"}}</th>
+            <th class="num">{{T .Lang "yearend.asset_nbv"}}</th>
+            <th>{{T .Lang "common.status"}}</th>
+            <th>{{T .Lang "common.actions"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Assets}}
+          <tr>
+            <td><strong>{{.Name}}</strong></td>
+            <td>{{.AcquiredDate}}</td>
+            <td>{{.AccountCode}} / {{.DepAccountCode}}</td>
+            <td class="num">{{FormatEUR .CostCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .SalvageCents $.Lang}}</td>
+            <td class="num">{{.UsefulLifeYears}}</td>
+            <td class="num">{{FormatEUR .YearDepCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .NetBookValueCents $.Lang}}</td>
+            <td>
+              {{if .DepreciatedForYear}}
+              <span class="badge badge-success">{{T $.Lang "yearend.asset_dep_posted"}}</span>
+              {{else}}
+              <span class="badge badge-warn">{{T $.Lang "yearend.asset_dep_pending"}}</span>
+              {{end}}
+            </td>
+            <td>
+              {{if not .DepreciatedForYear}}
+              <div class="stack-sm">
+                <form method="post" action="/year-end/{{$.Status.Year}}/assets/{{.ID}}" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <input type="hidden" name="acquired_date" value="{{.AcquiredDate}}">
+                  <input type="hidden" name="cost" value="{{FormatAmount .CostCents "en"}}">
+                  <input type="hidden" name="salvage" value="{{FormatAmount .SalvageCents "en"}}">
+                  <input type="hidden" name="useful_life_years" value="{{.UsefulLifeYears}}">
+                  <input type="hidden" name="account_id" value="{{.AccountID}}">
+                  <input type="hidden" name="depreciation_account_id" value="{{.DepreciationAccountID}}">
+                  <input type="text" name="name" value="{{.Name}}" class="compact-input" aria-label="{{T $.Lang "yearend.asset_name"}}">
+                  <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "common.update"}}</button>
+                </form>
+                <form method="post" action="/year-end/{{$.Status.Year}}/assets/{{.ID}}/delete">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "common.remove"}}</button>
+                </form>
+              </div>
+              {{else}}
+              <span class="muted-note">—</span>
+              {{end}}
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "yearend.assets_empty"}}</p>
+    {{end}}
+
+    <form method="post" action="/year-end/{{.Status.Year}}/assets" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field">
+        <label for="asset-name">{{T .Lang "yearend.asset_name"}}</label>
+        <input id="asset-name" type="text" name="name" required>
+      </div>
+      <div class="field">
+        <label for="asset-acquired">{{T .Lang "yearend.asset_acquired"}}</label>
+        <input id="asset-acquired" type="date" name="acquired_date" value="{{.Today}}" required>
+      </div>
+      <div class="field">
+        <label for="asset-cost">{{T .Lang "yearend.asset_cost"}} (EUR)</label>
+        <input id="asset-cost" type="text" name="cost" placeholder="2400.00" required>
+      </div>
+      <div class="field">
+        <label for="asset-salvage">{{T .Lang "yearend.asset_salvage"}} (EUR)</label>
+        <input id="asset-salvage" type="text" name="salvage" value="0.00">
+      </div>
+      <div class="field">
+        <label for="asset-life">{{T .Lang "yearend.asset_life"}}</label>
+        <input id="asset-life" type="text" name="useful_life_years" value="4" required>
+      </div>
+      <div class="field">
+        <label for="asset-account">{{T .Lang "yearend.asset_account"}}</label>
+        <select id="asset-account" name="account_id">
+          {{range .AssetAccounts}}
+          <option value="{{.ID}}"{{if eq .Code "1250"}} selected{{end}}>{{.Code}} — {{.Name $.Lang}}</option>
+          {{end}}
+        </select>
+      </div>
+      <div class="field">
+        <label for="asset-dep-account">{{T .Lang "yearend.asset_dep_account"}}</label>
+        <select id="asset-dep-account" name="depreciation_account_id">
+          {{range .DepAccounts}}
+          <option value="{{.ID}}"{{if eq .Code "8000"}} selected{{end}}>{{.Code}} — {{.Name $.Lang}}</option>
+          {{end}}
+        </select>
+      </div>
+      <div class="field">
+        <label for="asset-disposed">{{T .Lang "yearend.asset_disposed"}}</label>
+        <input id="asset-disposed" type="date" name="disposed_date">
+      </div>
+      <div class="field-full form-actions">
+        <button type="submit" class="btn btn-primary">{{T .Lang "yearend.add_asset_btn"}}</button>
+      </div>
+    </form>
+  </section>
+
+  <div class="two-col">
+    <section class="card stack-md">
+      <h2 class="section-title">
+        {{T .Lang "yearend.closing_title"}}
+        <a class="help-q" href="/help/year-end" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+      </h2>
+      <p class="why-box">{{T .Lang "yearend.closing_why"}}</p>
+      {{if .Status.ClosingDone}}
+      <div class="alert alert-success">
+        {{T .Lang "yearend.closing_done_msg"}}
+        {{if .Status.ClosingEntryID}}<a href="/journal/{{DerefInt64 .Status.ClosingEntryID}}">#{{DerefInt64 .Status.ClosingEntryID}}</a>{{end}}
+      </div>
+      {{else if not .Status.YearLocked}}
+      <form method="post" action="/year-end/{{.Status.Year}}/close">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-primary">{{T .Lang "yearend.post_closing_btn"}}</button>
+      </form>
+      {{end}}
+
+      <hr>
+
+      <h2 class="section-title">{{T .Lang "yearend.lock_title"}}</h2>
+      <p class="why-box">{{T .Lang "yearend.lock_why"}}</p>
+      {{if .Status.YearLocked}}
+      <span class="badge badge-success">{{T .Lang "yearend.locked_banner"}}</span>
+      {{else}}
+      <form method="post" action="/year-end/{{.Status.Year}}/lock">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-danger">{{T .Lang "yearend.lock_btn"}}</button>
+      </form>
+      {{end}}
+    </section>
+
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "yearend.notes_title"}}</h2>
+      <p class="why-box">{{T .Lang "yearend.notes_why"}}</p>
+      <form method="post" action="/year-end/{{.Status.Year}}/notes" class="stack-md">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="field">
+          <label for="note-principles">{{T .Lang "yearend.note_principles"}}</label>
+          <textarea id="note-principles" name="accounting_principles">{{.Notes.AccountingPrinciples}}</textarea>
+        </div>
+        <div class="field">
+          <label for="note-emp">{{T .Lang "yearend.note_employees"}}</label>
+          <input id="note-emp" type="text" name="employee_avg" value="{{.Notes.EmployeeAvg}}">
+        </div>
+        <div class="field">
+          <label for="note-related">{{T .Lang "yearend.note_related"}}</label>
+          <textarea id="note-related" name="related_party_notes">{{.Notes.RelatedPartyNotes}}</textarea>
+        </div>
+        <div class="field">
+          <label for="note-commitments">{{T .Lang "yearend.note_commitments"}}</label>
+          <textarea id="note-commitments" name="commitments">{{.Notes.Commitments}}</textarea>
+        </div>
+        <div class="field">
+          <label for="note-auditor">{{T .Lang "yearend.note_auditor"}}</label>
+          <textarea id="note-auditor" name="auditor_note">{{.Notes.AuditorNote}}</textarea>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">{{T .Lang "yearend.save_notes_btn"}}</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <section class="what-next-box stack-sm">
+    <h2 class="section-title">{{T .Lang "yearend.what_next_title"}}</h2>
+    <p>{{T .Lang "yearend.what_next_6b" .Status.Due6B}}</p>
+    <p>{{T .Lang "yearend.what_next_prh" .Status.DuePRH}}</p>
+    <p class="muted-note">{{T .Lang "yearend.not_tax_advice"}}</p>
+  </section>
+</section>
+{{end}}

@@ -1,0 +1,19 @@
+services:
+  finn-kirjanpito:
+    image: ghcr.io/nextgencontributions/finn-kirjanpito:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DATA_DIR: /data
+      PORT: "8080"
+      COOKIE_SECURE: "${COOKIE_SECURE:-false}" # Set to true when serving behind HTTPS
+      BASE_URL: "${BASE_URL:-http://localhost:8080}"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "/finn-kirjanpito", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s

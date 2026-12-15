@@ -1,0 +1,438 @@
+package web
+
+import (
+	"bytes"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
+)
+
+type salesListView struct {
+	baseView
+	Invoices     []invoicing.SalesInvoice
+	StatusFilter string
+	Today        string
+}
+
+type salesLineForm struct {
+	Description string
+	Qty         string
+	UnitPrice   string
+	VATRateBP   int
+}
+
+type salesFormView struct {
+	baseView
+	InvoiceID     int64
+	IsEdit        bool
+	Customers     []invoicing.Contact
+	VATRates      []tax.VATRateOption
+	VATRegistered bool
+	ContactID     int64
+	CustomerName  string
+	Date          string
+	DueDate       string
+	VATTreatment  string
+	Notes         string
+	Lines         []salesLineForm
+}
+
+type salesDetailView struct {
+	baseView
+	Invoice   invoicing.SalesInvoiceDetail
+	Company   invoicing.CompanyProfile
+	Customers []invoicing.Contact
+	VATRates  []tax.VATRateOption
+	Today     string
+	DraftForm salesFormView
+}
+
+func (s *Server) handleSalesList(w http.ResponseWriter, r *http.Request) {
+	statusFilter := strings.TrimSpace(r.URL.Query().Get("status"))
+	invs, err := invoicing.ListSalesInvoices(r.Context(), s.db, statusFilter)
+	if err != nil {
+		slog.Error("list sales invoices", "error", err)
+		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, r, http.StatusOK, "sales_list.html", salesListView{
+		baseView:     s.newBaseView(r, "sales.title", "sales"),
+		Invoices:     invs,
+		StatusFilter: statusFilter,
+		Today:        todayISO(),
+	})
+}
+
+func (s *Server) handleSalesCSV(w http.ResponseWriter, r *http.Request) {
+	lang := i18n.DetectLang(r)
+	invs, err := invoicing.ListSalesInvoices(r.Context(), s.db, strings.TrimSpace(r.URL.Query().Get("status")))
+	if err != nil {
+		slog.Error("export sales csv", "error", err)
+		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	var buf bytes.Buffer
+	cw := csv.NewWriter(&buf)
+	_ = cw.Write([]string{"number", "date", "due_date", "customer", "vat_treatment", "status", "net_eur", "vat_eur", "gross_eur"})
+	for _, inv := range invs {
+		num := inv.Number
+		if num == "" {
+			num = "DRAFT-" + int64Str(inv.ID)
+		}
+		_ = cw.Write([]string{
+			num, inv.Date, inv.DueDate, inv.CustomerName, inv.VATTreatment, inv.Status,
+			money.FormatAmount(inv.TotalNetCents, lang),
+			money.FormatAmount(inv.TotalVATCents, lang),
+			money.FormatAmount(inv.TotalGrossCents, lang),
+		})
+	}
+	cw.Flush()
+	writeCSVDownload(w, "sales-invoices.csv", buf.Bytes())
+}
+
+func (s *Server) handleSalesNew(w http.ResponseWriter, r *http.Request) {
+	view := s.buildSalesFormView(r, 0, false)
+	s.render(w, r, http.StatusOK, "sales_form.html", view)
+}
+
+func (s *Server) handleSalesCreate(w http.ResponseWriter, r *http.Request) {
+	in, lineForms, parseErr := parseSalesForm(r)
+	if parseErr != nil {
+		view := s.buildSalesFormViewFromInput(r, 0, false, in, lineForms, "sales.err_invalid")
+		s.render(w, r, http.StatusUnprocessableEntity, "sales_form.html", view)
+		return
+	}
+	id, err := invoicing.CreateSalesDraft(r.Context(), s.db, in, currentUserID(r))
+	if err != nil {
+		view := s.buildSalesFormViewFromInput(r, 0, false, in, lineForms, "sales.err_invalid")
+		s.render(w, r, http.StatusUnprocessableEntity, "sales_form.html", view)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/sales/%d", id), http.StatusSeeOther)
+}
+
+func (s *Server) handleSalesDetail(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.renderSalesDetail(w, r, http.StatusOK, id, "")
+}
+
+func (s *Server) handleSalesUpdate(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	in, lineForms, parseErr := parseSalesForm(r)
+	if parseErr != nil {
+		view := s.buildSalesFormViewFromInput(r, id, true, in, lineForms, "sales.err_invalid")
+		s.render(w, r, http.StatusUnprocessableEntity, "sales_form.html", view)
+		return
+	}
+	if err := invoicing.UpdateSalesDraft(r.Context(), s.db, id, in, currentUserID(r)); err != nil {
+		if errors.Is(err, invoicing.ErrSalesInvoiceNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		errKey := "sales.err_invalid"
+		if errors.Is(err, invoicing.ErrInvalidStatusTransition) {
+			errKey = "sales.err_transition"
+		}
+		view := s.buildSalesFormViewFromInput(r, id, true, in, lineForms, errKey)
+		s.render(w, r, http.StatusUnprocessableEntity, "sales_form.html", view)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/sales/%d", id), http.StatusSeeOther)
+}
+
+func (s *Server) handleSalesFinalise(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := invoicing.FinaliseSalesInvoice(r.Context(), s.db, id, currentUserID(r)); err != nil {
+		if errors.Is(err, invoicing.ErrSalesInvoiceNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		errKey := "sales.err_transition"
+		if errors.Is(err, ledger.ErrPeriodLocked) {
+			errKey = "journal.err_locked"
+		} else if errors.Is(err, invoicing.ErrInvalidSalesInvoice) {
+			errKey = "sales.err_invalid"
+		}
+		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/sales/%d", id), http.StatusSeeOther)
+}
+
+func (s *Server) handleSalesPrint(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	inv, err := invoicing.GetSalesInvoice(r.Context(), s.db, id)
+	if err != nil {
+		if errors.Is(err, invoicing.ErrSalesInvoiceNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	comp, err := invoicing.LoadCompanyProfile(r.Context(), s.db)
+	if err != nil {
+		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, r, http.StatusOK, "sales_print.html", salesDetailView{
+		baseView: s.newBaseView(r, "sales.print_title", "sales"),
+		Invoice:  inv,
+		Company:  comp,
+		Today:    todayISO(),
+	})
+}
+
+func (s *Server) handleSalesPay(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	payDate := strings.TrimSpace(r.FormValue("pay_date"))
+	if payDate == "" {
+		payDate = todayISO()
+	}
+	if _, err := invoicing.MarkSalesInvoicePaid(r.Context(), s.db, id, payDate, currentUserID(r)); err != nil {
+		if errors.Is(err, invoicing.ErrSalesInvoiceNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		errKey := "sales.err_transition"
+		if errors.Is(err, ledger.ErrPeriodLocked) {
+			errKey = "journal.err_locked"
+		} else if errors.Is(err, ledger.ErrInvalidDate) {
+			errKey = "sales.err_invalid"
+		}
+		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/sales/%d", id), http.StatusSeeOther)
+}
+
+func (s *Server) handleSalesCredit(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	reason := strings.TrimSpace(r.FormValue("reason"))
+	creditDate := strings.TrimSpace(r.FormValue("credit_date"))
+	if _, err := invoicing.CreditSalesInvoice(r.Context(), s.db, id, creditDate, currentUserID(r), reason); err != nil {
+		if errors.Is(err, invoicing.ErrSalesInvoiceNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		errKey := "sales.err_transition"
+		if errors.Is(err, ledger.ErrPeriodLocked) {
+			errKey = "journal.err_locked"
+		}
+		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/sales/%d", id), http.StatusSeeOther)
+}
+
+func (s *Server) renderSalesDetail(w http.ResponseWriter, r *http.Request, status int, id int64, errKey string) {
+	lang := i18n.DetectLang(r)
+	inv, err := invoicing.GetSalesInvoice(r.Context(), s.db, id)
+	if err != nil {
+		if errors.Is(err, invoicing.ErrSalesInvoiceNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		slog.Error("get sales invoice", "error", err)
+		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	comp, _ := invoicing.LoadCompanyProfile(r.Context(), s.db)
+	customers, _ := invoicing.ListContacts(r.Context(), s.db, "customer")
+	rates := tax.CurrentRates(time.Now().UTC())
+
+	draftLines := make([]salesLineForm, 0, len(inv.Lines))
+	for _, l := range inv.Lines {
+		draftLines = append(draftLines, salesLineForm{
+			Description: l.Description,
+			Qty:         invoicing.FormatQtyMilli(l.QtyMilli, lang),
+			UnitPrice:   money.FormatAmount(l.UnitPriceCents, lang),
+			VATRateBP:   l.VATRateBP,
+		})
+	}
+	if len(draftLines) == 0 {
+		draftLines = append(draftLines, salesLineForm{Qty: "1", VATRateBP: rates.VATStandardBP})
+	}
+
+	var contactID int64
+	if inv.ContactID != nil {
+		contactID = *inv.ContactID
+	}
+
+	view := salesDetailView{
+		baseView:  s.newBaseView(r, "sales.detail_title", "sales"),
+		Invoice:   inv,
+		Company:   comp,
+		Customers: customers,
+		VATRates:  rates.Rates,
+		Today:     todayISO(),
+		DraftForm: salesFormView{
+			baseView:      s.newBaseView(r, "sales.detail_title", "sales"),
+			InvoiceID:     inv.ID,
+			IsEdit:        true,
+			Customers:     customers,
+			VATRates:      rates.Rates,
+			VATRegistered: comp.VATRegistered,
+			ContactID:     contactID,
+			CustomerName:  inv.CustomerName,
+			Date:          inv.Date,
+			DueDate:       inv.DueDate,
+			VATTreatment:  inv.VATTreatment,
+			Notes:         inv.Notes,
+			Lines:         draftLines,
+		},
+	}
+	if errKey != "" {
+		view.ErrorMsg = i18n.T(lang, errKey)
+	}
+	s.render(w, r, status, "sales_detail.html", view)
+}
+
+func (s *Server) buildSalesFormView(r *http.Request, id int64, isEdit bool) salesFormView {
+	rates := tax.CurrentRates(time.Now().UTC())
+	comp, _ := invoicing.LoadCompanyProfile(r.Context(), s.db)
+	customers, _ := invoicing.ListContacts(r.Context(), s.db, "customer")
+	defaultRate := rates.VATStandardBP
+	if !comp.VATRegistered {
+		defaultRate = 0
+	}
+	return salesFormView{
+		baseView:      s.newBaseView(r, "sales.new", "sales"),
+		InvoiceID:     id,
+		IsEdit:        isEdit,
+		Customers:     customers,
+		VATRates:      rates.Rates,
+		VATRegistered: comp.VATRegistered,
+		Date:          todayISO(),
+		DueDate:       defaultDueDateISO(),
+		VATTreatment:  "domestic",
+		Lines: []salesLineForm{
+			{Qty: "1", VATRateBP: defaultRate},
+		},
+	}
+}
+
+func (s *Server) buildSalesFormViewFromInput(r *http.Request, id int64, isEdit bool, in invoicing.SalesInvoiceInput, lines []salesLineForm, errKey string) salesFormView {
+	v := s.buildSalesFormView(r, id, isEdit)
+	if in.ContactID != nil {
+		v.ContactID = *in.ContactID
+	}
+	v.CustomerName = in.CustomerName
+	v.Date = in.Date
+	v.DueDate = in.DueDate
+	v.VATTreatment = in.VATTreatment
+	v.Notes = in.Notes
+	if len(lines) > 0 {
+		v.Lines = lines
+	}
+	if errKey != "" {
+		v.ErrorMsg = i18n.T(i18n.DetectLang(r), errKey)
+	}
+	return v
+}
+
+func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineForm, error) {
+	_ = r.ParseForm()
+	var contactID *int64
+	if rawCID := strings.TrimSpace(r.FormValue("contact_id")); rawCID != "" {
+		if cid, err := strconv.ParseInt(rawCID, 10, 64); err == nil && cid > 0 {
+			contactID = &cid
+		}
+	}
+	in := invoicing.SalesInvoiceInput{
+		ContactID:    contactID,
+		CustomerName: strings.TrimSpace(r.FormValue("customer_name")),
+		Date:         strings.TrimSpace(r.FormValue("date")),
+		DueDate:      strings.TrimSpace(r.FormValue("due_date")),
+		Notes:        strings.TrimSpace(r.FormValue("notes")),
+		VATTreatment: strings.TrimSpace(r.FormValue("vat_treatment")),
+	}
+
+	descs := r.Form["line_description"]
+	qtys := r.Form["line_qty"]
+	prices := r.Form["line_unit_price"]
+	rates := r.Form["line_vat_rate_bp"]
+
+	n := len(descs)
+	var lineForms []salesLineForm
+	var parseErr error
+	for i := 0; i < n; i++ {
+		desc := strings.TrimSpace(descs[i])
+		qtyStr := ""
+		if i < len(qtys) {
+			qtyStr = strings.TrimSpace(qtys[i])
+		}
+		priceStr := ""
+		if i < len(prices) {
+			priceStr = strings.TrimSpace(prices[i])
+		}
+		bp := 2550
+		if i < len(rates) {
+			if parsedBP, err := strconv.Atoi(strings.TrimSpace(rates[i])); err == nil {
+				bp = parsedBP
+			}
+		}
+		if desc == "" && priceStr == "" {
+			continue
+		}
+		lineForms = append(lineForms, salesLineForm{
+			Description: desc,
+			Qty:         qtyStr,
+			UnitPrice:   priceStr,
+			VATRateBP:   bp,
+		})
+		qtyMilli, err := invoicing.ParseQtyMilli(qtyStr)
+		if err != nil {
+			parseErr = err
+		}
+		unitCents, err := money.ParseEUR(priceStr)
+		if err != nil {
+			parseErr = err
+		}
+		in.Lines = append(in.Lines, invoicing.SalesLineInput{
+			Description:    desc,
+			QtyMilli:       qtyMilli,
+			UnitPriceCents: unitCents,
+			VATRateBP:      bp,
+		})
+	}
+	if len(in.Lines) == 0 && parseErr == nil {
+		parseErr = invoicing.ErrInvalidSalesInvoice
+	}
+	return in, lineForms, parseErr
+}

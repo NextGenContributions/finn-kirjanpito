@@ -1,0 +1,127 @@
+# 2. Taxes, VAT and the compliance calendar
+
+*Researched 2026-12-15. Rates are the 2026 ones. Check vero.fi before filing.*
+
+## VAT (arvonlisäverolaki, ALV)
+
+### Rates in 2026
+
+| Rate | Applies to |
+|---|---|
+| **25.5 %** standard | Default for services, most goods, SaaS subscriptions |
+| **13.5 %** (from 1 Jan 2026; was 14 %) | Food, restaurants, books, newspapers/magazines*, medicines, public transport, hotel rooms, cultural/sports entrance fees, cut flowers |
+| **10 %** | Newspapers and periodicals sold by subscription (down from 13.5 % in 2026), some other items |
+| **0 %** | Exports, intra-EU supplies of goods, reverse-charge sales to VAT-registered EU businesses, certain vessel/aircraft services |
+
+*Newspapers/periodicals: the 2026 change cut the reduced rate from 13.5 % to 10 %.
+([vatcalc — Finland VAT guide 2026](https://www.vatcalc.com/finland/finland-vat-guide/),
+[vatcalc — 2026 reduced rate cut](https://www.vatcalc.com/finland/finland-cuts-reduced-vat-to-13-5-jan-2026/))*
+
+### Registration and thresholds
+
+- Registration is **compulsory once turnover in the calendar year exceeds 20 000 €**
+  (from the day the limit is passed). The lower-limit relief (alarajahuojennus) **ended on
+  1 Jan 2025** — no relief between 20 000 and 30 000 € any more.
+- A company **may register voluntarily** before the threshold (usually worth it if you sell
+  B2B: you deduct input VAT and look credible).
+- Micro startuppers often sell only B2B services or nothing yet — registration status must be
+  a setting in the software, because it chooses where VAT goes on every invoice.
+  ([Karma — VAT return deadlines](https://karmaaccounts.fi/articles/vat-return-deadlines-finland),
+  [vatcalc](https://www.vatcalc.com/finland/finland-vat-guide/))
+
+### VAT periods and due dates
+
+Default is **monthly**. You may apply for:
+
+| Turnover (calendar year) | Period allowed | Due date |
+|---|---|---|
+| any | **Monthly** (default) | **12th of the 2nd month after the period** |
+| ≤ 100 000 € | **Quarterly** | 12 May / 12 Aug / 12 Nov / 12 Feb |
+| ≤ 30 000 € | **Annual** | last day of February of the following year |
+
+- Return **and payment** are due on the same day. If the 12th is a weekend or public holiday
+  it moves to the next business day (e.g. Oct 2026 → 14 Dec 2026; Dec 2026 → 12 Feb 2027).
+- A **nil return is still due** for every period ("No activities during the tax period" in MyTax).
+- Filing is **electronic only** (MyTax / OmaVero), via Suomi.fi mandate if an accountant files.
+- Corrections under €500 can go in the next return; above that a replacement return.
+  ([Karma — VAT deadlines](https://karmaaccounts.fi/articles/vat-return-deadlines-finland),
+  [Vero — when to file and pay](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/when-to-file-and-pay/))
+- **EU sales list (yhteenvetoilmoitus)** for EU B2B sales: monthly, by the **20th** of the
+  following month ([vatcalc](https://www.vatcalc.com/finland/finland-vat-guide/)).
+
+### Reverse charge — the #1 startup trap
+
+Purchases of services from suppliers abroad without a Finnish VAT number (AWS, Google,
+OpenAI, GitHub, Adobe, Stripe fees in some cases, foreign SaaS) arrive with **no VAT charged**.
+The Finnish VAT-registered buyer must self-assess: report the purchase as both output and
+input VAT at 25.5 % on the VAT return (nets to zero when fully deductible). Missing it is the
+most common error for digital businesses.
+([Tilitoimisto N.M guide](https://tilitoimistonm.fi/en/blogi/bookkeeping-finland-guide),
+[Karma — VAT deadlines](https://karmaaccounts.fi/articles/vat-return-deadlines-finland))
+
+Invoice for an EU business customer: 0 % with reverse charge, the customer's VAT number
+required on the invoice (VIES-validated). For non-EU customers: generally outside the scope
+of Finnish VAT (export of services).
+
+### Invoice content (VAT Act)
+
+Date; sequential unique invoice number; supplier name, address and **business ID / VAT number**;
+customer name, address and VAT number where applicable; date of supply if different; description
+and quantity; unit price; taxable amount; VAT rate and VAT amount (broken out per rate);
+total. Keep the numbering gap-free — the software issues numbers server-side.
+([vatcalc — invoice content](https://www.vatcalc.com/finland/finland-vat-guide/))
+
+### Cash accounting scheme
+
+Businesses with turnover ≤ 500 000 € can elect **cash-basis VAT** (VAT triggered by payment);
+not available for intra-EU supplies or import/export. Off by default in our software.
+([vatcalc](https://www.vatcalc.com/finland/finland-vat-guide/))
+
+## Corporate income tax (yhteisövero)
+
+- Rate **20 %** on taxable profit ([Karma — FAS](https://karmaaccounts.fi/articles/finnish-gaap-fas), [Tilitoimisto N.M](https://tilitoimistonm.fi/en/blogi/bookkeeping-finland-guide)).
+- Paid via **prepayments (ennakkovero)**; the Tax Administration does *not* impose them
+  automatically — the company must request them in MyTax. Underpaid prepayments carry
+  late-payment interest. ([vero.fi — new entrepreneur checklist](https://www.vero.fi/en/businesses-and-corporations/business-operations/setting-up-a-business/checklist-for-the-founder-of-a-new-business/))
+- **Tax return (form 6B)** due **within 4 months** of the end of the last calendar month of the
+  accounting period — 30 April for a calendar-year company. Financial statements attach.
+- **Back taxes** due on the 3rd of the first month after the assessment end date.
+  ([vero.fi — corporate deadlines](https://www.vero.fi/en/businesses-and-corporations/important_dates_and_deadlines_for_corporate_taxpayers/))
+
+## Employer obligations (relevant when the company starts paying salaries)
+
+- **TyEL** (earnings-related pension) in 2026: average **24.40 %** of pay — employee **7.30 %**,
+  employer average **17.10 %**; small contract employer basic rate **24.85 %** (+ admin charge,
+  − client bonus); temporary employer **25.85 %**. Insure from the first wage: minimum pay
+  71.72 €/month in 2026, ages 17–69.
+  ([Karma — TyEL 2026](https://karmaaccounts.fi/articles/tyel-pension-contribution-finland-2026),
+  [Elo — social insurance contributions 2026 (PDF)](https://www.elo.fi/-/media/files/vakuuttaminen-esitteet/social_insurance_contributions_2026.pdf))
+- **YEL** (self-employed pension) is the founder's own insurance when owning **> 30 %** of the
+  shares alone (or > 50 % with family) and working in a leading role (managing director,
+  board member). Below that threshold a shareholder working for the company is an **employee**
+  under TyEL. ([Karma — TyEL 2026](https://karmaaccounts.fi/articles/tyel-pension-contribution-finland-2026))
+- **Withholding (ennakonpidätys)** on wages, reported to the **Incomes Register (Tulorekisteri)**
+  within **5 days** of the payday; employer contributions paid monthly on the 12th.
+- Employer's total cost is roughly **20 % on top of gross salary** before pension company
+  charges. ([Karma — employer costs](https://karmaaccounts.fi/articles/first-employee-payroll-costs-finland))
+
+## The compliance calendar (calendar-year Oy)
+
+| When | What | Penalty if late |
+|---|---| --- |
+| 12th of 2nd month after each VAT period | VAT return + payment (monthly) | €3/day up to €135 (1–45 days late), then €135 + 2 % of tax due |
+| Within 5 days of payday | Incomes Register report for wages | separate sanction |
+| 12th of month | Employer contributions (withholding + social) | late-payment interest |
+| 4 months after year end (30 Apr) | Financial statements approved; corporate tax return 6B (+ statements) | late-filing penalty; assessment by estimate with 25 % increase |
+| 8 months after year end (31 Aug) | Financial statements to PRH Trade Register | PRH late fee; deregistration risk if ignored |
+| Ongoing | EU sales list by the 20th for EU B2B goods/services | penalty |
+
+Sources: [Vero — late penalty charges](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/self-assessed-taxes/late-penalty-charges/),
+[Vero — corporate deadlines](https://www.vero.fi/en/businesses-and-corporations/important_dates_and_deadlines_for_corporate_taxpayers/),
+[PRH](https://www.prh.fi/en/companiesandorganisations/financial_statements/limited_liability_companies_co-operatives_and_other_companies/digital.html),
+[Karma — VAT deadlines](https://karmaaccounts.fi/articles/vat-return-deadlines-finland).
+
+**Late-payment interest** (viivästyskorko) is the reference rate + 7 percentage points, checked
+twice a year (Bank of Finland publishes it; 1.7–31.12.2026 rate is on
+[korkotutka.fi](https://korkotutka.fi/viivastyskorko/)). VAT late-filing penalty details:
+[vero.fi](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/self-assessed-taxes/late-penalty-charges/).

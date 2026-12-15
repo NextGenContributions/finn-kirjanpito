@@ -1,0 +1,128 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "purchases.detail_title"}} — {{.Invoice.SupplierName}}</h1>
+      <p class="page-subtitle">
+        <span>{{.Invoice.Date}}</span>
+        {{if .Invoice.InvoiceRef}}<span aria-hidden="true">·</span><span>{{.Invoice.InvoiceRef}}</span>{{end}}
+        <span aria-hidden="true">·</span>
+        <span>{{.Invoice.VATTreatment}}</span>
+        <span aria-hidden="true">·</span>
+        {{if eq .Invoice.Status "paid"}}<span class="badge badge-success">{{T .Lang "purchases.status_paid"}}</span>
+        {{else if eq .Invoice.Status "reversed"}}<span class="badge badge-danger">{{T .Lang "purchases.status_reversed"}}</span>
+        {{else}}<span class="badge badge-warn">{{T .Lang "purchases.status_unpaid"}}</span>{{end}}
+      </p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/purchases">{{T .Lang "common.back"}}</a>
+      {{if .Invoice.JournalEntryID}}
+      <a class="btn btn-ghost btn-sm" href="/journal/{{DerefInt64 .Invoice.JournalEntryID}}">{{T .Lang "sales.ledger_link"}}</a>
+      {{end}}
+    </div>
+  </div>
+
+  {{if .Invoice.MissingReceipt}}
+  <div class="alert alert-warn" role="status">
+    <strong>{{T .Lang "purchases.missing_receipt"}}</strong> — {{T .Lang "journal.voucher_missing"}}
+  </div>
+  {{end}}
+
+  <section class="card stack-md">
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "common.description"}}</th>
+            <th>{{T .Lang "common.account"}}</th>
+            <th class="num">{{T .Lang "common.qty"}}</th>
+            <th class="num">{{T .Lang "common.unit_price"}}</th>
+            <th class="num">{{T .Lang "common.vat_rate"}}</th>
+            <th class="num">{{T .Lang "common.net"}}</th>
+            <th class="num">{{T .Lang "common.vat"}}</th>
+            <th class="num">{{T .Lang "common.gross"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Invoice.Lines}}
+          <tr>
+            <td>{{.Description}}</td>
+            <td>{{.AccountCode}} {{.AccountName $.Lang}}</td>
+            <td class="num">{{FormatQty .QtyMilli $.Lang}}</td>
+            <td class="num">{{FormatEUR .UnitPriceCents $.Lang}}</td>
+            <td class="num">{{FormatVATRate .VATRateBP $.Lang}}</td>
+            <td class="num">{{FormatEUR .NetCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .VATCents $.Lang}}</td>
+            <td class="num"><strong>{{FormatEUR .GrossCents $.Lang}}</strong></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="totals-bar">
+      <div class="totals-item"><span class="totals-label">{{T .Lang "common.net"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalNetCents .Lang}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T .Lang "common.vat"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalVATCents .Lang}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T .Lang "common.gross"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalGrossCents .Lang}}</span></div>
+    </div>
+  </section>
+
+  <div class="two-col">
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "common.receipt"}}</h2>
+      {{if .Voucher}}
+      <div class="item-row">
+        <span>{{.Voucher.Filename}} ({{.Voucher.MIME}})</span>
+        <a class="btn btn-primary btn-sm" href="/files/{{.Voucher.ID}}">{{T .Lang "common.view"}}</a>
+      </div>
+      {{end}}
+      <form method="post" action="/purchases/{{.Invoice.ID}}/voucher" enctype="multipart/form-data" class="stack-md">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="field">
+          <label for="pv-file">{{T .Lang "purchases.receipt_upload"}}</label>
+          <input id="pv-file" type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png" required>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">{{T .Lang "common.upload"}}</button>
+        </div>
+      </form>
+    </section>
+
+    {{if eq .Invoice.Status "unpaid"}}
+    <div class="stack-md">
+      <section class="card">
+        <h2 class="section-title">{{T .Lang "purchases.mark_paid"}}</h2>
+        <form method="post" action="/purchases/{{.Invoice.ID}}/pay" class="form-inline">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <div class="field">
+            <label for="pp-date">{{T .Lang "purchases.pay_date"}}</label>
+            <input id="pp-date" type="date" name="pay_date" value="{{.Today}}" required>
+          </div>
+          <button type="submit" class="btn btn-primary">{{T .Lang "purchases.mark_paid"}}</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2 class="section-title">{{T .Lang "purchases.reverse"}}</h2>
+        <form method="post" action="/purchases/{{.Invoice.ID}}/reverse" class="stack-md">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <div class="form-grid">
+            <div class="field">
+              <label for="pr-date">{{T .Lang "journal.reverse_date"}}</label>
+              <input id="pr-date" type="date" name="reverse_date" value="{{.Today}}" required>
+            </div>
+            <div class="field">
+              <label for="pr-reason">{{T .Lang "journal.reverse_reason"}}</label>
+              <input id="pr-reason" type="text" name="reason">
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-danger">{{T .Lang "purchases.reverse"}}</button>
+          </div>
+        </form>
+      </section>
+    </div>
+    {{end}}
+  </div>
+</section>
+{{end}}

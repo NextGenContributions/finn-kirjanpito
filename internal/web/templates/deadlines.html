@@ -1,0 +1,128 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">
+        {{T .Lang "deadlines.title"}}
+        <a class="help-q" href="/help/deadlines-and-penalties" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+      </h1>
+      <p class="page-subtitle">
+        {{if .VATRegistered}}
+        {{T .Lang "deadlines.subtitle_vat" (T .Lang .VATPeriodKey)}}
+        {{else}}
+        {{T .Lang "deadlines.subtitle_non_vat"}}
+        {{end}}
+      </p>
+    </div>
+    <div class="btn-group">
+      <span class="pill">{{T .Lang "deadlines.open_count" .OpenCount}}</span>
+      {{if gt .OverdueCount 0}}
+      <span class="badge badge-danger">{{T .Lang "deadlines.overdue_count" .OverdueCount}}</span>
+      {{end}}
+    </div>
+  </div>
+
+  {{if not .VATRegistered}}
+  <div class="alert alert-warn">
+    {{T .Lang "deadlines.non_vat_banner"}}
+  </div>
+  {{end}}
+
+  <section class="card stack-md">
+    <div class="card-head">
+      <h2 class="section-title">
+        {{T .Lang "deadlines.calendar_title"}}
+        <a class="help-q" href="/help/deadlines-and-penalties" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+      </h2>
+    </div>
+    {{if .Months}}
+    <div class="calendar-grid">
+      {{range .Months}}
+      <article class="calendar-month">
+        <h3 class="calendar-month-title">{{.Month}}</h3>
+        <ul class="item-list">
+          {{range .Items}}
+          <li class="item-row{{if .IsOverdue}} is-danger{{else if eq .Status "done"}} is-done-row{{end}}">
+            <div class="stack-xs">
+              <a href="{{.Href}}" class="item-title">{{T $.Lang .KindKey .Period}}</a>
+              <span class="muted-note">{{.DueDate}}</span>
+            </div>
+            <div class="btn-group">
+              {{if eq .Status "done"}}
+              <span class="badge badge-success">{{T $.Lang "deadlines.status_done"}}</span>
+              {{else if .IsOverdue}}
+              <span class="badge badge-danger">{{T $.Lang "deadlines.status_overdue"}}</span>
+              {{else}}
+              <span class="badge badge-muted">{{T $.Lang "deadlines.status_open"}}</span>
+              {{end}}
+              <form method="post" action="/deadlines/{{.ID}}/toggle">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-ghost btn-sm">
+                  {{if eq .Status "done"}}{{T $.Lang "deadlines.undo"}}{{else}}{{T $.Lang "deadlines.mark_done"}}{{end}}
+                </button>
+              </form>
+            </div>
+          </li>
+          {{end}}
+        </ul>
+      </article>
+      {{end}}
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "deadlines.empty"}}</p>
+    {{end}}
+  </section>
+
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "deadlines.list_title"}}</h2>
+    {{if .Rows}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "deadlines.col_obligation"}}</th>
+            <th>{{T .Lang "common.period"}}</th>
+            <th>{{T .Lang "common.due_date"}}</th>
+            <th>{{T .Lang "common.status"}}</th>
+            <th>{{T .Lang "common.actions"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Rows}}
+          <tr class="{{if .IsOverdue}}is-error-row{{end}}">
+            <td><a href="{{.Href}}">{{T $.Lang .KindKey .Period}}</a></td>
+            <td>{{.Period}}</td>
+            <td>
+              <strong>{{.DueDate}}</strong>
+              {{if and (eq .Status "open") (not .IsOverdue)}}
+              <span class="muted-note">({{T $.Lang "deadlines.days_left" .DaysLeft}})</span>
+              {{end}}
+            </td>
+            <td>
+              {{if eq .Status "done"}}
+              <span class="badge badge-success">{{T $.Lang "deadlines.status_done"}}</span>
+              {{else if .IsOverdue}}
+              <span class="badge badge-danger">{{T $.Lang "deadlines.status_overdue"}}</span>
+              {{else}}
+              <span class="badge badge-muted">{{T $.Lang "deadlines.status_open"}}</span>
+              {{end}}
+            </td>
+            <td>
+              <form method="post" action="/deadlines/{{.ID}}/toggle" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <button type="submit" class="btn btn-ghost btn-sm">
+                  {{if eq .Status "done"}}{{T $.Lang "deadlines.undo"}}{{else}}{{T $.Lang "deadlines.mark_done"}}{{end}}
+                </button>
+              </form>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "deadlines.empty"}}</p>
+    {{end}}
+  </section>
+</section>
+{{end}}

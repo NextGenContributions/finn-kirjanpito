@@ -1,0 +1,71 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "sales.title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "sales.subtitle"}}</p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/sales/csv">{{T .Lang "common.export_csv"}}</a>
+      <a class="btn btn-primary btn-sm" href="/sales/new">{{T .Lang "sales.new"}}</a>
+    </div>
+  </div>
+
+  <div class="btn-group">
+    <a class="btn btn-sm {{if eq .StatusFilter ""}}btn-primary{{else}}btn-ghost{{end}}" href="/sales">{{T .Lang "common.all"}}</a>
+    <a class="btn btn-sm {{if eq .StatusFilter "draft"}}btn-primary{{else}}btn-ghost{{end}}" href="/sales?status=draft">{{T .Lang "sales.status_draft"}}</a>
+    <a class="btn btn-sm {{if eq .StatusFilter "sent"}}btn-primary{{else}}btn-ghost{{end}}" href="/sales?status=sent">{{T .Lang "sales.status_sent"}}</a>
+    <a class="btn btn-sm {{if eq .StatusFilter "paid"}}btn-primary{{else}}btn-ghost{{end}}" href="/sales?status=paid">{{T .Lang "sales.status_paid"}}</a>
+    <a class="btn btn-sm {{if eq .StatusFilter "credited"}}btn-primary{{else}}btn-ghost{{end}}" href="/sales?status=credited">{{T .Lang "sales.status_credited"}}</a>
+  </div>
+
+  <section class="card">
+    {{if .Invoices}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "sales.number"}}</th>
+            <th>{{T .Lang "common.date"}}</th>
+            <th>{{T .Lang "common.due_date"}}</th>
+            <th>{{T .Lang "sales.customer"}}</th>
+            <th>{{T .Lang "common.status"}}</th>
+            <th class="num">{{T .Lang "common.net"}}</th>
+            <th class="num">{{T .Lang "common.vat"}}</th>
+            <th class="num">{{T .Lang "common.gross"}}</th>
+            <th>{{T .Lang "common.actions"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Invoices}}
+          <tr{{if and (eq .Status "sent") (lt .DueDate $.Today)}} class="is-flagged"{{end}}>
+            <td><strong>{{if .Number}}{{.Number}}{{else}}{{T $.Lang "sales.draft_badge"}}{{end}}</strong></td>
+            <td>{{.Date}}</td>
+            <td>{{.DueDate}}</td>
+            <td>{{.CustomerName}}</td>
+            <td>
+              {{if eq .Status "paid"}}<span class="badge badge-success">{{T $.Lang "sales.status_paid"}}</span>
+              {{else if eq .Status "sent"}}<span class="badge badge-warn">{{T $.Lang "sales.status_sent"}}</span>
+              {{else if eq .Status "credited"}}<span class="badge badge-danger">{{T $.Lang "sales.status_credited"}}</span>
+              {{else}}<span class="badge">{{T $.Lang "sales.status_draft"}}</span>{{end}}
+            </td>
+            <td class="num">{{FormatEUR .TotalNetCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .TotalVATCents $.Lang}}</td>
+            <td class="num"><strong>{{FormatEUR .TotalGrossCents $.Lang}}</strong></td>
+            <td class="btn-group">
+              <a class="btn btn-ghost btn-sm" href="/sales/{{.ID}}">{{T $.Lang "common.view"}}</a>
+              {{if ne .Status "draft"}}
+              <a class="btn btn-ghost btn-sm" href="/sales/{{.ID}}/print">{{T $.Lang "common.print"}}</a>
+              {{end}}
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "sales.empty"}}</p>
+    {{end}}
+  </section>
+</section>
+{{end}}

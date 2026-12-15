@@ -1,0 +1,77 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "purchases.title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "purchases.subtitle"}}</p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/purchases/csv">{{T .Lang "common.export_csv"}}</a>
+      <a class="btn btn-primary btn-sm" href="/purchases/new">{{T .Lang "purchases.new"}}</a>
+    </div>
+  </div>
+
+  <div class="btn-group">
+    <a class="btn btn-sm {{if eq .StatusFilter ""}}btn-primary{{else}}btn-ghost{{end}}" href="/purchases">{{T .Lang "common.all"}}</a>
+    <a class="btn btn-sm {{if eq .StatusFilter "unpaid"}}btn-primary{{else}}btn-ghost{{end}}" href="/purchases?status=unpaid">{{T .Lang "purchases.status_unpaid"}}</a>
+    <a class="btn btn-sm {{if eq .StatusFilter "paid"}}btn-primary{{else}}btn-ghost{{end}}" href="/purchases?status=paid">{{T .Lang "purchases.status_paid"}}</a>
+    <a class="btn btn-sm {{if eq .StatusFilter "reversed"}}btn-primary{{else}}btn-ghost{{end}}" href="/purchases?status=reversed">{{T .Lang "purchases.status_reversed"}}</a>
+  </div>
+
+  <section class="card">
+    {{if .Invoices}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "common.date"}}</th>
+            <th>{{T .Lang "common.due_date"}}</th>
+            <th>{{T .Lang "purchases.supplier"}}</th>
+            <th>{{T .Lang "purchases.vat_treatment"}}</th>
+            <th>{{T .Lang "common.receipt"}}</th>
+            <th>{{T .Lang "common.status"}}</th>
+            <th class="num">{{T .Lang "common.net"}}</th>
+            <th class="num">{{T .Lang "common.vat"}}</th>
+            <th class="num">{{T .Lang "common.gross"}}</th>
+            <th>{{T .Lang "common.actions"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Invoices}}
+          <tr{{if or .MissingReceipt (and (eq .Status "unpaid") (lt .DueDate $.Today))}} class="is-flagged"{{end}}>
+            <td>{{.Date}}</td>
+            <td>{{.DueDate}}</td>
+            <td>
+              <strong>{{.SupplierName}}</strong>
+              {{if .InvoiceRef}}<div class="field-hint">{{.InvoiceRef}}</div>{{end}}
+            </td>
+            <td>{{.VATTreatment}}</td>
+            <td>
+              {{if .MissingReceipt}}
+              <span class="badge badge-warn">{{T $.Lang "purchases.missing_receipt"}}</span>
+              {{else if .VoucherID}}
+              <a class="badge badge-success" href="/files/{{DerefInt64 .VoucherID}}">{{T $.Lang "purchases.receipt_ok"}}</a>
+              {{else}}
+              <span class="badge">{{T $.Lang "common.none"}}</span>
+              {{end}}
+            </td>
+            <td>
+              {{if eq .Status "paid"}}<span class="badge badge-success">{{T $.Lang "purchases.status_paid"}}</span>
+              {{else if eq .Status "reversed"}}<span class="badge badge-danger">{{T $.Lang "purchases.status_reversed"}}</span>
+              {{else}}<span class="badge badge-warn">{{T $.Lang "purchases.status_unpaid"}}</span>{{end}}
+            </td>
+            <td class="num">{{FormatEUR .TotalNetCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .TotalVATCents $.Lang}}</td>
+            <td class="num"><strong>{{FormatEUR .TotalGrossCents $.Lang}}</strong></td>
+            <td><a class="btn btn-ghost btn-sm" href="/purchases/{{.ID}}">{{T $.Lang "common.view"}}</a></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "purchases.empty"}}</p>
+    {{end}}
+  </section>
+</section>
+{{end}}

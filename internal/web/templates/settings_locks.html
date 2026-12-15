@@ -1,0 +1,66 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head">
+    <h1 class="page-title">{{T .Lang "settings.locks_title"}}</h1>
+    <p class="page-subtitle">{{T .Lang "settings.locks_subtitle"}}</p>
+  </div>
+
+  <nav class="subnav" aria-label="{{T .Lang "settings.title"}}">
+    <a href="/settings" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_general"}}</a>
+    <a href="/settings/locks" class="btn btn-sm btn-primary">{{T .Lang "settings.tab_locks"}}</a>
+    <a href="/settings/retention" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_retention"}}</a>
+    {{if .IsAdmin}}
+    <a href="/settings/backup" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_backup"}}</a>
+    <a href="/settings/audit" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_audit"}}</a>
+    {{end}}
+  </nav>
+
+  {{if .SuccessMsg}}
+  <div class="alert alert-success" role="status">{{.SuccessMsg}}</div>
+  {{end}}
+
+  <section class="card stack-md">
+    <p class="why-box">{{T .Lang "settings.locks_why"}}</p>
+    {{if .Locks}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "common.period"}}</th>
+            <th>{{T .Lang "settings.lock_kind"}}</th>
+            <th>{{T .Lang "settings.locked_at"}}</th>
+            <th>{{T .Lang "settings.locked_by"}}</th>
+            {{if .IsAdmin}}<th>{{T .Lang "common.actions"}}</th>{{end}}
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Locks}}
+          <tr>
+            <td><strong>{{.Period}}</strong></td>
+            <td><span class="badge badge-muted">{{.Kind}}</span></td>
+            <td>{{.LockedAt}}</td>
+            <td>{{if .LockedByName}}{{.LockedByName}}{{else}}—{{end}}</td>
+            {{if $.IsAdmin}}
+            <td>
+              <form method="post" action="/settings/locks/{{.Period}}/unlock" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <label class="checkbox-row">
+                  <input type="checkbox" name="confirm" value="1" required>
+                  <span>{{T $.Lang "settings.unlock_confirm_label"}}</span>
+                </label>
+                <input type="text" name="reason" class="compact-input" placeholder="{{T $.Lang "settings.unlock_reason_placeholder"}}">
+                <button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "settings.unlock_btn"}}</button>
+              </form>
+            </td>
+            {{end}}
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "settings.locks_empty"}}</p>
+    {{end}}
+  </section>
+</section>
+{{end}}

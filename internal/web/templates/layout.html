@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{T .Lang .TitleKey}} — {{T .Lang "app.name"}}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">{{T .Lang "app.skip_to_content"}}</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a class="brand" href="/">
+          <span class="brand-mark" aria-hidden="true">€</span>
+          <span class="brand-text">
+            <span class="brand-name">{{T .Lang "app.name"}}</span>
+            <span class="brand-sub">{{T .Lang "app.tagline"}}</span>
+          </span>
+        </a>
+        {{if .Authenticated}}
+        <button type="button" class="nav-toggle" data-nav-toggle aria-expanded="false" aria-controls="primary-nav">
+          {{T .Lang "nav.menu"}}
+        </button>
+        {{end}}
+      </div>
+
+      <div class="header-actions">
+        <form method="post" action="/lang" class="lang-form">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="next" value="{{.CurrentPath}}">
+          <input type="hidden" name="lang" value="{{otherLang .Lang}}">
+          <button type="submit" class="btn btn-ghost btn-sm" aria-label="{{T .Lang "lang.current"}}">
+            {{if eq .Lang "fi"}}{{T .Lang "lang.switch_to_en"}}{{else}}{{T .Lang "lang.switch_to_fi"}}{{end}}
+          </button>
+        </form>
+
+        {{if .Authenticated}}
+        <span class="user-badge">{{.UserName}}</span>
+        <form method="post" action="/logout" class="logout-form">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <button type="submit" class="btn btn-ghost btn-sm">{{T .Lang "nav.logout"}}</button>
+        </form>
+        {{end}}
+      </div>
+    </div>
+
+    {{if .Authenticated}}
+    <nav id="primary-nav" class="site-nav" data-nav-menu aria-label="{{T .Lang "nav.menu"}}">
+      <div class="container nav-list">
+        <a href="/" class="nav-link{{if eq .ActiveNav "dashboard"}} is-active{{end}}">{{T .Lang "nav.dashboard"}}</a>
+        <a href="/sales" class="nav-link{{if eq .ActiveNav "sales"}} is-active{{end}}">{{T .Lang "nav.sales"}}</a>
+        <a href="/purchases" class="nav-link{{if eq .ActiveNav "purchases"}} is-active{{end}}">{{T .Lang "nav.purchases"}}</a>
+        <a href="/journal" class="nav-link{{if eq .ActiveNav "journal"}} is-active{{end}}">{{T .Lang "nav.journal"}}</a>
+        <a href="/vat" class="nav-link{{if eq .ActiveNav "vat"}} is-active{{end}}">{{T .Lang "nav.vat"}}</a>
+        <a href="/contacts" class="nav-link{{if eq .ActiveNav "contacts"}} is-active{{end}}">{{T .Lang "nav.contacts"}}</a>
+        <a href="/accounts" class="nav-link{{if eq .ActiveNav "accounts"}} is-active{{end}}">{{T .Lang "nav.accounts"}}</a>
+        <a href="/bank" class="nav-link{{if eq .ActiveNav "bank"}} is-active{{end}}">{{T .Lang "nav.bank"}}</a>
+        <a href="/reports/trial-balance" class="nav-link{{if eq .ActiveNav "reports"}} is-active{{end}}">{{T .Lang "nav.reports"}}</a>
+        <a href="/year-end" class="nav-link{{if eq .ActiveNav "yearend"}} is-active{{end}}">{{T .Lang "nav.yearend"}}</a>
+        <a href="/deadlines" class="nav-link{{if eq .ActiveNav "deadlines"}} is-active{{end}}">{{T .Lang "nav.deadlines"}}</a>
+        <a href="/help" class="nav-link{{if eq .ActiveNav "help"}} is-active{{end}}">{{T .Lang "nav.help"}}</a>
+        <a href="/settings" class="nav-link{{if eq .ActiveNav "settings"}} is-active{{end}}">{{T .Lang "nav.settings"}}</a>
+      </div>
+    </nav>
+    {{end}}
+  </header>
+
+  <main id="main-content" class="container main-content">
+    {{if .ErrorMsg}}
+    <div class="alert alert-error" role="alert">{{.ErrorMsg}}</div>
+    {{end}}
+    {{template "content" .}}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>{{T .Lang "app.footer_disclaimer"}}</span>
+      <div class="btn-group">
+        <a href="/help/glossary">{{T .Lang "nav.glossary"}}</a>
+        <span aria-hidden="true">·</span>
+        <span class="muted">{{T .Lang "app.footer_version" .Version}}</span>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

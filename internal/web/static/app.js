@@ -1,0 +1,267 @@
+(function () {
+  "use strict";
+
+  var navToggle = document.querySelector("[data-nav-toggle]");
+  var navMenu = document.querySelector("[data-nav-menu]");
+  if (navToggle && navMenu) {
+    navToggle.addEventListener("click", function () {
+      var expanded = navMenu.classList.toggle("is-open");
+      navToggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+    });
+  }
+
+  var vatToggle = document.querySelector("[data-vat-toggle]");
+  var vatFields = document.querySelectorAll("[data-vat-fields]");
+  if (vatToggle && vatFields.length > 0) {
+    var syncVATVisibility = function () {
+      vatFields.forEach(function (el) {
+        if (vatToggle.checked) {
+          el.classList.remove("is-hidden");
+        } else {
+          el.classList.add("is-hidden");
+        }
+      });
+    };
+    vatToggle.addEventListener("change", syncVATVisibility);
+    syncVATVisibility();
+  }
+
+  document.querySelectorAll("[data-print-btn]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      window.print();
+    });
+  });
+
+  function parseDecimalToScaled(raw, scale) {
+    var s = String(raw || "").trim().replace(/\s+/g, "").replace(",", ".");
+    if (!s) {
+      return 0;
+    }
+    var neg = false;
+    if (s.charAt(0) === "-") {
+      neg = true;
+      s = s.slice(1);
+    }
+    var parts = s.split(".");
+    if (parts.length > 2) {
+      return 0;
+    }
+    var whole = parseInt(parts[0] || "0", 10);
+    if (isNaN(whole)) {
+      return 0;
+    }
+    var fracStr = parts[1] || "";
+    var digits = Math.round(Math.log10(scale));
+    while (fracStr.length < digits) {
+      fracStr += "0";
+    }
+    fracStr = fracStr.slice(0, digits);
+    var frac = parseInt(fracStr || "0", 10);
+    if (isNaN(frac)) {
+      return 0;
+    }
+    var res = whole * scale + frac;
+    return neg ? -res : res;
+  }
+
+  function halfUpDiv(num, den) {
+    if (num >= 0) {
+      return Math.floor((num + Math.floor(den / 2)) / den);
+    }
+    return -Math.floor((-num + Math.floor(den / 2)) / den);
+  }
+
+  function formatEUR(cents, lang) {
+    var neg = cents < 0;
+    var abs = Math.abs(cents);
+    var whole = Math.floor(abs / 100);
+    var frac = abs % 100;
+    var sep = lang === "fi" ? " " : ",";
+    var dec = lang === "fi" ? "," : ".";
+    var wholeStr = String(whole).replace(/\B(?=(\d{3})+(?!\d))/g, sep);
+    var fracStr = frac < 10 ? "0" + frac : String(frac);
+    return (neg ? "-" : "") + wholeStr + dec + fracStr + " €";
+  }
+
+  var docLang = document.documentElement.lang === "fi" ? "fi" : "en";
+
+  // Dynamic sales / purchase invoice form lines & live totals.
+  document.querySelectorAll("[data-invoice-form]").forEach(function (form) {
+    var mode = form.getAttribute("data-invoice-form"); // "sales" or "purchase"
+    var vatReg = form.getAttribute("data-vat-registered") === "1";
+    var body = form.querySelector("[data-lines-body]");
+    var addBtn = form.querySelector("[data-add-line]");
+    var treatSel = form.querySelector("[data-vat-treatment]");
+    var contactSel = form.querySelector("[data-contact-select]");
+    var contactNameInput = form.querySelector("[data-contact-name]");
+    var rcHint = form.querySelector("[data-rc-hint]");
+
+    if (contactSel && contactNameInput) {
+      contactSel.addEventListener("change", function () {
+        var opt = contactSel.options[contactSel.selectedIndex];
+        if (opt && opt.value) {
+          contactNameInput.value = opt.getAttribute("data-name") || opt.textContent.trim();
+        }
+      });
+    }
+
+    function recalcInvoice() {
+      var treat = treatSel ? treatSel.value : "domestic";
+      if (rcHint) {
+        if (treat === "reverse_charge" || treat === "eu_b2b") {
+          rcHint.classList.remove("is-hidden");
+        } else {
+          rcHint.classList.add("is-hidden");
+        }
+      }
+
+      var totalNet = 0;
+      var totalVAT = 0;
+      var totalGross = 0;
+
+      body.querySelectorAll("[data-line-row]").forEach(function (row) {
+        var qtyInput = row.querySelector("[data-line-qty]");
+        var priceInput = row.querySelector("[data-line-price]");
+        var rateSelect = row.querySelector("[data-line-rate]");
+        var netCell = row.querySelector("[data-line-net]");
+        var vatCell = row.querySelector("[data-line-vat]");
+        var grossCell = row.querySelector("[data-line-gross]");
+
+        var qtyMilli = parseDecimalToScaled(qtyInput ? qtyInput.value : "1", 1000);
+        var priceCents = parseDecimalToScaled(priceInput ? priceInput.value : "0", 100);
+        var rateBP = rateSelect ? parseInt(rateSelect.value || "0", 10) : 0;
+
+        if (!vatReg) {
+          rateBP = 0;
+        } else if (mode === "sales" && treat !== "domestic") {
+          rateBP = 0;
+        } else if (mode === "purchase" && treat === "exempt") {
+          rateBP = 0;
+        } else if (mode === "purchase" && (treat === "reverse_charge" || treat === "eu_b2b") && rateBP === 0) {
+          rateBP = 2550;
+        }
+
+        var net = halfUpDiv(qtyMilli * priceCents, 1000);
+        var vat = halfUpDiv(net * rateBP, 10000);
+        var gross = net + vat;
+        if (mode === "purchase" && (treat === "reverse_charge" || treat === "eu_b2b")) {
+          gross = net;
+        }
+
+        totalNet += net;
+        totalVAT += vat;
+        totalGross += gross;
+
+        if (netCell) netCell.textContent = formatEUR(net, docLang);
+        if (vatCell) vatCell.textContent = formatEUR(vat, docLang);
+        if (grossCell) grossCell.textContent = formatEUR(gross, docLang);
+      });
+
+      var netEl = form.querySelector("[data-total-net]");
+      var vatEl = form.querySelector("[data-total-vat]");
+      var grossEl = form.querySelector("[data-total-gross]");
+      if (netEl) netEl.textContent = formatEUR(totalNet, docLang);
+      if (vatEl) vatEl.textContent = formatEUR(totalVAT, docLang);
+      if (grossEl) grossEl.textContent = formatEUR(totalGross, docLang);
+    }
+
+    if (addBtn && body) {
+      addBtn.addEventListener("click", function () {
+        var rows = body.querySelectorAll("[data-line-row]");
+        if (rows.length === 0) return;
+        var clone = rows[0].cloneNode(true);
+        clone.querySelectorAll("input").forEach(function (inp) {
+          if (inp.hasAttribute("data-line-qty")) {
+            inp.value = "1";
+          } else {
+            inp.value = "";
+          }
+        });
+        body.appendChild(clone);
+        recalcInvoice();
+      });
+    }
+
+    if (body) {
+      body.addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-remove-line]");
+        if (!btn) return;
+        var rows = body.querySelectorAll("[data-line-row]");
+        if (rows.length <= 1) return;
+        var row = btn.closest("[data-line-row]");
+        if (row) row.remove();
+        recalcInvoice();
+      });
+      body.addEventListener("input", recalcInvoice);
+      body.addEventListener("change", recalcInvoice);
+    }
+    if (treatSel) {
+      treatSel.addEventListener("change", recalcInvoice);
+    }
+    recalcInvoice();
+  });
+
+  // Dynamic manual journal entry form + live balance check.
+  document.querySelectorAll("[data-journal-form]").forEach(function (form) {
+    var body = form.querySelector("[data-jlines-body]");
+    var addBtn = form.querySelector("[data-add-jline]");
+    var debitOut = form.querySelector("[data-j-debit-total]");
+    var creditOut = form.querySelector("[data-j-credit-total]");
+    var diffOut = form.querySelector("[data-j-diff]");
+    var statusBadge = form.querySelector("[data-j-status]");
+    var okLabel = form.getAttribute("data-ok-label") || "Balanced";
+    var badLabel = form.getAttribute("data-bad-label") || "Unbalanced";
+
+    function recalcJournal() {
+      var sumDebit = 0;
+      var sumCredit = 0;
+      body.querySelectorAll("[data-jline-row]").forEach(function (row) {
+        var dInp = row.querySelector("[data-j-debit]");
+        var cInp = row.querySelector("[data-j-credit]");
+        sumDebit += parseDecimalToScaled(dInp ? dInp.value : "0", 100);
+        sumCredit += parseDecimalToScaled(cInp ? cInp.value : "0", 100);
+      });
+      var diff = sumDebit - sumCredit;
+      if (debitOut) debitOut.textContent = formatEUR(sumDebit, docLang);
+      if (creditOut) creditOut.textContent = formatEUR(sumCredit, docLang);
+      if (diffOut) diffOut.textContent = formatEUR(diff, docLang);
+      if (statusBadge) {
+        if (sumDebit > 0 && diff === 0) {
+          statusBadge.textContent = okLabel;
+          statusBadge.className = "badge badge-success";
+        } else {
+          statusBadge.textContent = badLabel;
+          statusBadge.className = "badge badge-danger";
+        }
+      }
+    }
+
+    if (addBtn && body) {
+      addBtn.addEventListener("click", function () {
+        var rows = body.querySelectorAll("[data-jline-row]");
+        if (rows.length === 0) return;
+        var clone = rows[0].cloneNode(true);
+        clone.querySelectorAll("input").forEach(function (inp) {
+          inp.value = "";
+        });
+        body.appendChild(clone);
+        recalcJournal();
+      });
+    }
+
+    if (body) {
+      body.addEventListener("click", function (e) {
+        var btn = e.target.closest("[data-remove-jline]");
+        if (!btn) return;
+        var rows = body.querySelectorAll("[data-jline-row]");
+        if (rows.length <= 2) return;
+        var row = btn.closest("[data-jline-row]");
+        if (row) row.remove();
+        recalcJournal();
+      });
+      body.addEventListener("input", recalcJournal);
+      body.addEventListener("change", recalcJournal);
+    }
+    recalcJournal();
+  });
+})();
