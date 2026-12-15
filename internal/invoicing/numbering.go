@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -41,14 +42,27 @@ func AllocateSalesInvoiceNumber(ctx context.Context, tx *sql.Tx, year int) (stri
 	return fmt.Sprintf("%04d-%04d", year, next), nil
 }
 
+// ErrAmountOverflow indicates an amount cannot be represented as integer euro cents.
+var ErrAmountOverflow = errors.New("invoice amount exceeds supported range")
+
 // CalcLine computes net, VAT, and gross euro cents using pure integer half-up rounding.
 // qtyMilli is quantity * 1000 (e.g. 1.500 = 1500), unitPriceCents is net unit price in cents,
 // and vatRateBP is VAT rate in basis points (e.g. 2550 = 25.5%).
-func CalcLine(qtyMilli, unitPriceCents int64, vatRateBP int) (netCents, vatCents, grossCents int64) {
+func CalcLine(qtyMilli, unitPriceCents int64, vatRateBP int) (netCents, vatCents, grossCents int64, err error) {
+	if qtyMilli < 0 || unitPriceCents < 0 || vatRateBP < 0 ||
+		(qtyMilli != 0 && unitPriceCents > math.MaxInt64/qtyMilli) {
+		return 0, 0, 0, ErrAmountOverflow
+	}
 	netCents = halfUpDiv(qtyMilli*unitPriceCents, 1000)
+	if vatRateBP != 0 && netCents > math.MaxInt64/int64(vatRateBP) {
+		return 0, 0, 0, ErrAmountOverflow
+	}
 	vatCents = halfUpDiv(netCents*int64(vatRateBP), 10000)
+	if vatCents > math.MaxInt64-netCents {
+		return 0, 0, 0, ErrAmountOverflow
+	}
 	grossCents = netCents + vatCents
-	return netCents, vatCents, grossCents
+	return netCents, vatCents, grossCents, nil
 }
 
 // halfUpDiv performs exact integer division rounded half-up (symmetric for negative numbers).
@@ -56,10 +70,24 @@ func halfUpDiv(num, den int64) int64 {
 	if den <= 0 {
 		return 0
 	}
-	if num >= 0 {
-		return (num + den/2) / den
+	quotient, remainder := num/den, num%den
+	if remainder >= (den+1)/2 {
+		return quotient + 1
 	}
-	return -((-num + den/2) / den)
+	if remainder <= -((den + 1) / 2) {
+		return quotient - 1
+	}
+	return quotient
+}
+
+func addCents(total, amount int64) (int64, error) {
+	if amount > 0 && total > math.MaxInt64-amount {
+		return 0, ErrAmountOverflow
+	}
+	if amount < 0 && total < math.MinInt64-amount {
+		return 0, ErrAmountOverflow
+	}
+	return total + amount, nil
 }
 
 // ParseQtyMilli parses a quantity string (accepting '.' or ',' and up to 3 decimals) into milli-units.

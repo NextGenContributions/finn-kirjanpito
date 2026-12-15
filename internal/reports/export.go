@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"fmt"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/csvsafe"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
 )
 
@@ -15,10 +16,10 @@ func ExportTrialBalanceCSV(rep TrialBalanceReport, lang string) ([]byte, error) 
 	_ = w.Write([]string{"code", "account_fi", "account_en", "type", "debit_eur", "credit_eur", "balance_eur"})
 	for _, r := range rep.Rows {
 		_ = w.Write([]string{
-			r.Code,
-			r.NameFI,
-			r.NameEN,
-			r.Type,
+			csvsafe.Cell(r.Code),
+			csvsafe.Cell(r.NameFI),
+			csvsafe.Cell(r.NameEN),
+			csvsafe.Cell(r.Type),
 			money.FormatAmount(r.DebitCents, lang),
 			money.FormatAmount(r.CreditCents, lang),
 			money.FormatAmount(r.BalanceCents, lang),
@@ -44,8 +45,8 @@ func ExportIncomeStatementCSV(rep IncomeStatementReport, lang string) ([]byte, e
 	_ = w.Write([]string{"heading_fi", "helper_en", "amount_eur"})
 	for _, l := range rep.Lines {
 		_ = w.Write([]string{
-			l.HeadingFI,
-			l.HelperEN,
+			csvsafe.Cell(l.HeadingFI),
+			csvsafe.Cell(l.HelperEN),
 			money.FormatAmount(l.AmountCents, lang),
 		})
 	}
@@ -62,18 +63,18 @@ func ExportBalanceSheetCSV(rep BalanceSheetReport, lang string) ([]byte, error) 
 	w := csv.NewWriter(&buf)
 	_ = w.Write([]string{"section", "heading_fi", "helper_en", "amount_eur"})
 	for _, l := range rep.AssetLines {
-		_ = w.Write([]string{"Vastaavaa / Assets", l.HeadingFI, l.HelperEN, money.FormatAmount(l.AmountCents, lang)})
+		_ = w.Write([]string{csvsafe.Cell("Vastaavaa / Assets"), csvsafe.Cell(l.HeadingFI), csvsafe.Cell(l.HelperEN), money.FormatAmount(l.AmountCents, lang)})
 	}
 	for _, l := range rep.EquityLines {
-		_ = w.Write([]string{"Vastattavaa / Equity", l.HeadingFI, l.HelperEN, money.FormatAmount(l.AmountCents, lang)})
+		_ = w.Write([]string{csvsafe.Cell("Vastattavaa / Equity"), csvsafe.Cell(l.HeadingFI), csvsafe.Cell(l.HelperEN), money.FormatAmount(l.AmountCents, lang)})
 	}
 	for _, l := range rep.LiabilityLines {
-		_ = w.Write([]string{"Vastattavaa / Liabilities", l.HeadingFI, l.HelperEN, money.FormatAmount(l.AmountCents, lang)})
+		_ = w.Write([]string{csvsafe.Cell("Vastattavaa / Liabilities"), csvsafe.Cell(l.HeadingFI), csvsafe.Cell(l.HelperEN), money.FormatAmount(l.AmountCents, lang)})
 	}
 	_ = w.Write([]string{
 		"Vastattavaa / Total",
-		"Vastattavaa yhteensä",
-		"Total equity and liabilities",
+		csvsafe.Cell("Vastattavaa yhteensä"),
+		csvsafe.Cell("Total equity and liabilities"),
 		money.FormatAmount(rep.TotalEquityAndLiabilities, lang),
 	})
 	w.Flush()
@@ -97,7 +98,7 @@ func ExportMonthlyPLCSV(rep MonthlyPLReport, lang string) ([]byte, error) {
 
 	for _, r := range rep.Rows {
 		row := make([]string, 0, 15)
-		row = append(row, r.HeadingFI, r.HelperEN)
+		row = append(row, csvsafe.Cell(r.HeadingFI), csvsafe.Cell(r.HelperEN))
 		for _, c := range r.MonthlyCents {
 			row = append(row, money.FormatAmount(c, lang))
 		}

@@ -117,6 +117,13 @@ func TestLedgerValidationReversalLocksAndTrialBalance(t *testing.T) {
 	if revDetail.Reverses == nil || *revDetail.Reverses != entryID {
 		t.Fatalf("expected reverses=%d, got %v", entryID, revDetail.Reverses)
 	}
+	origDetail, err := GetEntry(ctx, sqlDB, entryID)
+	if err != nil {
+		t.Fatalf("GetEntry original after reversal: %v", err)
+	}
+	if origDetail.ReversedBy == nil || *origDetail.ReversedBy != revID {
+		t.Fatalf("expected original reversed_by=%d, got %v", revID, origDetail.ReversedBy)
+	}
 	if _, revErr := ReverseEntryDB(ctx, sqlDB, entryID, "2026-03-12", nil, "Second reversal"); !errors.Is(revErr, ErrAlreadyReversed) {
 		t.Fatalf("double reversal err = %v, want ErrAlreadyReversed", revErr)
 	}
@@ -141,6 +148,54 @@ func TestLedgerValidationReversalLocksAndTrialBalance(t *testing.T) {
 	audits, err := ListAuditLog(ctx, sqlDB, 20)
 	if err != nil || len(audits) < 3 {
 		t.Fatalf("expected audit log entries, got len=%d err=%v", len(audits), err)
+	}
+}
+
+func TestPostedEntryAndPostingRowsAreImmutableInDatabase(t *testing.T) {
+	sqlDB, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer sqlDB.Close()
+	ctx := context.Background()
+	bank, err := GetAccountByCode(ctx, sqlDB, "1910")
+	if err != nil {
+		t.Fatal(err)
+	}
+	equity, err := GetAccountByCode(ctx, sqlDB, "2010")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryID, err := CreateEntry(ctx, sqlDB, EntryInput{
+		Date:        "2026-03-10",
+		Description: "Share capital",
+		Lines: []PostingInput{
+			{AccountID: bank.ID, DebitCents: 1000},
+			{AccountID: equity.ID, CreditCents: 1000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var postingID int64
+	if err := sqlDB.QueryRow(`SELECT id FROM postings WHERE entry_id = ? ORDER BY id LIMIT 1`, entryID).Scan(&postingID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		sql  string
+		args []any
+	}{
+		{"posting update", `UPDATE postings SET debit_cents = 999 WHERE id = ?`, []any{postingID}},
+		{"posting delete", `DELETE FROM postings WHERE id = ?`, []any{postingID}},
+		{"entry update", `UPDATE journal_entries SET description = 'edited' WHERE id = ?`, []any{entryID}},
+		{"entry delete", `DELETE FROM journal_entries WHERE id = ?`, []any{entryID}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := sqlDB.ExecContext(ctx, tc.sql, tc.args...); err == nil {
+				t.Fatal("mutation unexpectedly succeeded")
+			}
+		})
 	}
 }
 

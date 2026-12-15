@@ -19,6 +19,8 @@ var (
 	ErrSalesInvoiceNotFound = errors.New("sales invoice not found")
 	// ErrInvalidSalesInvoice indicates validation failure on sales invoice fields or lines.
 	ErrInvalidSalesInvoice = errors.New("invalid sales invoice")
+	// ErrEUCustomerVATNumberRequired indicates an EU B2B invoice has no customer VAT number.
+	ErrEUCustomerVATNumberRequired = errors.New("EU B2B sales require a customer VAT number")
 	// ErrInvalidStatusTransition indicates an illegal state change (e.g., editing a finalised invoice).
 	ErrInvalidStatusTransition = errors.New("invalid invoice status transition")
 )
@@ -721,16 +723,24 @@ func prepareSalesInvoice(ctx context.Context, tx *sql.Tx, in SalesInvoiceInput) 
 	if _, dueErr := time.Parse("2006-01-02", in.DueDate); dueErr != nil {
 		return SalesInvoiceInput{}, nil, 0, 0, 0, fmt.Errorf("%w: invalid due date", ErrInvalidSalesInvoice)
 	}
+	var customer *Contact
 	if in.ContactID != nil && *in.ContactID > 0 {
 		c, cErr := GetContact(ctx, tx, *in.ContactID)
 		if cErr != nil {
 			return SalesInvoiceInput{}, nil, 0, 0, 0, cErr
 		}
+		if c.Type != "customer" {
+			return SalesInvoiceInput{}, nil, 0, 0, 0, fmt.Errorf("%w: contact is not a customer", ErrInvalidSalesInvoice)
+		}
+		customer = &c
 		if in.CustomerName == "" {
 			in.CustomerName = c.Name
 		}
 	} else {
 		in.ContactID = nil
+	}
+	if in.VATTreatment == "eu_b2b" && (customer == nil || strings.TrimSpace(customer.VATNumber) == "") {
+		return SalesInvoiceInput{}, nil, 0, 0, 0, ErrEUCustomerVATNumberRequired
 	}
 	if in.CustomerName == "" {
 		return SalesInvoiceInput{}, nil, 0, 0, 0, fmt.Errorf("%w: customer name is required", ErrInvalidSalesInvoice)
@@ -757,7 +767,10 @@ func prepareSalesInvoice(ctx context.Context, tx *sql.Tx, in SalesInvoiceInput) 
 		} else if !tax.IsValidVATRateBP(bp, invDate) {
 			return SalesInvoiceInput{}, nil, 0, 0, 0, fmt.Errorf("%w: unsupported VAT rate %s", ErrInvalidSalesInvoice, strconv.Itoa(bp))
 		}
-		net, vat, gross := CalcLine(li.QtyMilli, li.UnitPriceCents, bp)
+		net, vat, gross, calcErr := CalcLine(li.QtyMilli, li.UnitPriceCents, bp)
+		if calcErr != nil {
+			return SalesInvoiceInput{}, nil, 0, 0, 0, calcErr
+		}
 		lines = append(lines, SalesLine{
 			Description:    desc,
 			QtyMilli:       li.QtyMilli,
@@ -767,9 +780,15 @@ func prepareSalesInvoice(ctx context.Context, tx *sql.Tx, in SalesInvoiceInput) 
 			VATCents:       vat,
 			GrossCents:     gross,
 		})
-		netSum += net
-		vatSum += vat
-		grossSum += gross
+		if netSum, err = addCents(netSum, net); err != nil {
+			return SalesInvoiceInput{}, nil, 0, 0, 0, err
+		}
+		if vatSum, err = addCents(vatSum, vat); err != nil {
+			return SalesInvoiceInput{}, nil, 0, 0, 0, err
+		}
+		if grossSum, err = addCents(grossSum, gross); err != nil {
+			return SalesInvoiceInput{}, nil, 0, 0, 0, err
+		}
 	}
 	return in, lines, netSum, vatSum, grossSum, nil
 }

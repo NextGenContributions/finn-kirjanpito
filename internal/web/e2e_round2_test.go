@@ -147,7 +147,7 @@ func TestRound2EndToEndFlow(t *testing.T) {
 	}
 	printHTML := readBody(t, resp)
 	assertCleanHTML(t, salesLoc+"/print", printHTML)
-	if !strings.Contains(printHTML, "2026-0001") || !strings.Contains(printHTML, "Esimerkki Oy") || !strings.Contains(printHTML, "1,255.00 €") {
+	if !strings.Contains(printHTML, "2026-0001") || !strings.Contains(printHTML, "Esimerkki Oy") || !strings.Contains(printHTML, "1 255,00 €") {
 		t.Fatalf("printable invoice missing expected content")
 	}
 

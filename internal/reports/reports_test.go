@@ -37,6 +37,18 @@ func accountID(t *testing.T, sqlDB *sql.DB, code string) int64 {
 	return acc.ID
 }
 
+func TestTrialBalanceCSVEscapesFormulaLikeAccountNames(t *testing.T) {
+	csvBytes, err := ExportTrialBalanceCSV(TrialBalanceReport{
+		Rows: []ledger.TrialBalanceRow{{Code: "9999", NameFI: "=HYPERLINK(\"https://example.invalid\")"}},
+	}, "en")
+	if err != nil {
+		t.Fatalf("ExportTrialBalanceCSV: %v", err)
+	}
+	if !strings.Contains(string(csvBytes), "'=HYPERLINK") {
+		t.Fatalf("formula-like account name was not escaped: %s", csvBytes)
+	}
+}
+
 func TestTrialBalancePMAReportsAndCSV(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := setupReportsDB(t)

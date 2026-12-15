@@ -46,9 +46,10 @@
           <select id="sd-contact" name="contact_id" data-contact-select>
             <option value="">{{T .Lang "common.none"}}</option>
             {{range .Customers}}
-            <option value="{{.ID}}" data-name="{{.Name}}"{{if eq $.DraftForm.ContactID .ID}} selected{{end}}>{{.Name}}</option>
+            <option value="{{.ID}}" data-name="{{.Name}}" data-vat-number="{{.VATNumber}}"{{if eq $.DraftForm.ContactID .ID}} selected{{end}}>{{.Name}}</option>
             {{end}}
           </select>
+          <p class="field-hint">{{T .Lang "sales.eu_vat_contact_hint"}}</p>
         </div>
         <div class="field">
           <label for="sd-cname">{{T .Lang "sales.customer_name"}}</label>

@@ -35,29 +35,48 @@ func setupCompanyDB(t *testing.T, vatRegistered bool) *sql.DB {
 
 func TestCalcLineRounding(t *testing.T) {
 	// 1.000 * 100.00 € at 25.5% -> net 10000, vat 2550, gross 12550
-	net, vat, gross := CalcLine(1000, 100_00, 2550)
+	net, vat, gross, err := CalcLine(1000, 100_00, 2550)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if net != 10000 || vat != 2550 || gross != 12550 {
 		t.Fatalf("25.5%% got (%d, %d, %d)", net, vat, gross)
 	}
 	// 1.000 * 10.00 € at 25.5% -> 2.55 €
 	// 1.000 * 1.00 € (100 cents) at 25.5% -> 25.5 cents -> rounds half-up to 26 cents!
-	net, vat, gross = CalcLine(1000, 1_00, 2550)
+	net, vat, gross, err = CalcLine(1000, 1_00, 2550)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if net != 100 || vat != 26 || gross != 126 {
 		t.Fatalf("25.5%% half-up got (%d, %d, %d), want (100, 26, 126)", net, vat, gross)
 	}
 	// 1.500 * 33.33 € at 13.5% -> net = round(1500*3333/1000)=round(4999.5)=5000; vat = round(5000*1350/10000)=675
-	net, vat, gross = CalcLine(1500, 33_33, 1350)
+	net, vat, gross, err = CalcLine(1500, 33_33, 1350)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if net != 5000 || vat != 675 || gross != 5675 {
 		t.Fatalf("13.5%% got (%d, %d, %d), want (5000, 675, 5675)", net, vat, gross)
 	}
 	// 10% and 0%
-	net, vat, gross = CalcLine(2000, 15_00, 1000)
+	net, vat, gross, err = CalcLine(2000, 15_00, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if net != 3000 || vat != 300 || gross != 3300 {
 		t.Fatalf("10%% got (%d, %d, %d)", net, vat, gross)
 	}
-	net, vat, gross = CalcLine(2000, 15_00, 0)
+	net, vat, gross, err = CalcLine(2000, 15_00, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if net != 3000 || vat != 0 || gross != 3000 {
 		t.Fatalf("0%% got (%d, %d, %d)", net, vat, gross)
+	}
+
+	if _, _, _, err := CalcLine(1<<63-1, 2000, 2550); !errors.Is(err, ErrAmountOverflow) {
+		t.Fatalf("overflowing line error = %v, want ErrAmountOverflow", err)
 	}
 }
 
@@ -73,6 +92,14 @@ func TestSalesInvoiceLifecycleNumberingAndTreatments(t *testing.T) {
 	}, nil)
 	if err != nil {
 		t.Fatalf("CreateContact: %v", err)
+	}
+	euCustID, err := CreateContact(ctx, sqlDB, ContactInput{
+		Type:      "customer",
+		Name:      "EU Client GmbH",
+		VATNumber: "DE123456789",
+	}, nil)
+	if err != nil {
+		t.Fatalf("CreateContact EU: %v", err)
 	}
 
 	// Create draft and edit it.
@@ -135,6 +162,7 @@ func TestSalesInvoiceLifecycleNumberingAndTreatments(t *testing.T) {
 
 	// Second 2026 invoice gets 2026-0002; 2027 invoice rolls over to 2027-0001.
 	id2, err := CreateSalesDraft(ctx, sqlDB, SalesInvoiceInput{
+		ContactID:    &euCustID,
 		CustomerName: "EU Client GmbH",
 		Date:         "2026-04-10",
 		DueDate:      "2026-04-24",
@@ -189,6 +217,54 @@ func TestSalesInvoiceLifecycleNumberingAndTreatments(t *testing.T) {
 	inv2After, _ := GetSalesInvoice(ctx, sqlDB, id2)
 	if inv1After.Status != "paid" || inv2After.Status != "credited" {
 		t.Fatalf("unexpected statuses: inv1=%s inv2=%s", inv1After.Status, inv2After.Status)
+	}
+}
+
+func TestSalesVATRoundsEachLineAndRequiresEUCustomerVATNumber(t *testing.T) {
+	ctx := context.Background()
+	sqlDB := setupCompanyDB(t, true)
+
+	_, err := CreateSalesDraft(ctx, sqlDB, SalesInvoiceInput{
+		CustomerName: "Unverified EU customer",
+		Date:         "2026-03-10",
+		DueDate:      "2026-03-24",
+		VATTreatment: "eu_b2b",
+		Lines:        []SalesLineInput{{Description: "Service", QtyMilli: 1000, UnitPriceCents: 1000, VATRateBP: 0}},
+	}, nil)
+	if !errors.Is(err, ErrEUCustomerVATNumberRequired) {
+		t.Fatalf("EU B2B without VAT number error = %v, want ErrEUCustomerVATNumberRequired", err)
+	}
+
+	customerID, err := CreateContact(ctx, sqlDB, ContactInput{
+		Type:      "customer",
+		Name:      "EU Customer",
+		VATNumber: "DE123456789",
+	}, nil)
+	if err != nil {
+		t.Fatalf("CreateContact: %v", err)
+	}
+	lines := []SalesLineInput{
+		{Description: "Line 1", QtyMilli: 1000, UnitPriceCents: 33, VATRateBP: 2550},
+		{Description: "Line 2", QtyMilli: 1000, UnitPriceCents: 33, VATRateBP: 2550},
+		{Description: "Line 3", QtyMilli: 1000, UnitPriceCents: 33, VATRateBP: 2550},
+	}
+	id, err := CreateSalesDraft(ctx, sqlDB, SalesInvoiceInput{
+		ContactID:    &customerID,
+		Date:         "2026-03-10",
+		DueDate:      "2026-03-24",
+		VATTreatment: "domestic",
+		Lines:        lines,
+	}, nil)
+	if err != nil {
+		t.Fatalf("CreateSalesDraft: %v", err)
+	}
+	invoice, err := GetSalesInvoice(ctx, sqlDB, id)
+	if err != nil {
+		t.Fatalf("GetSalesInvoice: %v", err)
+	}
+	if invoice.TotalNetCents != 99 || invoice.TotalVATCents != 24 || invoice.TotalGrossCents != 123 {
+		t.Fatalf("per-line rounded totals = net %d VAT %d gross %d, want 99/24/123",
+			invoice.TotalNetCents, invoice.TotalVATCents, invoice.TotalGrossCents)
 	}
 }
 

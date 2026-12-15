@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -22,6 +23,8 @@ var (
 	ErrInvalidDate = errors.New("invalid date (expected YYYY-MM-DD)")
 	// ErrInvalidDescription indicates an empty entry description.
 	ErrInvalidDescription = errors.New("description is required")
+	// ErrAmountOverflow indicates the debit or credit total exceeds int64 cents.
+	ErrAmountOverflow = errors.New("journal entry total exceeds supported amount")
 	// ErrEntryNotFound indicates no journal entry matched the requested ID.
 	ErrEntryNotFound = errors.New("journal entry not found")
 )
@@ -178,6 +181,9 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 		}
 		if _, accErr := GetAccountByID(ctx, tx, line.AccountID); accErr != nil {
 			return 0, accErr
+		}
+		if line.DebitCents > math.MaxInt64-sumDebit || line.CreditCents > math.MaxInt64-sumCredit {
+			return 0, ErrAmountOverflow
 		}
 		sumDebit += line.DebitCents
 		sumCredit += line.CreditCents

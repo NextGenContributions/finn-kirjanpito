@@ -18,7 +18,7 @@
     </header>
 
     <section class="stack-sm">
-      <h2 class="section-title">Tuloslaskelma (PMA) / {{T .Lang "reports.is_title"}}</h2>
+      <h2 class="section-title">{{T "fi" "reports.is_title_statutory"}} / {{T .Lang "reports.is_title"}}</h2>
       <div class="table-wrap">
         <table class="data-table">
           <tbody>
@@ -37,8 +37,8 @@
     </section>
 
     <section class="stack-sm page-break">
-      <h2 class="section-title">Tase (PMA) / {{T .Lang "reports.bs_title"}}</h2>
-      <h3 class="section-title">Vastaavaa / Assets</h3>
+      <h2 class="section-title">{{T "fi" "reports.bs_title_statutory"}} / {{T .Lang "reports.bs_title"}}</h2>
+      <h3 class="section-title">{{T .Lang "reports.bs_assets"}}</h3>
       <div class="table-wrap">
         <table class="data-table">
           <tbody>
@@ -55,7 +55,7 @@
         </table>
       </div>
 
-      <h3 class="section-title">Vastattavaa / Equity &amp; Liabilities</h3>
+      <h3 class="section-title">{{T .Lang "reports.bs_equity_liabilities"}}</h3>
       <div class="table-wrap">
         <table class="data-table">
           <tbody>
@@ -79,8 +79,7 @@
             {{end}}
             <tr class="row-total">
               <td>
-                <div><strong>Vastattavaa yhteensä</strong></div>
-                <div class="field-hint">Total equity and liabilities</div>
+                <div><strong>{{T .Lang "reports.bs_total"}}</strong></div>
               </td>
               <td class="num"><strong>{{FormatEUR .BalanceSheet.TotalEquityAndLiabilities .Lang}}</strong></td>
             </tr>
@@ -90,7 +89,7 @@
     </section>
 
     <section class="stack-sm page-break">
-      <h2 class="section-title">Liitetiedot (PMA) / {{T .Lang "yearend.notes_title"}}</h2>
+      <h2 class="section-title">{{T "fi" "reports.notes_title_statutory"}} / {{T .Lang "yearend.notes_title"}}</h2>
       <div class="table-wrap">
         <table class="data-table">
           <tbody>

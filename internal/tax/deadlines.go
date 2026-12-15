@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// ErrVATDeadlineMustBeFiledFromReturn prevents closing a VAT deadline without locking its period.
+var ErrVATDeadlineMustBeFiledFromReturn = errors.New("VAT deadlines must be filed from the VAT return")
+
 // Deadline represents a persisted compliance deadline row in the deadlines table.
 type Deadline struct {
 	ID      int64
@@ -372,6 +375,9 @@ func ToggleDeadline(ctx context.Context, db *sql.DB, id int64, userID *int64) (D
 		id,
 	).Scan(&d.ID, &d.Kind, &d.Period, &d.DueDate, &d.Status, &d.DoneAt); err != nil {
 		return Deadline{}, err
+	}
+	if d.Kind == "vat" {
+		return Deadline{}, ErrVATDeadlineMustBeFiledFromReturn
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)

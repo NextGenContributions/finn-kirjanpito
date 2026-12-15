@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/csvsafe"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
@@ -112,13 +113,13 @@ func (s *Server) handleJournalCSV(w http.ResponseWriter, r *http.Request) {
 				int64Str(detail.Number),
 				detail.Date,
 				detail.Period,
-				detail.Description,
-				detail.SourceType,
-				p.AccountCode,
-				p.AccountName(lang),
+				csvsafe.Cell(detail.Description),
+				csvsafe.Cell(detail.SourceType),
+				csvsafe.Cell(p.AccountCode),
+				csvsafe.Cell(p.AccountName(lang)),
 				money.FormatAmount(p.DebitCents, lang),
 				money.FormatAmount(p.CreditCents, lang),
-				p.Description,
+				csvsafe.Cell(p.Description),
 			})
 		}
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/csvsafe"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
@@ -89,7 +90,8 @@ func (s *Server) handlePurchasesCSV(w http.ResponseWriter, r *http.Request) {
 			hasRec = "no"
 		}
 		_ = cw.Write([]string{
-			int64Str(p.ID), p.Date, p.DueDate, p.SupplierName, p.InvoiceRef, p.VATTreatment, p.Status, hasRec,
+			int64Str(p.ID), p.Date, p.DueDate, csvsafe.Cell(p.SupplierName), csvsafe.Cell(p.InvoiceRef),
+			csvsafe.Cell(p.VATTreatment), csvsafe.Cell(p.Status), hasRec,
 			money.FormatAmount(p.TotalNetCents, lang),
 			money.FormatAmount(p.TotalVATCents, lang),
 			money.FormatAmount(p.TotalGrossCents, lang),

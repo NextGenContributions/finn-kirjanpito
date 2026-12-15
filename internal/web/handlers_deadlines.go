@@ -126,6 +126,10 @@ func (s *Server) handleDeadlineToggle(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		if errors.Is(err, tax.ErrVATDeadlineMustBeFiledFromReturn) {
+			http.Error(w, i18n.T(lang, "deadlines.vat_file_from_return"), http.StatusConflict)
+			return
+		}
 		slog.Error("toggle deadline", "id", id, "error", err)
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
 		return

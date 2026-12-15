@@ -55,12 +55,18 @@
               {{else}}
               <span class="badge badge-muted">{{T $.Lang "deadlines.status_open"}}</span>
               {{end}}
-              <form method="post" action="/deadlines/{{.ID}}/toggle">
-                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <button type="submit" class="btn btn-ghost btn-sm">
-                  {{if eq .Status "done"}}{{T $.Lang "deadlines.undo"}}{{else}}{{T $.Lang "deadlines.mark_done"}}{{end}}
-                </button>
-              </form>
+              {{if eq .Kind "vat"}}
+                {{if eq .Status "open"}}
+                <a class="btn btn-ghost btn-sm" href="{{.Href}}">{{T $.Lang "deadlines.file_vat"}}</a>
+                {{end}}
+              {{else}}
+                <form method="post" action="/deadlines/{{.ID}}/toggle">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <button type="submit" class="btn btn-ghost btn-sm">
+                    {{if eq .Status "done"}}{{T $.Lang "deadlines.undo"}}{{else}}{{T $.Lang "deadlines.mark_done"}}{{end}}
+                  </button>
+                </form>
+              {{end}}
             </div>
           </li>
           {{end}}
@@ -108,12 +114,18 @@
               {{end}}
             </td>
             <td>
-              <form method="post" action="/deadlines/{{.ID}}/toggle" class="inline-form">
-                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
-                <button type="submit" class="btn btn-ghost btn-sm">
-                  {{if eq .Status "done"}}{{T $.Lang "deadlines.undo"}}{{else}}{{T $.Lang "deadlines.mark_done"}}{{end}}
-                </button>
-              </form>
+              {{if eq .Kind "vat"}}
+                {{if eq .Status "open"}}
+                <a class="btn btn-ghost btn-sm" href="{{.Href}}">{{T $.Lang "deadlines.file_vat"}}</a>
+                {{end}}
+              {{else}}
+                <form method="post" action="/deadlines/{{.ID}}/toggle" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <button type="submit" class="btn btn-ghost btn-sm">
+                    {{if eq .Status "done"}}{{T $.Lang "deadlines.undo"}}{{else}}{{T $.Lang "deadlines.mark_done"}}{{end}}
+                  </button>
+                </form>
+              {{end}}
             </td>
           </tr>
           {{end}}

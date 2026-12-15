@@ -8,34 +8,34 @@
   <article class="print-sheet">
     <header class="print-header">
       <div>
-        <h1 class="page-title">{{T .Lang "sales.print_invoice"}}</h1>
+        <h1 class="page-title">{{T "fi" "sales.print_invoice"}}</h1>
         <p class="page-subtitle">{{.Company.Name}}</p>
       </div>
       <dl class="stack-sm">
-        <div><strong>{{T .Lang "sales.print_inv_no"}}:</strong> {{if .Invoice.Number}}{{.Invoice.Number}}{{else}}{{T .Lang "sales.draft_badge"}}{{end}}</div>
-        <div><strong>{{T .Lang "sales.print_inv_date"}}:</strong> {{.Invoice.Date}}</div>
-        <div><strong>{{T .Lang "sales.print_due_date"}}:</strong> {{.Invoice.DueDate}}</div>
+        <div><strong>{{T "fi" "sales.print_inv_no"}}:</strong> {{if .Invoice.Number}}{{.Invoice.Number}}{{else}}{{T "fi" "sales.draft_badge"}}{{end}}</div>
+        <div><strong>{{T "fi" "sales.print_inv_date"}}:</strong> {{.Invoice.Date}}</div>
+        <div><strong>{{T "fi" "sales.print_due_date"}}:</strong> {{.Invoice.DueDate}}</div>
       </dl>
     </header>
 
     <div class="print-parties">
       <div class="stack-sm">
-        <h2 class="section-title">{{T .Lang "sales.print_supplier"}}</h2>
+        <h2 class="section-title">{{T "fi" "sales.print_supplier"}}</h2>
         <div><strong>{{.Company.Name}}</strong></div>
         {{if .Company.Address}}<div>{{.Company.Address}}</div>{{end}}
-        <div>{{T .Lang "sales.print_bid"}}: {{.Company.BusinessID}}</div>
-        {{if .Company.VATNumber}}<div>{{T .Lang "sales.print_vat_no"}}: {{.Company.VATNumber}}</div>{{end}}
-        {{if .Company.IBAN}}<div>{{T .Lang "sales.print_iban"}}: {{.Company.IBAN}}</div>{{end}}
+        <div>{{T "fi" "sales.print_bid"}}: {{.Company.BusinessID}}</div>
+        {{if .Company.VATNumber}}<div>{{T "fi" "sales.print_vat_no"}}: {{.Company.VATNumber}}</div>{{end}}
+        {{if .Company.IBAN}}<div>{{T "fi" "sales.print_iban"}}: {{.Company.IBAN}}</div>{{end}}
         {{if .Company.Email}}<div>{{.Company.Email}}</div>{{end}}
       </div>
 
       <div class="stack-sm">
-        <h2 class="section-title">{{T .Lang "sales.print_buyer"}}</h2>
+        <h2 class="section-title">{{T "fi" "sales.print_buyer"}}</h2>
         <div><strong>{{.Invoice.CustomerName}}</strong></div>
         {{if .Invoice.Contact}}
           {{if .Invoice.Contact.Address}}<div>{{.Invoice.Contact.Address}}</div>{{end}}
-          {{if .Invoice.Contact.BusinessID}}<div>{{T .Lang "sales.print_bid"}}: {{.Invoice.Contact.BusinessID}}</div>{{end}}
-          {{if .Invoice.Contact.VATNumber}}<div>{{T .Lang "sales.print_vat_no"}}: {{.Invoice.Contact.VATNumber}}</div>{{end}}
+          {{if .Invoice.Contact.BusinessID}}<div>{{T "fi" "sales.print_bid"}}: {{.Invoice.Contact.BusinessID}}</div>{{end}}
+          {{if .Invoice.Contact.VATNumber}}<div>{{T "fi" "sales.print_vat_no"}}: {{.Invoice.Contact.VATNumber}}</div>{{end}}
         {{end}}
       </div>
     </div>
@@ -44,25 +44,25 @@
       <table class="data-table">
         <thead>
           <tr>
-            <th>{{T .Lang "common.description"}}</th>
-            <th class="num">{{T .Lang "common.qty"}}</th>
-            <th class="num">{{T .Lang "common.unit_price"}}</th>
-            <th class="num">{{T .Lang "common.vat_rate"}}</th>
-            <th class="num">{{T .Lang "common.net"}}</th>
-            <th class="num">{{T .Lang "common.vat"}}</th>
-            <th class="num">{{T .Lang "common.gross"}}</th>
+            <th>{{T "fi" "common.description"}}</th>
+            <th class="num">{{T "fi" "common.qty"}}</th>
+            <th class="num">{{T "fi" "common.unit_price"}}</th>
+            <th class="num">{{T "fi" "common.vat_rate"}}</th>
+            <th class="num">{{T "fi" "common.net"}}</th>
+            <th class="num">{{T "fi" "common.vat"}}</th>
+            <th class="num">{{T "fi" "common.gross"}}</th>
           </tr>
         </thead>
         <tbody>
           {{range .Invoice.Lines}}
           <tr>
             <td>{{.Description}}</td>
-            <td class="num">{{FormatQty .QtyMilli $.Lang}}</td>
-            <td class="num">{{FormatEUR .UnitPriceCents $.Lang}}</td>
-            <td class="num">{{FormatVATRate .VATRateBP $.Lang}}</td>
-            <td class="num">{{FormatEUR .NetCents $.Lang}}</td>
-            <td class="num">{{FormatEUR .VATCents $.Lang}}</td>
-            <td class="num">{{FormatEUR .GrossCents $.Lang}}</td>
+            <td class="num">{{FormatQty .QtyMilli "fi"}}</td>
+            <td class="num">{{FormatEUR .UnitPriceCents "fi"}}</td>
+            <td class="num">{{FormatVATRate .VATRateBP "fi"}}</td>
+            <td class="num">{{FormatEUR .NetCents "fi"}}</td>
+            <td class="num">{{FormatEUR .VATCents "fi"}}</td>
+            <td class="num">{{FormatEUR .GrossCents "fi"}}</td>
           </tr>
           {{end}}
         </tbody>
@@ -70,24 +70,24 @@
     </div>
 
     {{if .Invoice.VATBreakdown}}
-    <h3 class="section-title">{{T .Lang "sales.vat_breakdown"}}</h3>
+    <h3 class="section-title">{{T "fi" "sales.vat_breakdown"}}</h3>
     <div class="table-wrap">
       <table class="data-table">
         <thead>
           <tr>
-            <th>{{T .Lang "common.vat_rate"}}</th>
-            <th class="num">{{T .Lang "common.net"}}</th>
-            <th class="num">{{T .Lang "common.vat"}}</th>
-            <th class="num">{{T .Lang "common.gross"}}</th>
+            <th>{{T "fi" "common.vat_rate"}}</th>
+            <th class="num">{{T "fi" "common.net"}}</th>
+            <th class="num">{{T "fi" "common.vat"}}</th>
+            <th class="num">{{T "fi" "common.gross"}}</th>
           </tr>
         </thead>
         <tbody>
           {{range .Invoice.VATBreakdown}}
           <tr>
-            <td>{{FormatVATRate .VATRateBP $.Lang}}</td>
-            <td class="num">{{FormatEUR .NetCents $.Lang}}</td>
-            <td class="num">{{FormatEUR .VATCents $.Lang}}</td>
-            <td class="num">{{FormatEUR .GrossCents $.Lang}}</td>
+            <td>{{FormatVATRate .VATRateBP "fi"}}</td>
+            <td class="num">{{FormatEUR .NetCents "fi"}}</td>
+            <td class="num">{{FormatEUR .VATCents "fi"}}</td>
+            <td class="num">{{FormatEUR .GrossCents "fi"}}</td>
           </tr>
           {{end}}
         </tbody>
@@ -96,17 +96,17 @@
     {{end}}
 
     <div class="totals-bar">
-      <div class="totals-item"><span class="totals-label">{{T .Lang "common.net"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalNetCents .Lang}}</span></div>
-      <div class="totals-item"><span class="totals-label">{{T .Lang "common.vat"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalVATCents .Lang}}</span></div>
-      <div class="totals-item"><span class="totals-label">{{T .Lang "common.gross"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalGrossCents .Lang}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T "fi" "common.net"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalNetCents "fi"}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T "fi" "common.vat"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalVATCents "fi"}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T "fi" "common.gross"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalGrossCents "fi"}}</span></div>
     </div>
 
     {{if not .Company.VATRegistered}}
-    <p class="why-box">{{T .Lang "sales.print_non_vat_note"}}</p>
+    <p class="why-box">{{T "fi" "sales.print_non_vat_note"}}</p>
     {{else if eq .Invoice.VATTreatment "eu_b2b"}}
-    <p class="why-box">{{T .Lang "sales.print_rc_note"}}</p>
+    <p class="why-box">{{T "fi" "sales.print_rc_note"}}</p>
     {{else if eq .Invoice.VATTreatment "exempt"}}
-    <p class="why-box">{{T .Lang "sales.print_exempt_note"}}</p>
+    <p class="why-box">{{T "fi" "sales.print_exempt_note"}}</p>
     {{end}}
 
     {{if .Invoice.Notes}}

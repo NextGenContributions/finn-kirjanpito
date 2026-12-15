@@ -32,7 +32,7 @@
     <header class="print-header">
       <div>
         <h2 class="section-title">{{.Company.Name}} ({{.Company.BusinessID}})</h2>
-        <p class="page-subtitle">Tase (PMA) / {{T .Lang "reports.bs_title"}} · {{T .Lang "reports.as_of"}} {{.Report.AsOfDate}}</p>
+        <p class="page-subtitle">{{T "fi" "reports.bs_title_statutory"}} / {{T .Lang "reports.bs_title"}} · {{T .Lang "reports.as_of"}} {{.Report.AsOfDate}}</p>
       </div>
       <div>
         {{if .Report.Balanced}}
@@ -43,7 +43,7 @@
       </div>
     </header>
 
-    <h3 class="section-title">Vastaavaa / Assets</h3>
+    <h3 class="section-title">{{T .Lang "reports.bs_assets"}}</h3>
     <div class="table-wrap">
       <table class="data-table">
         <tbody>
@@ -63,7 +63,7 @@
       </table>
     </div>
 
-    <h3 class="section-title">Vastattavaa / Equity &amp; Liabilities</h3>
+    <h3 class="section-title">{{T .Lang "reports.bs_equity_liabilities"}}</h3>
     <div class="table-wrap">
       <table class="data-table">
         <tbody>
@@ -93,8 +93,7 @@
           {{end}}
           <tr class="row-total">
             <td>
-              <div><strong>Vastattavaa yhteensä</strong></div>
-              <div class="field-hint">Total equity and liabilities</div>
+              <div><strong>{{T .Lang "reports.bs_total"}}</strong></div>
             </td>
             <td class="num"><strong>{{FormatEUR .Report.TotalEquityAndLiabilities .Lang}}</strong></td>
           </tr>

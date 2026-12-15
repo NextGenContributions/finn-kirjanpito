@@ -188,17 +188,17 @@ func ComputeReturn(ctx context.Context, q ledger.Querier, period Period, today t
 	// 4. Nil check & filed status.
 	s.IsNil = salesDocs == 0 && purchDocs == 0 && s.Ledger2960NetCents == 0 && s.Ledger1918NetCents == 0
 
-	filedCount := 0
-	for _, m := range period.Months {
-		locked, lockErr := ledger.IsPeriodLocked(ctx, q, m)
-		if lockErr != nil {
-			return ReturnSummary{}, lockErr
-		}
-		if locked {
-			filedCount++
-		}
+	var filed int
+	if err := q.QueryRowContext(
+		ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM deadlines WHERE kind = 'vat' AND period = ? AND status = 'done'
+		)`,
+		period.Code,
+	).Scan(&filed); err != nil {
+		return ReturnSummary{}, fmt.Errorf("query VAT filing status: %w", err)
 	}
-	s.IsFiled = len(period.Months) > 0 && filedCount == len(period.Months)
+	s.IsFiled = filed == 1
 
 	if !s.IsFiled && !today.IsZero() {
 		todayStr := today.Format("2006-01-02")

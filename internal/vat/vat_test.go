@@ -11,6 +11,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
 func setupVATDB(t *testing.T, periodKind string) *sql.DB {
@@ -70,7 +71,16 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 		t.Fatalf("FinaliseSalesInvoice s1: %v", finErr)
 	}
 
+	euCustomerID, err := invoicing.CreateContact(ctx, sqlDB, invoicing.ContactInput{
+		Type:      "customer",
+		Name:      "Berlin GmbH",
+		VATNumber: "DE123456789",
+	}, nil)
+	if err != nil {
+		t.Fatalf("CreateContact EU: %v", err)
+	}
 	s2, err := invoicing.CreateSalesDraft(ctx, sqlDB, invoicing.SalesInvoiceInput{
+		ContactID:    &euCustomerID,
 		CustomerName: "Berlin GmbH",
 		Date:         "2026-05-05",
 		DueDate:      "2026-05-19",
@@ -99,7 +109,7 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 		t.Fatalf("CreatePurchaseInvoice domestic: %v", pErr)
 	}
 
-	if _, rcErr := invoicing.CreatePurchaseInvoice(ctx, sqlDB, invoicing.PurchaseInvoiceInput{
+	rcID, rcErr := invoicing.CreatePurchaseInvoice(ctx, sqlDB, invoicing.PurchaseInvoiceInput{
 		SupplierName: "AWS",
 		Date:         "2026-06-01",
 		DueDate:      "2026-06-15",
@@ -107,8 +117,25 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 		Lines: []invoicing.PurchaseLineInput{
 			{Description: "Hosting", AccountID: acc6100.ID, QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550},
 		},
-	}, nil); rcErr != nil {
+	}, nil)
+	if rcErr != nil {
 		t.Fatalf("CreatePurchaseInvoice reverse_charge: %v", rcErr)
+	}
+	rcInvoice, err := invoicing.GetPurchaseInvoice(ctx, sqlDB, rcID)
+	if err != nil {
+		t.Fatalf("GetPurchaseInvoice reverse charge: %v", err)
+	}
+	rcEntry, err := ledger.GetEntry(ctx, sqlDB, *rcInvoice.JournalEntryID)
+	if err != nil {
+		t.Fatalf("GetEntry reverse charge: %v", err)
+	}
+	gotLegs := map[string][2]int64{}
+	for _, p := range rcEntry.Postings {
+		gotLegs[p.AccountCode] = [2]int64{p.DebitCents, p.CreditCents}
+	}
+	if gotLegs["1918"] != [2]int64{2550, 0} || gotLegs["2960"] != [2]int64{0, 2550} ||
+		gotLegs["2800"] != [2]int64{0, 10000} || gotLegs["6100"] != [2]int64{10000, 0} {
+		t.Fatalf("unexpected reverse-charge posting legs: %+v", gotLegs)
 	}
 
 	q2, _ := ParsePeriod("2026-Q2")
@@ -116,6 +143,7 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ComputeReturn Q2: %v", err)
 	}
+
 	// Sales VAT = 255.00 + 13.50 = 268.50 (26850)
 	// Reverse charge output & input = 25.50 (2550)
 	// Total output = 26850 + 2550 = 29400
@@ -164,5 +192,45 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 	})
 	if !errors.Is(postErr, ledger.ErrPeriodLocked) {
 		t.Fatalf("post into filed VAT period err = %v, want ErrPeriodLocked", postErr)
+	}
+}
+
+func TestYearEndMonthLockDoesNotMarkVATFiledAndToggleIsRejected(t *testing.T) {
+	sqlDB := setupVATDB(t, "quarterly")
+	ctx := context.Background()
+	period, err := ParsePeriod("2026-Q1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = ledger.LockPeriod(ctx, sqlDB, "2026-01", "yearend", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sqlDB.Exec(
+		`INSERT INTO deadlines (kind, period, due_date, status) VALUES ('vat', ?, ?, 'open')`,
+		period.Code, period.DueDate,
+	); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := ComputeReturn(ctx, sqlDB, period, time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.IsFiled {
+		t.Fatal("a year-end lock must not mark the VAT return as filed")
+	}
+
+	var deadlineID int64
+	if err := sqlDB.QueryRow(`SELECT id FROM deadlines WHERE kind = 'vat' AND period = ?`, period.Code).Scan(&deadlineID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tax.ToggleDeadline(ctx, sqlDB, deadlineID, nil); !errors.Is(err, tax.ErrVATDeadlineMustBeFiledFromReturn) {
+		t.Fatalf("VAT deadline toggle error = %v, want ErrVATDeadlineMustBeFiledFromReturn", err)
+	}
+	var status string
+	if err := sqlDB.QueryRow(`SELECT status FROM deadlines WHERE id = ?`, deadlineID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "open" {
+		t.Fatalf("VAT deadline status = %q after rejected toggle, want open", status)
 	}
 }

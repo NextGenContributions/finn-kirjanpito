@@ -486,6 +486,9 @@ func preparePurchaseInvoice(ctx context.Context, tx *sql.Tx, in PurchaseInvoiceI
 		if cErr != nil {
 			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, cErr
 		}
+		if c.Type != "supplier" {
+			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, fmt.Errorf("%w: contact is not a supplier", ErrInvalidPurchaseInvoice)
+		}
 		if in.SupplierName == "" {
 			in.SupplierName = c.Name
 		}
@@ -521,7 +524,7 @@ func preparePurchaseInvoice(ctx context.Context, tx *sql.Tx, in PurchaseInvoiceI
 		switch {
 		case !comp.VATRegistered || in.VATTreatment == "exempt":
 			bp = 0
-			net, vat, gross = CalcLine(li.QtyMilli, li.UnitPriceCents, 0)
+			net, vat, gross, err = CalcLine(li.QtyMilli, li.UnitPriceCents, 0)
 		case isReverseCharge:
 			bp = li.VATRateBP
 			if bp <= 0 {
@@ -529,7 +532,7 @@ func preparePurchaseInvoice(ctx context.Context, tx *sql.Tx, in PurchaseInvoiceI
 			} else if !tax.IsValidVATRateBP(bp, invDate) {
 				return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, fmt.Errorf("%w: invalid VAT rate", ErrInvalidPurchaseInvoice)
 			}
-			net, vat, _ = CalcLine(li.QtyMilli, li.UnitPriceCents, bp)
+			net, vat, _, err = CalcLine(li.QtyMilli, li.UnitPriceCents, bp)
 			// Supplier bills €0 VAT; payable (gross) equals net while self-assessed VAT is booked on 1918/2960.
 			gross = net
 		default:
@@ -537,7 +540,10 @@ func preparePurchaseInvoice(ctx context.Context, tx *sql.Tx, in PurchaseInvoiceI
 			if !tax.IsValidVATRateBP(bp, invDate) {
 				return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, fmt.Errorf("%w: invalid VAT rate", ErrInvalidPurchaseInvoice)
 			}
-			net, vat, gross = CalcLine(li.QtyMilli, li.UnitPriceCents, bp)
+			net, vat, gross, err = CalcLine(li.QtyMilli, li.UnitPriceCents, bp)
+		}
+		if err != nil {
+			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, err
 		}
 
 		lines = append(lines, PurchaseLine{
@@ -550,9 +556,15 @@ func preparePurchaseInvoice(ctx context.Context, tx *sql.Tx, in PurchaseInvoiceI
 			VATCents:       vat,
 			GrossCents:     gross,
 		})
-		netSum += net
-		vatSum += vat
-		grossSum += gross
+		if netSum, err = addCents(netSum, net); err != nil {
+			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, err
+		}
+		if vatSum, err = addCents(vatSum, vat); err != nil {
+			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, err
+		}
+		if grossSum, err = addCents(grossSum, gross); err != nil {
+			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, err
+		}
 	}
 
 	return in, lines, netSum, vatSum, grossSum, comp, nil

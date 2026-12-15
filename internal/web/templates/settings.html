@@ -29,8 +29,8 @@
       <div class="field">
         <label for="set-lang">{{T .Lang "settings.lang_label"}}</label>
         <select id="set-lang" name="default_lang">
-          <option value="en"{{if eq .Company.DefaultLang "en"}} selected{{end}}>English (en)</option>
-          <option value="fi"{{if eq .Company.DefaultLang "fi"}} selected{{end}}>Suomi (fi)</option>
+          <option value="en"{{if eq .Company.DefaultLang "en"}} selected{{end}}>{{T .Lang "lang.switch_to_en"}}</option>
+          <option value="fi"{{if eq .Company.DefaultLang "fi"}} selected{{end}}>{{T .Lang "lang.switch_to_fi"}}</option>
         </select>
       </div>
       <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "common.save"}}</button>

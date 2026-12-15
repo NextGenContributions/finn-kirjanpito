@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/csvsafe"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
@@ -91,7 +92,8 @@ func (s *Server) handleSalesCSV(w http.ResponseWriter, r *http.Request) {
 			num = "DRAFT-" + int64Str(inv.ID)
 		}
 		_ = cw.Write([]string{
-			num, inv.Date, inv.DueDate, inv.CustomerName, inv.VATTreatment, inv.Status,
+			csvsafe.Cell(num), inv.Date, inv.DueDate, csvsafe.Cell(inv.CustomerName),
+			csvsafe.Cell(inv.VATTreatment), csvsafe.Cell(inv.Status),
 			money.FormatAmount(inv.TotalNetCents, lang),
 			money.FormatAmount(inv.TotalVATCents, lang),
 			money.FormatAmount(inv.TotalGrossCents, lang),
@@ -115,7 +117,11 @@ func (s *Server) handleSalesCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := invoicing.CreateSalesDraft(r.Context(), s.db, in, currentUserID(r))
 	if err != nil {
-		view := s.buildSalesFormViewFromInput(r, 0, false, in, lineForms, "sales.err_invalid")
+		errKey := "sales.err_invalid"
+		if errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired) {
+			errKey = "sales.err_eu_vat_number"
+		}
+		view := s.buildSalesFormViewFromInput(r, 0, false, in, lineForms, errKey)
 		s.render(w, r, http.StatusUnprocessableEntity, "sales_form.html", view)
 		return
 	}
@@ -149,7 +155,9 @@ func (s *Server) handleSalesUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		errKey := "sales.err_invalid"
-		if errors.Is(err, invoicing.ErrInvalidStatusTransition) {
+		if errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired) {
+			errKey = "sales.err_eu_vat_number"
+		} else if errors.Is(err, invoicing.ErrInvalidStatusTransition) {
 			errKey = "sales.err_transition"
 		}
 		view := s.buildSalesFormViewFromInput(r, id, true, in, lineForms, errKey)

@@ -96,9 +96,30 @@ func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 		}
 	}
 
+	// EU B2B invoice customers require a saved VAT-registered contact.
+	resp, err = adminClient.PostForm(ts.URL+"/contacts", url.Values{
+		"csrf_token":  {csrf},
+		"type":        {"customer"},
+		"name":        {"Berlin GmbH"},
+		"business_id": {"DE123456789"},
+		"vat_number":  {"DE123456789"},
+	})
+	if err != nil {
+		t.Fatalf("POST /contacts EU customer: %v", err)
+	}
+	_ = readBody(t, resp)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("POST /contacts EU customer status=%d, want 303", resp.StatusCode)
+	}
+	var euCustomerID int64
+	if err = sqlDB.QueryRow(`SELECT id FROM contacts WHERE name = 'Berlin GmbH'`).Scan(&euCustomerID); err != nil {
+		t.Fatalf("lookup EU customer: %v", err)
+	}
+
 	// 3. Create & finalise an EU B2B sales invoice in 2026-05 -> generates EU sales list deadline (2026-06-22).
 	resp, err = adminClient.PostForm(ts.URL+"/sales", url.Values{
 		"csrf_token":       {csrf},
+		"contact_id":       {strconv.FormatInt(euCustomerID, 10)},
 		"customer_name":    {"Berlin GmbH"},
 		"date":             {"2026-05-12"},
 		"due_date":         {"2026-05-26"},
