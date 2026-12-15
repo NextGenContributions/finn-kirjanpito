@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-15
+
+### Changed
+- Adversarial review fixes: overflow guards on invoice and journal totals, spreadsheet-safe CSV exports, EU B2B customer VAT-number validation, VAT filing state tied to the VAT return, Finnish reverse-charge citation (AVL 9 §) and Finnish statutory print labels.
+
 ## [1.0.1] - 2026-12-15
 
 ### Changed
