@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 )
@@ -58,6 +59,7 @@ func TestMCPRoundTripAndTokenUI(t *testing.T) {
 	}
 	writeToken := create("write")
 	readToken := create("read")
+	filingToken := create("write")
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/settings/tokens", nil)
 	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: cookie})
 	page, err := client.Do(req)
@@ -208,6 +210,34 @@ func TestMCPRoundTripAndTokenUI(t *testing.T) {
 	vatArgs = fmt.Sprintf(`{"period":"2026-Q1","input_digest":%q,"confirmation_token":%q}`, review.Result.Data.Summary.Digest, token.ConfirmationToken)
 	if body = call(writeToken, session, "vat_return_confirm", vatArgs); !strings.Contains(body, `"status":"confirmed"`) || !strings.Contains(body, `"snapshot_id":`) {
 		t.Fatalf("VAT confirmation: %s", body)
+	}
+	if !strings.Contains(body, "nothing was sent to Vero") {
+		t.Fatalf("VAT confirmation must say it is local: %s", body)
+	}
+	// A separate token has its own rate bucket for the filing round trip.
+	_, filingHeaders, _ := request("POST", filingToken, "", init)
+	filingSession := filingHeaders.Get("Mcp-Session-Id")
+	submitArgs := `{"period":"2026-Q1","revision":1,"action":"submit","channel":"omavero","date":"` + time.Now().UTC().Format(time.DateOnly) + `","vero_reference":"MCP-REF"}`
+	if body = call(filingToken, filingSession, "vat_return_submit", submitArgs); !strings.Contains(body, "confirmation_required") || !strings.Contains(body, "nothing is sent to Vero") {
+		t.Fatalf("VAT submission confirmation: %s", body)
+	}
+	if err = json.Unmarshal([]byte(body), &challenge); err != nil || len(challenge.Result.Content) != 1 {
+		t.Fatalf("VAT submission challenge: %s", body)
+	}
+	if err = json.Unmarshal([]byte(challenge.Result.Content[0].Text), &token); err != nil || token.ConfirmationToken == "" {
+		t.Fatalf("VAT submission token: %s", body)
+	}
+	submitArgs = strings.TrimSuffix(submitArgs, "}") + fmt.Sprintf(`,"confirmation_token":%q}`, token.ConfirmationToken)
+	if body = call(filingToken, filingSession, "vat_return_submit", submitArgs); !strings.Contains(body, `"isError":false`) || !strings.Contains(body, `"stage":"submitted"`) {
+		t.Fatalf("confirmed VAT submission: %s", body)
+	}
+	for tool, args := range map[string]string{
+		"vat_return_correct": `{"period":"2026-Q1","action":"reopen","reason":"Review correction"}`,
+		"vat_settlement":     `{"period":"2026-Q1","revision":1,"action":"record","amount_cents":100,"date":"2026-04-12"}`,
+	} {
+		if body = call(filingToken, filingSession, tool, args); !strings.Contains(body, "confirmation_required") || !strings.Contains(body, "confirmation_token") {
+			t.Fatalf("%s missing confirmation token: %s", tool, body)
+		}
 	}
 	if status, _, body = request("POST", writeToken, session, `{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"finn://docs/maintenance-compliance.md"}}`); status != 200 || !strings.Contains(body, "Finnish compliance") {
 		t.Fatalf("resource %d %s", status, body)

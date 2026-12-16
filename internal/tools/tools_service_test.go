@@ -28,9 +28,10 @@ func TestAppendixARegistry(t *testing.T) {
 	yearend_status_get yearend_assets_list yearend_asset_create yearend_asset_update yearend_asset_delete
 	yearend_post_depreciation yearend_post_closing yearend_notes_get yearend_notes_save yearend_lock_year
 	yearend_statements_pack_get deadlines_list deadline_set_status period_locks_list docs_search docs_read
-	glossary_get audit_log_list memory_read memory_update web_search web_scrape page_context_refresh`)
+	glossary_get audit_log_list memory_read memory_update web_search web_scrape page_context_refresh
+	vat_return_submit vat_return_correct vat_settlement`)
 	r := NewRegistry()
-	if len(names) != 77 || len(r.tools) != len(names) {
+	if len(names) != 80 || len(r.tools) != len(names) {
 		t.Fatalf("registered tools: expected %d, registered %d", len(names), len(r.tools))
 	}
 	for _, name := range names {

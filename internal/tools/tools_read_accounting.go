@@ -20,8 +20,8 @@ func (r *Registry) registerReadOnlyAccounting() {
 		{Name: "period_locks_list", Description: "List active period lock reasons (vat_filing, year_close, manual); a month locked for two reasons is listed twice", InputSchema: empty, Handler: periodLocksList},
 		{Name: "audit_log_list", Description: "Read paginated audit log", AdminOnly: true, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0}}}`), Handler: auditLogList},
 		{Name: "vat_periods_list", Description: "List VAT periods for configured schedule", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"years":{"type":"array","items":{"type":"integer","minimum":1990,"maximum":2200}}}}`), Handler: vatPeriodsList},
-		{Name: "vat_return_export_csv", Description: "Export MyTax VAT return period breakdown as UTF-8 CSV text", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7},"lang":{"type":"string","enum":["en","fi"]}}}`), Handler: vatReturnCSV},
-		{Name: "vat_return_confirm", Description: "Confirm the reviewed VAT return after filing it in MyTax. Requires summary.input_digest from vat_return_get. Refuses future, off-schedule, changed or unreconciled returns. Saves an immutable snapshot, locks the period months and closes the VAT deadline.", Mode: ModeDestructive, DirtyKeys: vatConfirmDirtyKeys, InputSchema: vatConfirmSchema, Handler: vatReturnConfirm},
+		{Name: "vat_return_export_csv", Description: "Export the VAT return period breakdown as UTF-8 CSV text; with revision, the frozen summary of that confirmed revision for manual entry in OmaVero (not a Vero submission file)", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7},"revision":{"type":"integer","minimum":1},"lang":{"type":"string","enum":["en","fi"]}}}`), Handler: vatReturnCSV},
+		{Name: "vat_return_confirm", Description: "Confirm the reviewed VAT return locally: nothing is sent to Vero. Requires summary.input_digest from vat_return_get. Refuses future, off-schedule, changed or unreconciled returns, and changed figures of a confirmed return (use vat_return_correct). Freezes the revision, transfers deductible VAT to 2960 once and locks the period. Submit in OmaVero and record it with vat_return_submit.", Mode: ModeDestructive, DirtyKeys: vatConfirmDirtyKeys, InputSchema: vatConfirmSchema, Handler: vatReturnConfirm},
 		{Name: "vat_period_mark_filed", Description: "Deprecated alias of vat_return_confirm", Mode: ModeDestructive, DirtyKeys: vatConfirmDirtyKeys, InputSchema: vatConfirmSchema, Handler: vatReturnConfirm},
 	}
 	for _, spec := range []struct {
@@ -47,11 +47,18 @@ func (r *Registry) registerReadOnlyAccounting() {
 
 func vatReturnCSV(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
 	var args struct {
-		Period string `json:"period"`
-		Lang   string `json:"lang"`
+		Period   string `json:"period"`
+		Revision int    `json:"revision"`
+		Lang     string `json:"lang"`
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolError("invalid_arguments", err.Error())
+	}
+	if args.Lang == "" {
+		args.Lang = cc.Lang
+	}
+	if args.Revision != 0 {
+		return vatRevisionCSV(ctx, cc, args.Period, args.Revision, args.Lang)
 	}
 	period, err := vat.ParsePeriod(ctx, cc.DB, args.Period)
 	if err != nil {
@@ -61,9 +68,6 @@ func vatReturnCSV(ctx context.Context, cc CallContext, raw json.RawMessage) Tool
 	if err != nil {
 		return domainError(err)
 	}
-	if args.Lang == "" {
-		args.Lang = cc.Lang
-	}
 	content, err := vat.ExportCSV(summary, args.Lang)
 	if err != nil {
 		return domainError(err)
@@ -72,7 +76,7 @@ func vatReturnCSV(ctx context.Context, cc CallContext, raw json.RawMessage) Tool
 }
 
 var (
-	vatConfirmDirtyKeys = []string{"vat", "deadlines", "dashboard", "settings", "yearend"}
+	vatConfirmDirtyKeys = []string{"vat", "deadlines", "dashboard", "settings", "yearend", "journal", "reports"}
 	vatConfirmSchema    = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period","input_digest"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7},"input_digest":{"type":"string","minLength":64,"maxLength":64}}}`)
 )
 
@@ -148,9 +152,11 @@ func vatPeriodsList(ctx context.Context, cc CallContext, raw json.RawMessage) To
 		period := s.Period
 		item := map[string]any{"code": period.Code, "start_date": period.StartDate, "end_date": period.EndDate, "due_date": period.DueDate,
 			"calc_start": s.CalcStart, "calc_end": s.CalcEnd, "status": s.Status, "can_confirm": s.CanConfirm, "variance_count": len(s.Variances),
-			"is_filed": s.IsFiled, "is_overdue": s.IsOverdue, "is_nil": s.IsNil, "net_payable_cents": s.NetPayableCents,
+			"is_filed": s.Filing.Submitted(), "is_overdue": s.IsOverdue, "is_nil": s.IsNil, "net_payable_cents": s.NetPayableCents,
 			"output_vat_cents": s.TotalOutputVATCents, "deductible_vat_cents": s.TotalInputVATCents, "history_conflict": s.HistoryConflict,
-			"used_legacy_path": s.UsedLegacyPath, "link": "/vat/" + period.Code}
+			"used_legacy_path": s.UsedLegacyPath, "link": "/vat/" + period.Code,
+			"stage": s.Filing.Stage, "active_revision": s.Filing.ActiveRevision, "active_label": s.Filing.ActiveLabel, "settlement_state": s.Filing.SettlementState,
+			"outstanding_cents": s.Filing.OutstandingCents, "next_step": s.NextStep()}
 		if s.Snapshot != nil {
 			item["confirmed_net_payable_cents"] = s.Snapshot.NetPayableCents
 		}

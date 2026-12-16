@@ -6,7 +6,7 @@ Jokaisen suomalaisen osakeyhtiön (**Oy**) on laadittava jokaiselta tilikaudelta
 
 1. **Tarkista tositteet**: Varmista, että jokaisella ostolaskulla on liitteenä kuitti tai laskutosite.
 2. **Täsmäytä pankkitili**: Kohdista tai selvitä kaikki tuodut tiliotetapahtumat niin, että kirjanpidon pankkitili (`1910`) täsmää tilinpäätöspäivän tiliotteeseen.
-3. **Ilmoita arvonlisäverot**: Varmista, että kaikki tilikauden ALV-kaudet on merkitty ilmoitetuiksi.
+3. **Ilmoita arvonlisäverot**: Vahvista tilikauden ALV-kaudet paikallisesti, anna ilmoitukset OmaVerossa ja kirjaa viitteet tai kuitit.
 4. **Kirjaa jaksotukset**: Suoriteperusteisen kirjanpidon mukaan tuotot ja kulut kuuluvat sille tilikaudelle, jonka aikana palvelu tai tavara on toimitettu. Tee tarvittavat siirtosaamiset ja -velat käsin pääkirjaan.
 5. **Kirjaa poistot**: Käyttöomaisuudesta, kuten koneista (`1250`) ja ohjelmistoista (`1230`), tehdään suunnitelman mukaiset tasapoistot taloudellisen pitoajan mukaan. Muista EVL 54 §: verotuksessa ei voi vähentää enempää poistoja kuin kirjanpidossa on vähennetty.
 6. **Tee tilinpäätöskirjaus**: Siirrä edellisen tilikauden tulos (`2090`) voittovaroihin (`2080`) ja päätä kaikki tuloslaskelman tilit (`4xxx–9xxx`) tilikauden tulokseen (`2090`).

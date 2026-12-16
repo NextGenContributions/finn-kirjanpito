@@ -36,6 +36,8 @@
             <th class="num">{{T .Lang "vat.input_vat"}}</th>
             <th class="num">{{T .Lang "vat.net_payable"}}</th>
             <th>{{T .Lang "common.status"}}</th>
+            <th>{{T .Lang "vat.stage_col"}}</th>
+            <th class="num">{{T .Lang "vat.outstanding"}}</th>
             <th>{{T .Lang "common.actions"}}</th>
           </tr>
         </thead>
@@ -50,11 +52,16 @@
             <td class="num"><strong>{{FormatEUR .NetPayableCents $.Lang}}</strong></td>
             <td data-status="{{.Status}}">
               <span class="badge {{if eq .Status "confirmed"}}badge-success{{else if eq .Status "ready"}}badge-warn{{else if eq .Status "in_progress"}}{{else}}badge-danger{{end}}">{{T $.Lang (printf "vat.status_%s" .Status)}}</span>
-              {{if and .IsOverdue (not .IsFiled)}}<span class="badge badge-danger">{{T $.Lang "vat.status_overdue"}}</span>{{end}}
+              {{if .IsOverdue}}<span class="badge badge-danger">{{T $.Lang "vat.status_overdue"}}</span>{{end}}
               {{if and .IsNil .CanConfirm}}<span class="badge">{{T $.Lang "vat.status_nil_due"}}</span>{{end}}
               {{if .UsedLegacyPath}}<span class="field-hint">{{T $.Lang "vat.warn_legacy_path" .LegacyDocuments}}</span>{{end}}
               {{if .Variances}}<span class="field-hint">{{T $.Lang "vat.variance_count" (len .Variances)}}</span>{{end}}
             </td>
+            <td data-stage="{{.Filing.Stage}}" data-settlement-state="{{.Filing.SettlementState}}">
+              {{if ne .Filing.Stage "computed"}}<span class="badge {{if eq .Filing.Stage "accepted"}}badge-success{{else if eq .Filing.Stage "submitted"}}badge-success{{else if eq .Filing.Stage "reopened"}}badge-danger{{else}}badge-warn{{end}}">{{T $.Lang (printf "vat.stage_%s" .Filing.Stage)}}{{with .Filing.ActiveLabel}} · {{.}}{{end}}</span>{{end}}
+              {{if .Filing.ActiveLabel}}<span class="badge {{if or (eq .Filing.SettlementState "settled") (eq .Filing.SettlementState "nothing_due")}}badge-success{{else}}badge-warn{{end}}">{{T $.Lang (printf "vat.settle_%s" .Filing.SettlementState)}}</span>{{end}}
+            </td>
+            <td class="num" data-outstanding-cents="{{.Filing.OutstandingCents}}">{{if .Filing.ActiveLabel}}{{FormatEUR .Filing.OutstandingCents $.Lang}}{{end}}</td>
             <td class="btn-group">
               <a class="btn btn-ghost btn-sm" href="/vat/{{.Period.Code}}">{{T $.Lang "common.view"}}</a>
               <a class="btn btn-ghost btn-sm" href="/vat/{{.Period.Code}}/csv">{{T $.Lang "common.export_csv"}}</a>

@@ -43,7 +43,7 @@ ALV-sivu näyttää OmaVeron ilmoituksen kohdat virallisilla numeroilla. Syötä
 
 Maahantuonnin, rakentamispalvelujen ja metalliromun kohdat (304, 310, 318–320) jäävät tyhjiksi.
 
-Hyvityslasku on negatiivinen rivi sillä kaudella, jolle sen oma veropäivä osuu. Ennen vahvistamista sovellus täsmäyttää ilmoituksen ALV-tileihin ja listaa jokaisen eron. Korjaa erot, anna ilmoitus OmaVerossa ja **vahvista** se: vahvistus tallentaa muuttumattoman kopion ja lukitsee kauden.
+Hyvityslasku on negatiivinen rivi sillä kaudella, jolle sen oma veropäivä osuu. Korjaa täsmäytyserot ja **vahvista**: sovellus jäädyttää version R0, siirtää vähennettävän ALV:n tilille 2960 ja lukitsee kauden. Tietoja ei lähetetä Verohallinnolle. Anna ilmoitus OmaVerossa ja kirjaa ALV-sivulle erikseen viite tai kuitti, hyväksyntä ja maksu tai palautus. Korjaus kirjataan yleensä avoimelle kaudelle. Korvaava ilmoitus vaatii pääkäyttäjän avauksen ja korjausversion (R1…). Vain erotus siirretään.
 
 ## Lähteet
 
@@ -53,4 +53,3 @@ Hyvityslasku on negatiivinen rivi sillä kaudella, jolle sen oma veropäivä osu
 - [Vero — Alarajahuojennus päättyi 1.1.2025](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/vat-relief-scheme/)
 - [Vero — Arvonlisäveron ilmoitus- ja maksuohjeet](https://www.vero.fi/yritykset-ja-yhteisot/verot-ja-maksut/arvonlisaverotus/ilmoitus-ja-maksuohjeet/)
 - [Vero — Tietuekuvaus VSRALVKV v1.10 (kohtien numerot)](https://www.vero.fi/contentassets/ef5905e0f5b74bcba89aa9ba9c34015d/verohallinto_tietuekuvaus_vsralvkv_290824.pdf)
-- [Karma Accounts — ALV-ilmoitusten määräpäivät](https://karmaaccounts.fi/articles/vat-return-deadlines-finland)

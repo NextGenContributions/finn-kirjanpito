@@ -13,7 +13,16 @@ import (
 )
 
 // ErrVATDeadlineMustBeFiledFromReturn prevents closing a VAT deadline without locking its period.
-var ErrVATDeadlineMustBeFiledFromReturn = errors.New("VAT deadlines must be filed from the VAT return")
+var ErrVATDeadlineMustBeFiledFromReturn = errors.New("VAT periods must be confirmed locally from the VAT return")
+
+// Filing stages of a done VAT deadline. A done VAT deadline means the return
+// was confirmed locally; only recorded evidence makes it submitted or accepted.
+const (
+	FilingStageConfirmed  = "confirmed"
+	FilingStageSubmitted  = "submitted"
+	FilingStageAccepted   = "accepted"
+	FilingStageLegacyMark = "legacy_mark"
+)
 
 // Deadline represents a persisted compliance deadline row in the deadlines table.
 type Deadline struct {
@@ -24,6 +33,9 @@ type Deadline struct {
 	DueDate   string // YYYY-MM-DD
 	Status    string // "open" or "done"
 	DoneAt    string
+	// FilingStage is set on done VAT deadlines: confirmed (locally only),
+	// submitted, accepted, or legacy_mark when no confirmed snapshot exists.
+	FilingStage string
 }
 
 // VATPeriodDueDate computes the Finnish Tax Administration (Vero) due date for a VAT period.
@@ -221,11 +233,50 @@ func SyncDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadline, 
 		}
 	}
 
+	if err := annotateFilingStages(ctx, tx, generated); err != nil {
+		return nil, err
+	}
 	if commitErr := tx.Commit(); commitErr != nil {
 		return nil, fmt.Errorf("commit sync deadlines: %w", commitErr)
 	}
 
 	return generated, nil
+}
+
+// annotateFilingStages sets FilingStage on done VAT deadlines from the
+// active revision and its recorded submission evidence.
+func annotateFilingStages(ctx context.Context, q ledger.Querier, list []Deadline) error {
+	rows, err := q.QueryContext(ctx, `SELECT s.period,
+		CASE WHEN sub.accepted_on IS NOT NULL THEN 'accepted' WHEN sub.id IS NOT NULL THEN 'submitted' ELSE 'confirmed' END
+		FROM vat_return_snapshots s
+		LEFT JOIN vat_return_submissions sub ON sub.snapshot_id = s.id
+		WHERE s.revision = (SELECT MAX(revision) FROM vat_return_snapshots x WHERE x.period = s.period)`)
+	if err != nil {
+		return fmt.Errorf("load VAT filing stages: %w", err)
+	}
+	defer rows.Close()
+	stages := make(map[string]string)
+	for rows.Next() {
+		var period, stage string
+		if err := rows.Scan(&period, &stage); err != nil {
+			return fmt.Errorf("scan VAT filing stage: %w", err)
+		}
+		stages[period] = stage
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate VAT filing stages: %w", err)
+	}
+	for i := range list {
+		d := &list[i]
+		if d.Kind != "vat" || d.Status != "done" {
+			continue
+		}
+		d.FilingStage = stages[d.Period]
+		if d.FilingStage == "" {
+			d.FilingStage = FilingStageLegacyMark
+		}
+	}
+	return nil
 }
 
 // PreviewDeadlines computes the current schedule without modifying the persisted deadlines.
@@ -249,6 +300,9 @@ func PreviewDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadlin
 				generated[i].DueDate = d.DueDate
 			}
 		}
+	}
+	if err := annotateFilingStages(ctx, db, generated); err != nil {
+		return nil, err
 	}
 	return generated, nil
 }
@@ -327,6 +381,9 @@ func ListDeadlines(ctx context.Context, db *sql.DB) ([]Deadline, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate deadlines: %w", err)
+	}
+	if err := annotateFilingStages(ctx, db, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

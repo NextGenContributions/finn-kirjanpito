@@ -18,13 +18,13 @@
       <form method="post" action="/vat/{{.Summary.Period.Code}}/file">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <input type="hidden" name="input_digest" value="{{.Summary.InputDigest}}">
-        <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "vat.mark_filed"}}</button>
+        <button type="submit" class="btn btn-primary btn-sm">{{if .Summary.Snapshot}}{{T .Lang "vat.relock_btn"}}{{else}}{{T .Lang "vat.mark_filed"}}{{end}}</button>
       </form>
       {{end}}
     </div>
   </div>
 
-  <p class="why-box">{{T .Lang (printf "vat.status_%s_hint" .Summary.Status)}}</p>
+  {{if or (ne .Summary.Status "confirmed") (not .Summary.Filing.Submitted)}}<p class="why-box">{{T .Lang (printf "vat.status_%s_hint" .Summary.Status)}}</p>{{end}}
 
   {{if .Summary.HistoryConflict}}
   <div class="alert alert-error">{{T .Lang "vat.filing_conflict"}}</div>
@@ -32,15 +32,281 @@
   {{range .Summary.Warnings}}
   <div class="alert alert-warn" data-warning="{{.Code}}"><strong>{{T $.Lang "vat.warning_label"}}:</strong> {{.Text $.Lang}}</div>
   {{end}}
-  {{if .Summary.Snapshot}}
-  <section class="card stack-sm" data-snapshot-revision="{{.Summary.Snapshot.Revision}}">
-    <h2 class="section-title">{{T .Lang "vat.snapshot_title"}}</h2>
-    {{if .Summary.Snapshot.IsNil}}
-    <p>{{T .Lang "vat.snapshot_nil" .Summary.Snapshot.Revision .Summary.Snapshot.ConfirmedAt}}</p>
-    {{else}}
-    <p>{{T .Lang "vat.snapshot_info" .Summary.Snapshot.Revision .Summary.Snapshot.ConfirmedAt (FormatEUR .Summary.Snapshot.NetPayableCents .Lang)}}</p>
+  {{$f := .Summary.Filing}}{{$a := $f.Active}}
+  <section class="card stack-md" id="vat-lifecycle" data-stage="{{$f.Stage}}" data-next-step="{{.NextStep}}" data-settlement-state="{{$f.SettlementState}}">
+    <h2 class="section-title">{{T .Lang "vat.lifecycle_title"}}</h2>
+    <p class="why-box">{{T .Lang "vat.lifecycle_guide"}}</p>
+    <ol class="checklist">
+      <li class="checklist-item is-done" data-step="computed">
+        <span class="check-badge">✓</span>
+        <span class="check-label">{{T .Lang "vat.stage_computed"}}<span class="field-hint"> — {{T .Lang "vat.stage_computed_hint"}}</span></span>
+      </li>
+      <li class="checklist-item{{if $a}} is-done{{end}}" data-step="confirmed">
+        <span class="check-badge">{{if $a}}✓{{else}}2{{end}}</span>
+        <span class="check-label">{{T .Lang "vat.stage_confirmed"}}<span class="field-hint"> — {{T .Lang "vat.stage_confirmed_hint"}}</span></span>
+        <span class="check-status">{{if $a}}{{$a.Label}} · {{$a.ConfirmedAt}}{{if eq $f.Stage "reopened"}} · {{T .Lang "vat.stage_reopened"}}{{end}}{{end}}</span>
+      </li>
+      <li class="checklist-item{{if and $a $a.Submission}} is-done{{end}}" data-step="submitted">
+        <span class="check-badge">{{if and $a $a.Submission}}✓{{else}}3{{end}}</span>
+        <span class="check-label">{{T .Lang "vat.stage_submitted"}}<span class="field-hint"> — {{T .Lang "vat.stage_submitted_hint"}}</span></span>
+        <span class="check-status">{{if and $a $a.Submission}}{{$a.Submission.SubmittedAt}} · {{T .Lang (printf "vat.channel_%s" $a.Submission.Channel)}}{{with $a.Submission.VeroReference}} · {{.}}{{end}}{{end}}</span>
+      </li>
+      <li class="checklist-item{{if and $a $a.Submission $a.Submission.Accepted}} is-done{{end}}" data-step="accepted">
+        <span class="check-badge">{{if and $a $a.Submission $a.Submission.Accepted}}✓{{else}}4{{end}}</span>
+        <span class="check-label">{{T .Lang "vat.stage_accepted"}}<span class="field-hint"> — {{T .Lang "vat.stage_accepted_hint"}}</span></span>
+        <span class="check-status">{{if and $a $a.Submission $a.Submission.Accepted}}{{$a.Submission.AcceptedOn}}{{with $a.Submission.AcceptanceReference}} · {{.}}{{end}}{{end}}</span>
+      </li>
+      <li class="checklist-item{{if or (eq $f.SettlementState "settled") (eq $f.SettlementState "nothing_due")}} is-done{{end}}" data-step="settlement">
+        <span class="check-badge">{{if or (eq $f.SettlementState "settled") (eq $f.SettlementState "nothing_due")}}✓{{else}}5{{end}}</span>
+        <span class="check-label">{{T .Lang "vat.stage_settlement"}}<span class="field-hint"> — {{T .Lang "vat.stage_settlement_hint"}}</span></span>
+        <span class="check-status">{{T .Lang (printf "vat.settle_%s" $f.SettlementState)}}{{if $a}} · {{T .Lang "vat.outstanding"}} {{FormatEUR $f.OutstandingCents .Lang}}{{end}}</span>
+      </li>
+    </ol>
+    <p class="what-next-box" data-next="{{.NextStep}}"><strong>{{T .Lang "vat.next_label"}}:</strong> {{T .Lang (printf "vat.next_%s" .NextStep)}}</p>
+  </section>
+
+  {{if $f.Revisions}}
+  <section class="card stack-md" id="vat-revisions" data-active-revision="{{$f.ActiveRevision}}">
+    <h2 class="section-title">{{T .Lang "vat.revisions_title"}}</h2>
+    <p class="field-hint">{{T .Lang "vat.revisions_hint"}}</p>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr><th>{{T .Lang "vat.revision"}}</th><th>{{T .Lang "vat.stage"}}</th><th>{{T .Lang "vat.confirmed_at"}}</th><th class="num">308</th><th></th></tr>
+        </thead>
+        <tbody>
+          {{range $f.Revisions}}
+          <tr data-revision="{{.Revision}}" data-revision-stage="{{.Stage}}"{{if .Active}} data-active="true"{{end}}>
+            <td>{{if and $.Selected (eq .Revision $.Selected.Revision)}}<strong>{{.Label}}</strong>{{else}}<a href="/vat/{{$.Summary.Period.Code}}?revision={{.Revision}}">{{.Label}}</a>{{end}}
+              {{if .Active}}<span class="badge badge-success">{{T $.Lang "vat.revision_active"}}</span>{{else}}<span class="badge badge-muted">{{T $.Lang "vat.revision_superseded"}}</span>{{end}}</td>
+            <td>{{T $.Lang (printf "vat.stage_%s" .Stage)}}</td>
+            <td>{{.ConfirmedAt}}</td>
+            <td class="num">{{FormatEUR .NetPayableCents $.Lang}}</td>
+            <td><a href="/vat/{{$.Summary.Period.Code}}/revisions/{{.Revision}}/summary">{{T $.Lang "vat.summary_download"}}</a></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    <p class="field-hint">{{T .Lang "vat.summary_notice"}}</p>
+    {{with .Selected}}
+    <div class="stack-sm" id="vat-selected-revision" data-snapshot-revision="{{.Revision}}">
+      <h3 class="section-title">{{.Label}}</h3>
+      {{if .IsNil}}
+      <p>{{T $.Lang "vat.snapshot_nil" .Label .ConfirmedAt}}</p>
+      {{else}}
+      <p>{{T $.Lang "vat.snapshot_info" .Label .ConfirmedAt (FormatEUR .NetPayableCents $.Lang)}}</p>
+      {{end}}
+      <p class="field-hint">{{T $.Lang "vat.snapshot_hint"}}</p>
+      {{with .TransferEntryID}}<p><a href="/journal/{{.}}" data-transfer-entry="{{.}}">{{T $.Lang "vat.transfer_entry"}}</a></p>{{end}}
+      {{if and .Active $f.TransferPending}}<p class="alert alert-warn">{{T $.Lang "vat.next_review_transfer"}}</p>{{end}}
+      {{with .Correction}}
+      <div class="stack-sm" id="vat-correction-delta" data-delta-payable-cents="{{.DeltaPayableCents}}">
+        <p><strong>{{T $.Lang "vat.correction_of" .PreviousLabel}}</strong> {{T $.Lang "vat.correction_reason"}}: {{.Reason}}</p>
+        {{if .Delta}}
+        <div class="table-wrap">
+          <table class="data-table table-compact">
+            <thead><tr><th>{{T $.Lang "vat.field"}}</th><th class="num">{{T $.Lang "vat.delta_previous"}}</th><th class="num">{{T $.Lang "vat.delta_current"}}</th><th class="num">{{T $.Lang "vat.delta"}}</th></tr></thead>
+            <tbody>
+              {{range .Delta}}
+              <tr data-delta-field="{{.Field}}" data-delta-cents="{{.DeltaCents}}"><td>{{.Field}}</td><td class="num">{{.Format .PreviousCents $.Lang}}</td><td class="num">{{.Format .CurrentCents $.Lang}}</td><td class="num"><strong>{{.Format .DeltaCents $.Lang}}</strong></td></tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+        {{end}}
+        {{if .AddedEvents}}<p class="field-hint">{{T $.Lang "vat.correction_events" (len .AddedEvents)}}{{range .AddedEvents}} <a href="{{.Link}}">{{.SourceType}} {{.SourceID}}</a>{{end}}</p>{{end}}
+        {{if .Legacy}}<p class="field-hint">{{T $.Lang "vat.correction_legacy"}}</p>{{end}}
+      </div>
+      {{end}}
+      {{with .Submission}}
+      <div class="stack-sm" id="vat-submission" data-channel="{{.Channel}}" data-accepted="{{.Accepted}}">
+        <p><strong>{{T $.Lang "vat.submission_recorded"}}</strong> {{T $.Lang (printf "vat.channel_%s" .Channel)}} · {{.SubmittedAt}}{{with .VeroReference}} · {{T $.Lang "vat.vero_reference"}} {{.}}{{end}}{{with .SubmittedByName}} · {{.}}{{end}}</p>
+        {{with .Note}}<p>{{.}}</p>{{end}}
+        {{with .Receipt}}<p class="field-hint"><a href="{{.Link}}">{{.Filename}}</a> · sha256 <span class="hash">{{.SHA256}}</span> · {{.Size}} B</p>{{end}}
+        {{if .Accepted}}
+        <p><strong>{{T $.Lang "vat.acceptance_recorded"}}</strong> {{.AcceptedOn}}{{with .AcceptanceReference}} · {{.}}{{end}}{{with .AcceptedByName}} · {{.}}{{end}}</p>
+        {{with .AcceptanceNote}}<p>{{.}}</p>{{end}}
+        {{with .AcceptanceReceipt}}<p class="field-hint"><a href="{{.Link}}">{{.Filename}}</a> · sha256 <span class="hash">{{.SHA256}}</span> · {{.Size}} B</p>{{end}}
+        {{end}}
+      </div>
+      {{end}}
+    </div>
+
+    {{if and .Active $f.CanSubmit}}
+    <form method="post" action="/vat/{{$.Summary.Period.Code}}/submit" enctype="multipart/form-data" class="stack-md" id="vat-submit-form">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <input type="hidden" name="revision" value="{{.Revision}}">
+      <h3 class="section-title">{{T $.Lang "vat.submit_title" .Label}}</h3>
+      <p class="why-box">{{T $.Lang "vat.submit_why"}}</p>
+      <div class="form-grid">
+        <div class="field">
+          <label for="vat-channel">{{T $.Lang "vat.channel"}}</label>
+          <select id="vat-channel" name="channel">{{range $.Channels}}<option value="{{.}}">{{T $.Lang (printf "vat.channel_%s" .)}}</option>{{end}}</select>
+        </div>
+        <div class="field">
+          <label for="vat-submitted-on">{{T $.Lang "vat.submitted_on"}}</label>
+          <input id="vat-submitted-on" type="date" name="submitted_on" value="{{$.Today}}" max="{{$.Today}}" required>
+        </div>
+        <div class="field">
+          <label for="vat-submitted-time">{{T $.Lang "vat.submitted_time"}}</label>
+          <input id="vat-submitted-time" type="time" name="submitted_time">
+        </div>
+        <div class="field">
+          <label for="vat-vero-reference">{{T $.Lang "vat.vero_reference"}}</label>
+          <input id="vat-vero-reference" type="text" name="vero_reference" maxlength="200">
+          <span class="field-hint">{{T $.Lang "vat.vero_reference_hint"}}</span>
+        </div>
+        <div class="field">
+          <label for="vat-receipt">{{T $.Lang "vat.receipt"}}</label>
+          <input id="vat-receipt" type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png">
+        </div>
+        <div class="field field-full">
+          <label for="vat-submit-note">{{T $.Lang "common.notes"}}</label>
+          <input id="vat-submit-note" type="text" name="note" maxlength="1000">
+        </div>
+      </div>
+      <div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">{{T $.Lang "vat.submit_btn"}}</button></div>
+    </form>
+    {{else if and .Active $f.CanAccept}}
+    <form method="post" action="/vat/{{$.Summary.Period.Code}}/accept" enctype="multipart/form-data" class="stack-md" id="vat-accept-form">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <input type="hidden" name="revision" value="{{.Revision}}">
+      <h3 class="section-title">{{T $.Lang "vat.accept_title" .Label}}</h3>
+      <p class="why-box">{{T $.Lang "vat.accept_why"}}</p>
+      <div class="form-grid">
+        <div class="field">
+          <label for="vat-accepted-on">{{T $.Lang "vat.accepted_on"}}</label>
+          <input id="vat-accepted-on" type="date" name="accepted_on" value="{{$.Today}}" max="{{$.Today}}" required>
+        </div>
+        <div class="field">
+          <label for="vat-acceptance-reference">{{T $.Lang "vat.vero_reference"}}</label>
+          <input id="vat-acceptance-reference" type="text" name="acceptance_reference" maxlength="200">
+        </div>
+        <div class="field">
+          <label for="vat-acceptance-receipt">{{T $.Lang "vat.receipt"}}</label>
+          <input id="vat-acceptance-receipt" type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png">
+        </div>
+      </div>
+      <div class="form-actions"><button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "vat.accept_btn"}}</button></div>
+    </form>
     {{end}}
-    <p class="field-hint">{{T .Lang "vat.snapshot_hint"}}</p>
+    {{end}}
+  </section>
+  {{end}}
+
+  {{if $a}}
+  <section class="card stack-md" id="vat-settlement" data-outstanding-cents="{{$f.OutstandingCents}}">
+    <h2 class="section-title">{{T .Lang "vat.settlement_title"}}</h2>
+    <p class="why-box">{{T .Lang "vat.settlement_why"}}</p>
+    <div class="totals-bar">
+      <div class="totals-item"><span class="totals-label">{{T .Lang "vat.settlement_payable" $a.Label}}</span><span class="totals-val">{{FormatEUR $f.PayableCents .Lang}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T .Lang "vat.settlement_settled"}}</span><span class="totals-val">{{FormatEUR $f.SettledCents .Lang}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T .Lang "vat.outstanding"}}</span><span class="totals-val"><strong>{{FormatEUR $f.OutstandingCents .Lang}}</strong></span></div>
+    </div>
+    {{if $f.Settlements}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>{{T .Lang "common.date"}}</th><th>{{T .Lang "vat.settlement_kind"}}</th><th class="num">{{T .Lang "vat.amount"}}</th><th>{{T .Lang "vat.bank_reference"}}</th><th>{{T .Lang "vat.revision"}}</th><th></th></tr></thead>
+        <tbody>
+          {{range $f.Settlements}}
+          <tr data-settlement="{{.ID}}" data-settlement-kind="{{.Kind}}" data-signed-cents="{{.SignedCents}}"{{if .Reversed}} data-reversed="true"{{end}}>
+            <td>{{.Date}}</td>
+            <td>{{T $.Lang (printf "vat.settlement_%s" .Kind)}}{{if .Reversed}} <span class="badge badge-muted">{{T $.Lang "vat.settlement_reversed"}}</span>{{end}}</td>
+            <td class="num">{{FormatEUR .AmountCents $.Lang}}</td>
+            <td>{{.BankReference}} · {{.AccountCode}}{{if and .BankTransactionID (not .Reversed)}} · {{T $.Lang "vat.bank_matched"}}{{end}}</td>
+            <td>{{.Label}} · <a href="/journal/{{.EntryID}}">#{{.EntryNumber}}</a></td>
+            <td>{{if not .Reversed}}
+              <form method="post" action="/vat/{{$.Summary.Period.Code}}/settlements/{{.ID}}/reverse" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <label for="vat-reversal-date-{{.ID}}">{{T $.Lang "common.date"}}</label>
+                <input id="vat-reversal-date-{{.ID}}" type="date" name="date" min="{{.Date}}" max="{{$.Today}}" value="{{.Date}}" required>
+                <label class="sr-only" for="vat-settlement-reason-{{.ID}}">{{T $.Lang "common.reason"}}</label>
+                <input id="vat-settlement-reason-{{.ID}}" type="text" name="reason" class="compact-input" placeholder="{{T $.Lang "common.reason"}}" required>
+                <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "vat.settlement_reverse_btn"}}</button>
+              </form>
+            {{else}}<a href="/journal/{{.ReversalEntryID}}">{{.ReversalReason}}</a>{{end}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{end}}
+    {{if and .Selected.Active $f.CanSettle}}
+    <form method="post" action="/vat/{{.Summary.Period.Code}}/settlements" class="stack-md" id="vat-settlement-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="revision" value="{{$f.ActiveRevision}}">
+      <input type="hidden" name="kind" value="{{$f.SettlementKind}}">
+      <h3 class="section-title">{{T .Lang (printf "vat.settlement_record_%s" $f.SettlementKind)}}</h3>
+      <div class="form-grid">
+        <div class="field">
+          <label for="vat-settlement-date">{{T .Lang "common.date"}}</label>
+          <input id="vat-settlement-date" type="date" name="date" {{if not .BankCandidates}}value="{{.Today}}" required{{end}} max="{{.Today}}">
+        </div>
+        <div class="field">
+          <label for="vat-settlement-amount">{{T .Lang "vat.amount"}}</label>
+          <input id="vat-settlement-amount" type="text" inputmode="decimal" name="amount" {{if .BankCandidates}}placeholder="{{FormatAmount $f.OutstandingAbsCents .Lang}}"{{else}}value="{{FormatAmount $f.OutstandingAbsCents .Lang}}" required{{end}}>
+          <span class="field-hint">{{T .Lang "vat.settlement_partial_hint"}}</span>
+        </div>
+        <div class="field">
+          <label for="vat-settlement-reference">{{T .Lang "vat.bank_reference"}}</label>
+          <input id="vat-settlement-reference" type="text" name="bank_reference" maxlength="200">
+        </div>
+        <div class="field">
+          <label for="vat-settlement-account">{{T .Lang "vat.account"}}</label>
+          <select id="vat-settlement-account" name="account_code">{{range .BankAccounts}}<option value="{{.Code}}"{{if eq .Code $.DefaultAccount}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>{{end}}</select>
+        </div>
+        {{if .BankCandidates}}
+        <div class="field field-full">
+          <label for="vat-settlement-bank">{{T .Lang "vat.bank_transaction"}}</label>
+          <select id="vat-settlement-bank" name="bank_transaction_id">
+            <option value="">{{T .Lang "vat.bank_transaction_none"}}</option>
+            {{range .BankCandidates}}<option value="{{.ID}}">{{.Date}} · {{FormatEUR .AmountCents $.Lang}} · {{.Description}} {{.Reference}}</option>{{end}}
+          </select>
+          <span class="field-hint">{{T .Lang "vat.bank_transaction_hint"}}</span>
+        </div>
+        {{end}}
+        <div class="field field-full">
+          <label for="vat-settlement-note">{{T .Lang "common.notes"}}</label>
+          <input id="vat-settlement-note" type="text" name="note" maxlength="1000">
+        </div>
+      </div>
+      <div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">{{T .Lang "vat.settlement_btn"}}</button></div>
+    </form>
+    {{end}}
+  </section>
+  {{end}}
+
+  {{if and .Summary.Snapshot (not .Summary.IsFiled)}}
+  <section class="card stack-md" id="vat-correction">
+    <h2 class="section-title">{{T .Lang "vat.correction_title"}}</h2>
+    <p class="why-box">{{T .Lang "vat.correction_why" $f.ActiveLabel}}</p>
+    {{with $f.ReopenReason}}<p>{{T $.Lang "vat.reopen_reason"}}: {{.}}</p>{{end}}
+    {{if $f.MovedEventIDs}}<div class="alert alert-error">{{T .Lang "vat.err_silent_move"}}</div>{{end}}
+    {{if $f.PendingDelta}}
+    <div class="table-wrap">
+      <table class="data-table table-compact" id="vat-pending-delta">
+        <thead><tr><th>{{T .Lang "vat.field"}}</th><th class="num">{{$f.ActiveLabel}}</th><th class="num">{{T .Lang "vat.delta_current"}}</th><th class="num">{{T .Lang "vat.delta"}}</th></tr></thead>
+        <tbody>
+          {{range $f.PendingDelta}}
+          <tr data-delta-field="{{.Field}}" data-delta-cents="{{.DeltaCents}}"><td>{{.Field}}</td><td class="num">{{.Format .PreviousCents $.Lang}}</td><td class="num">{{.Format .CurrentCents $.Lang}}</td><td class="num"><strong>{{.Format .DeltaCents $.Lang}}</strong></td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else if .Summary.CanConfirm}}
+    <p class="field-hint">{{T .Lang "vat.correction_unchanged"}}</p>
+    {{end}}
+    {{if $f.PendingAddedEvents}}<p class="field-hint">{{T .Lang "vat.correction_events" (len $f.PendingAddedEvents)}}{{range $f.PendingAddedEvents}} <a href="{{.Link}}">{{.SourceType}} {{.SourceID}}</a>{{end}}</p>{{end}}
+    {{if $f.CanCorrect}}
+    <form method="post" action="/vat/{{.Summary.Period.Code}}/correct" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="input_digest" value="{{.Summary.InputDigest}}">
+      <label for="vat-correct-reason">{{T .Lang "common.reason"}}</label>
+      <input id="vat-correct-reason" type="text" name="reason" class="compact-input" required>
+      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "vat.correct_btn"}}</button>
+    </form>
+    {{end}}
   </section>
   {{end}}
 

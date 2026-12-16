@@ -3,6 +3,7 @@ package vat
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -125,11 +126,24 @@ type Reconciliation struct {
 	LedgerOutput int64 `json:"ledger_output_cents"`
 	LedgerInput  int64 `json:"ledger_input_cents"`
 	LedgerNet    int64 `json:"ledger_net_cents"`
-	// LedgerSettlement is VAT payments/refunds/transfers noted as settlement (not tax).
+	// LedgerSettlement is debits minus credits across VAT accounts for non-tax
+	// entries: payments positive, refunds negative, internal transfers net zero.
 	LedgerSettlement int64 `json:"ledger_settlement_cents"`
 	// NonDeductibleOnVATAccounts is non-deductible VAT a manual line left on an input VAT account.
 	NonDeductibleOnVATAccounts int64             `json:"non_deductible_on_vat_accounts_cents"`
 	Accounts                   []AccountMovement `json:"accounts"`
+}
+
+// The full balances remain in the snapshot for drilldown, but a transfer,
+// payment or change to an earlier period's balance is not a return input.
+func (r Reconciliation) taxInputs() Reconciliation {
+	r.LedgerSettlement = 0
+	r.Accounts = slices.Clone(r.Accounts)
+	for i := range r.Accounts {
+		a := &r.Accounts[i]
+		a.Opening, a.Closing, a.Movement, a.Settlement = 0, 0, 0, 0
+	}
+	return r
 }
 
 func (r Reconciliation) hasTaxMovement() bool {
@@ -158,8 +172,8 @@ const vatPostingsCTE = `WITH vp AS (
 	       COALESCE(c.posting_id, 0) AS classified_posting,
 	       p.debit_cents - p.credit_cents AS dc,
 	       COALESCE(NULLIF(si.vat_date, ''), NULLIF(pi.vat_date, ''), cn.vat_date, j.date) AS d,
-	       (COALESCE(c.classification, '') = 'settlement' OR j.source_type = 'vat_transfer'
-	        OR (j.source_type = 'reversal' AND COALESCE(o.source_type, '') = 'vat_transfer')) AS settle,
+	       (COALESCE(c.classification, '') = 'settlement' OR j.source_type IN (` + ledger.SettlementSourcesSQL + `)
+	        OR (j.source_type = 'reversal' AND COALESCE(o.source_type, '') IN (` + ledger.SettlementSourcesSQL + `))) AS settle,
 	       COALESCE(c.classification, '') = 'non_deductible' AS non_deductible,
 	       (c.posting_id IS NULL AND j.source_type NOT IN (` + ledger.ManagedTaxSourcesSQL + `)
 	        AND NOT (j.source_type = 'reversal' AND COALESCE(o.source_type, '') IN (` + ledger.ManagedTaxSourcesSQL + `))) AS unclassified
@@ -412,7 +426,11 @@ func (s *ReturnSummary) reconcile(ctx context.Context, q ledger.Querier, expecte
 	}
 	var outputAccounts, inputAccounts []string
 	for _, a := range r.Accounts {
-		r.LedgerSettlement += a.Settlement
+		if a.Side == SideOutput {
+			r.LedgerSettlement -= a.Settlement
+		} else {
+			r.LedgerSettlement += a.Settlement
+		}
 		r.NonDeductibleOnVATAccounts += a.NonDeductible
 		switch a.Side {
 		case SideOutput:

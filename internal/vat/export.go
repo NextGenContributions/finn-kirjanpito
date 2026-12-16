@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/csvsafe"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
 )
@@ -114,6 +115,68 @@ func ExportCSV(s ReturnSummary, lang string) ([]byte, error) {
 
 	if err := w.WriteAll(rows); err != nil {
 		return nil, fmt.Errorf("write vat csv: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// ExportRevisionCSV renders one confirmed revision as a summary for manual
+// entry in OmaVero. It is explicitly not a Vero submission file: there is no
+// verified Vero or Ilmoitin interface here, and downloading it changes
+// nothing. It lists the frozen fields, the correction reason and delta of a
+// replacement revision, and any recorded submission evidence.
+func ExportRevisionCSV(rev *Revision, lang string) ([]byte, error) {
+	if rev == nil || rev.Snapshot() == nil {
+		return nil, ErrRevisionNotFound
+	}
+	sn := rev.Snapshot()
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	amount := func(c int64) string { return money.FormatAmount(c, lang) }
+	rows := [][]string{{"period", "revision", "section", "field", "item", "label", "value"}}
+	add := func(section, field, item, label, value string) {
+		rows = append(rows, []string{sn.Period, rev.Label, section, field, item, label, value})
+	}
+	add("notice", "", "not_a_submission_file", i18n.T(lang, "vat.summary_notice"), "")
+	add("meta", "", "period_start", "", sn.PeriodStart)
+	add("meta", "", "period_end", "", sn.PeriodEnd)
+	add("meta", "", "due_date", "", sn.DueDate)
+	add("meta", "", "confirmed_at", "", sn.ConfirmedAt)
+	add("meta", "", "input_digest", "", sn.InputDigest)
+	add("meta", "", "stage", "", rev.Stage)
+	if rev.TransferEntryID != 0 {
+		add("meta", "", "transfer_entry_id", "", strconv.FormatInt(rev.TransferEntryID, 10))
+	}
+	if sn.IsNil {
+		add("field", NilField, "no_activity", i18n.T(lang, "vatbox.no_activity"), "1")
+	}
+	for _, b := range sn.Boxes {
+		if !b.Supported || b.Field == "" {
+			continue
+		}
+		add("field", b.Field, b.Code, i18n.T(lang, "vatbox."+b.Code), amount(b.Cents))
+	}
+	if c := rev.Correction; c != nil {
+		add("correction", "", "replaces", "", c.PreviousLabel)
+		add("correction", "", "reason", "", csvsafe.Cell(c.Reason))
+		for _, d := range c.Delta {
+			value := amount(d.DeltaCents)
+			if d.Field == NilField {
+				value = d.Format(d.DeltaCents, lang)
+			}
+			add("delta", d.Field, d.Code, d.Format(d.PreviousCents, lang)+" → "+d.Format(d.CurrentCents, lang), value)
+		}
+	}
+	if sub := rev.Submission; sub != nil {
+		add("submission", "", "channel", "", sub.Channel)
+		add("submission", "", "submitted_at", "", sub.SubmittedAt)
+		add("submission", "", "vero_reference", "", csvsafe.Cell(sub.VeroReference))
+		if sub.Accepted {
+			add("submission", "", "accepted_on", "", sub.AcceptedOn)
+			add("submission", "", "acceptance_reference", "", csvsafe.Cell(sub.AcceptanceReference))
+		}
+	}
+	if err := w.WriteAll(rows); err != nil {
+		return nil, fmt.Errorf("write vat revision csv: %w", err)
 	}
 	return buf.Bytes(), nil
 }

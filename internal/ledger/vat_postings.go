@@ -83,11 +83,15 @@ type VATPosting struct {
 // IsManagedTaxSource reports whether the workflow owns its VAT postings.
 func IsManagedTaxSource(sourceType string) bool {
 	return sourceType == TaxSourceSalesInvoice || sourceType == TaxSourcePurchaseInvoice ||
-		sourceType == SourceSalesCreditNote || sourceType == SourceVATTransfer
+		sourceType == SourceSalesCreditNote || sourceType == SourceVATTransfer || sourceType == SourceVATSettlement
 }
 
 // ManagedTaxSourcesSQL lists IsManagedTaxSource values for SQL IN clauses.
-const ManagedTaxSourcesSQL = `'sales_invoice', 'purchase_invoice', 'sales_credit_note', 'vat_transfer'`
+const ManagedTaxSourcesSQL = `'sales_invoice', 'purchase_invoice', 'sales_credit_note', 'vat_transfer', 'vat_settlement'`
+
+// SettlementSourcesSQL lists the sources whose VAT-account postings settle
+// VAT with Vero (transfer, payment or refund) and never count as tax.
+const SettlementSourcesSQL = `'vat_transfer', 'vat_settlement'`
 
 // VATAccountsSQL includes the two control accounts even if an old chart lacks their VAT flags.
 const VATAccountsSQL = `(a.is_vat_account = 1 OR a.code IN ('1918', '2960'))`

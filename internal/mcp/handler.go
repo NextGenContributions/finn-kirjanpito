@@ -582,7 +582,10 @@ func (h *Handler) call(ctx context.Context, w http.ResponseWriter, req request, 
 				h.result(w, req.ID, tools.ToolResult{IsError: true, ErrorCode: "invalid_arguments", Summary: err.Error()})
 				return
 			}
-			result.ConfirmRequired.Summary += "; locks months " + strings.Join(period.Months, ", ")
+			result.ConfirmRequired.Summary += "; locks months " + strings.Join(period.Months, ", ") + "; transfers deductible VAT to 2960; confirms locally only, nothing is sent to Vero"
+		}
+		if extra := vatFilingConfirmSummary(name, args); extra != "" {
+			result.ConfirmRequired.Summary += "; " + extra
 		}
 		token, err := h.issueConfirmation(*cc.Actor.TokenID, sessionID, name, args)
 		if err != nil {
@@ -705,4 +708,27 @@ func (h *Handler) readResource(ctx context.Context, w http.ResponseWriter, req r
 		content = string(raw)
 	}
 	reply(w, req.ID, map[string]any{"contents": []map[string]string{{"uri": p.URI, "mimeType": mimeType, "text": content}}}, 0, "")
+}
+
+// vatFilingConfirmSummary states what an irreversible VAT filing tool does.
+func vatFilingConfirmSummary(name string, args json.RawMessage) string {
+	var a struct {
+		Action string `json:"action"`
+	}
+	_ = json.Unmarshal(args, &a)
+	switch name + "/" + a.Action {
+	case "vat_return_submit/submit":
+		return "records immutable submission evidence; nothing is sent to Vero"
+	case "vat_return_submit/accept":
+		return "records Vero's acceptance as immutable evidence"
+	case "vat_return_correct/reopen":
+		return "releases this return's VAT locks (admin, reason)"
+	case "vat_return_correct/confirm":
+		return "stores the full replacement, posts only the VAT transfer delta and locks the period months again"
+	case "vat_settlement/record":
+		return "posts a journal entry between 2960 and the bank account"
+	case "vat_settlement/reverse":
+		return "posts a reversal entry and returns any matched bank row to the queue"
+	}
+	return ""
 }

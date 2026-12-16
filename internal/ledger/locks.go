@@ -125,7 +125,7 @@ func (e *ControlledReopenError) Error() string {
 	for i, r := range e.Reasons {
 		switch r.Reason {
 		case LockVATFiling:
-			parts[i] = fmt.Sprintf("VAT return %s is filed: an admin must reopen it from the VAT return page with a reason", r.Ref)
+			parts[i] = fmt.Sprintf("VAT return %s is confirmed and locked: an admin must reopen it from the VAT return page with a reason", r.Ref)
 		case LockYearClose:
 			parts[i] = fmt.Sprintf("financial year %s is sealed: an admin must reopen it from the year-end page with a reason", r.Ref)
 		default:

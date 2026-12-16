@@ -39,10 +39,10 @@ var (
 	ErrCreditStale = errors.New("the invoice was credited meanwhile; reload the remaining amounts and retry")
 	// ErrCreditDateLocked indicates a credit note dated in a locked period.
 	ErrCreditDateLocked = errors.New("the credit note date or tax point is in a locked period; date a commercial credit in an open period " +
-		"(it is reported in its own period and the original stays untouched), or correct an erroneous filed original with a replacement VAT return")
+		"(it is reported in its own period and the original stays untouched), or correct an error in the confirmed period with a replacement VAT return")
 	// ErrReplacementReturnRequired indicates an error correction of an original whose VAT period is filed.
-	ErrReplacementReturnRequired = errors.New("the original invoice's VAT period is filed: an error correction belongs to that period " +
-		"and requires a replacement VAT return (controlled reopen of the filed return); a commercial credit can instead be dated in an open period")
+	ErrReplacementReturnRequired = errors.New("the original invoice's VAT return is confirmed: an error correction belongs to that period " +
+		"and requires a replacement VAT return (controlled reopen of the confirmed return and a correction revision); a commercial credit can instead be dated in an open period")
 	// ErrPartialCreditLegacy indicates a partial credit of an invoice issued before line tax facts.
 	ErrPartialCreditLegacy = errors.New("invoices issued before line tax facts can only be credited in full")
 )

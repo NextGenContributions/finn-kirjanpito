@@ -48,7 +48,9 @@
               <span class="muted-note">{{.DueDate}}</span>
             </div>
             <div class="btn-group">
-              {{if eq .Status "done"}}
+              {{if and (eq .Status "done") .FilingStage}}
+              <span class="badge {{if eq .FilingStage "confirmed"}}badge-warn{{else}}badge-success{{end}}" data-filing-stage="{{.FilingStage}}">{{T $.Lang (printf "deadlines.stage_%s" .FilingStage)}}</span>
+              {{else if eq .Status "done"}}
               <span class="badge badge-success">{{T $.Lang "deadlines.status_done"}}</span>
               {{else if .IsOverdue}}
               <span class="badge badge-danger">{{T $.Lang "deadlines.status_overdue"}}</span>
@@ -105,7 +107,9 @@
               {{end}}
             </td>
             <td>
-              {{if eq .Status "done"}}
+              {{if and (eq .Status "done") .FilingStage}}
+              <span class="badge {{if eq .FilingStage "confirmed"}}badge-warn{{else}}badge-success{{end}}" data-filing-stage="{{.FilingStage}}">{{T $.Lang (printf "deadlines.stage_%s" .FilingStage)}}</span>
+              {{else if eq .Status "done"}}
               <span class="badge badge-success">{{T $.Lang "deadlines.status_done"}}</span>
               {{else if .IsOverdue}}
               <span class="badge badge-danger">{{T $.Lang "deadlines.status_overdue"}}</span>

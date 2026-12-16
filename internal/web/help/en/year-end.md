@@ -6,7 +6,7 @@ Every Finnish limited company (**Oy**) must prepare statutory **financial statem
 
 1. **Check receipts**: Confirm every purchase invoice has an attached voucher (*tosite*).
 2. **Reconcile bank**: Match or explain all imported bank statement rows so ledger account `1910` matches your year-end bank statement.
-3. **File VAT returns**: Mark all VAT periods in the financial year as filed.
+3. **File VAT returns**: Confirm each period locally, submit in MyTax and record the evidence.
 4. **Book accruals (*jaksotukset*)**: Under Finnish GAAP, revenue and expenses belong to the period in which the service was delivered, not necessarily when cash moved. Post any prepaid or accrued year-end adjustments manually in the journal.
 5. **Post depreciation (*poistot*)**: Fixed assets such as equipment (`1250`) and software (`1230`) are depreciated according to plan (straight-line over useful life). Note that under EVL § 54, you cannot deduct more depreciation for corporate tax than you booked in accounting.
 6. **Post the closing entry**: Roll prior-year profit (`2090`) to retained earnings (`2080`) and zero all P&L accounts (`4xxx–9xxx`) into `2090`.

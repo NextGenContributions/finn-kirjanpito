@@ -440,6 +440,21 @@ func (s *Server) managedCorrection(r *http.Request, view *journalDetailView) {
 		if d.OwnerSourceID != nil {
 			view.ManagedLink = fmt.Sprintf("/year-end/%d", *d.OwnerSourceID)
 		}
+	case ledger.WorkflowVATReopen:
+		var period string
+		var revision int
+		if d.OwnerSourceID != nil && s.db.QueryRowContext(r.Context(), `SELECT period, revision FROM vat_return_snapshots WHERE id = ?`, *d.OwnerSourceID).Scan(&period, &revision) == nil {
+			view.ManagedLink = fmt.Sprintf("/vat/%s?revision=%d", period, revision)
+		} else {
+			view.ManagedLink = "/vat"
+		}
+	case ledger.WorkflowVATSettlementReverse:
+		var period string
+		if d.OwnerSourceID != nil && s.db.QueryRowContext(r.Context(), `SELECT period FROM vat_settlements WHERE id = ?`, *d.OwnerSourceID).Scan(&period) == nil {
+			view.ManagedLink = "/vat/" + period + "#vat-settlement"
+		} else {
+			view.ManagedLink = "/vat"
+		}
 	}
 }
 

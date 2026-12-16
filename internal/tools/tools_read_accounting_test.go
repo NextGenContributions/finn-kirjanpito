@@ -170,7 +170,7 @@ func TestAccountingReadToolsAndVATFiling(t *testing.T) {
 		t.Fatalf("stale review: %+v", got)
 	}
 	result := call("vat_return_confirm", args)
-	if result.IsError || !reflect.DeepEqual(result.DirtyKeys, []string{"vat", "deadlines", "dashboard", "settings", "yearend"}) {
+	if result.IsError || !reflect.DeepEqual(result.DirtyKeys, []string{"vat", "deadlines", "dashboard", "settings", "yearend", "journal", "reports"}) {
 		t.Fatalf("file: %+v", result)
 	}
 	locks, err = ledger.ListPeriodLocks(context.Background(), database)
@@ -183,5 +183,23 @@ func TestAccountingReadToolsAndVATFiling(t *testing.T) {
 	}
 	if repeat := call("vat_period_mark_filed", args); repeat.IsError {
 		t.Fatalf("MCP re-confirmation: %+v", repeat)
+	}
+	export := call("vat_return_export_csv", `{"period":"2026-Q1","revision":1}`)
+	if export.IsError {
+		t.Fatalf("revision export: %+v", export)
+	}
+	revisionCSV := export.Data.(map[string]any)["csv_content"].(string)
+	if !strings.Contains(revisionCSV, "not_a_submission_file") || !strings.Contains(revisionCSV, "R0,field,056,no_activity") || strings.Contains(revisionCSV, "R0,field,308") {
+		t.Fatalf("nil revision summary: %s", revisionCSV)
+	}
+	local := call("vat_return_get", `{"period":"2026-Q1"}`).Data.(map[string]any)["summary"].(map[string]any)
+	if local["stage"] != "confirmed" || local["is_filed"] != false || local["next_step"] != "submit" {
+		t.Fatalf("local confirmation or export implied submission: %+v", local)
+	}
+	if got := call("vat_return_submit", `{"period":"2026-Q1","revision":1,"action":"submit","date":"2026-04-20","channel":"paper","vero_reference":"VERO-1"}`); got.IsError {
+		t.Fatalf("paper filing: %+v", got)
+	}
+	if repeat := call("vat_return_confirm", args); repeat.IsError || repeat.Data.(map[string]any)["stage"] != "submitted" {
+		t.Fatalf("repeat confirmation lost the external stage: %+v", repeat)
 	}
 }

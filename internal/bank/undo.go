@@ -43,6 +43,8 @@ func UndoPayment(ctx context.Context, db *sql.DB, entryID int64, date string, us
 		revID, err = invoicing.UndoInvoicePaymentTx(ctx, tx, entryID, date, userID, reason)
 	case ledger.SourceBankEntry:
 		revID, err = tax.ReverseManagedEntry(ctx, tx, entryID, date, userID, reason, ledger.SourceBankEntry)
+	case ledger.SourceVATSettlement:
+		return 0, fmt.Errorf("%w: reverse a VAT settlement on its VAT return page (tool vat_settlement, action reverse)", ErrNotPaymentEntry)
 	default:
 		return 0, ErrNotPaymentEntry
 	}

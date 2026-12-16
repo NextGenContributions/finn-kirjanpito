@@ -1,16 +1,9 @@
 package tools
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
@@ -433,53 +426,15 @@ func attachPurchaseVoucher(ctx context.Context, cc CallContext, raw json.RawMess
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
-	if (a.AttachmentID != "") == (a.Content != "") || a.AttachmentID != "" && a.Filename != "" || a.Content != "" && a.Filename == "" {
-		return toolError("invalid_arguments", "Provide either attachment_id or filename and content_base64")
-	}
 	if a.DraftID != 0 && a.ID != 0 {
 		return toolError("invalid_arguments", "Choose draft_id or legacy invoice_id, not both")
 	}
-	if cc.FileStore == nil {
-		return toolError("configuration_error", "File store is not configured")
+	upload, closeUpload, fail := toolUpload(ctx, cc, a.AttachmentID, a.Filename, a.Content)
+	if fail != nil {
+		return *fail
 	}
-	var reader io.Reader
-	var expectedHash string
-	if a.AttachmentID != "" {
-		var path string
-		err := cc.DB.QueryRowContext(ctx, `SELECT filename, path, sha256 FROM agent_attachments WHERE id = ? AND user_id = ?`, a.AttachmentID, cc.User.ID).Scan(&a.Filename, &path, &expectedHash)
-		if err != nil {
-			return domainError(err)
-		}
-		if expectedHash == "" {
-			return domainError(files.ErrIntegrity)
-		}
-		root, openErr := os.OpenRoot(filepath.Join(cc.DataDir, "agent_files", strconv.FormatInt(cc.User.ID, 10)))
-		if openErr != nil {
-			return domainError(openErr)
-		}
-		defer root.Close()
-		path = filepath.Clean(filepath.FromSlash(path))
-		prefix := strconv.FormatInt(cc.User.ID, 10) + string(filepath.Separator)
-		if !strings.HasPrefix(path, prefix) {
-			return toolError("invalid_attachment", "Invalid attachment path")
-		}
-		file, openErr := root.Open(strings.TrimPrefix(path, prefix))
-		if openErr != nil {
-			return domainError(openErr)
-		}
-		defer file.Close()
-		reader = file
-	} else {
-		if len(a.Content) > base64.StdEncoding.EncodedLen(int(files.MaxFileSize)) {
-			return domainError(files.ErrFileTooLarge)
-		}
-		decoded, decodeErr := base64.StdEncoding.Strict().DecodeString(a.Content)
-		if decodeErr != nil {
-			return toolError("invalid_arguments", "Invalid base64 content")
-		}
-		reader = bytes.NewReader(decoded)
-	}
-	u := files.Upload{Reader: reader, Filename: a.Filename, ExpectedSHA256: expectedHash}
+	defer closeUpload()
+	u := *upload
 	if a.ID != 0 {
 		if err := invoicing.AttachLegacyReceipt(ctx, cc.DB, cc.FileStore, a.ID, u, &cc.User.ID); err != nil {
 			return domainError(err)

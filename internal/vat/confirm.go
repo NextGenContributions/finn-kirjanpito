@@ -8,12 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
-	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
 var (
@@ -23,6 +23,18 @@ var (
 	ErrReturnVariance = errors.New("VAT return has unresolved variances with the ledger; resolve them before confirming")
 	// ErrStaleReturn means the figures changed after the user reviewed them.
 	ErrStaleReturn = errors.New("VAT return changed since it was reviewed; review it again before confirming")
+	// ErrReturnLocked refuses changing a confirmed return in place.
+	ErrReturnLocked = errors.New("VAT return is confirmed and immutable: correct it in an open period, or reopen it (administrator, reason) and create a correction revision")
+	// ErrReopenRequired refuses a correction revision while the original's period is still locked.
+	ErrReopenRequired = errors.New("corrections to a confirmed return's own period need the controlled reopen first (administrator, reason)")
+	// ErrCorrectionRequired refuses re-confirming changed figures without a correction revision and reason.
+	ErrCorrectionRequired = errors.New("the figures differ from the confirmed revision; create a correction revision with a reason")
+	// ErrNothingToCorrect refuses a correction for a period with no confirmed revision.
+	ErrNothingToCorrect = errors.New("VAT return has no confirmed revision to correct; confirm the original first")
+	// ErrNoCorrection refuses a correction revision whose figures equal the previous revision.
+	ErrNoCorrection = errors.New("the figures equal the confirmed revision; confirm again to lock the period without a new revision")
+	// ErrSilentPeriodMove refuses a revision that lost tax events of its predecessor.
+	ErrSilentPeriodMove = errors.New("tax events of the previous revision are no longer in this period; facts may not move between periods silently, post an explicit reversal or adjustment instead")
 )
 
 // SnapshotBox is a stored return line.
@@ -62,6 +74,7 @@ type Snapshot struct {
 	Reconciliation      Reconciliation `json:"reconciliation"`
 	ConfirmedBy         *int64         `json:"confirmed_by,omitempty"`
 	ConfirmedAt         string         `json:"confirmed_at"`
+	TransferEntryID     int64          `json:"transfer_entry_id,omitempty"`
 }
 
 // FieldCents returns the confirmed official fields (field number → cents).
@@ -110,12 +123,28 @@ func (s *ReturnSummary) digest(ctx context.Context, q ledger.Querier) (string, e
 		Variances                                       []Variance
 		IsNil                                           bool
 	}{businessID, vatNumber, s.CalcStart, s.CalcEnd, s.RuleVersion, s.Period, s.revision(),
-		snapshotBoxes(s.Boxes), s.Events, s.legacyKeys, s.Reconciliation, s.Variances, s.IsNil}
+		snapshotBoxes(s.Boxes), s.Events, s.legacyKeys, s.Reconciliation.taxInputs(), s.Variances, s.IsNil}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("encode VAT return for review: %w", err)
 	}
 	sum := sha256.Sum256(raw)
+	// Pre-0018 hashes included opening balances and settlements. Reproduce
+	// those hashes only if the live tax reconciliation still agrees.
+	if sn := s.Snapshot; s.IsFiled && sn != nil && hex.EncodeToString(sum[:]) != sn.InputDigest {
+		old := sn.Reconciliation.taxInputs()
+		if slices.Equal(old.Accounts, payload.Reconciliation.Accounts) {
+			payload.Reconciliation.Accounts = sn.Reconciliation.Accounts
+			payload.Reconciliation.LedgerSettlement = sn.Reconciliation.LedgerSettlement
+			raw, err = json.Marshal(payload)
+			if err != nil {
+				return "", fmt.Errorf("encode legacy VAT return for review: %w", err)
+			}
+			if legacy := sha256.Sum256(raw); hex.EncodeToString(legacy[:]) == sn.InputDigest {
+				return sn.InputDigest, nil
+			}
+		}
+	}
 	return hex.EncodeToString(sum[:]), nil
 }
 
@@ -150,7 +179,7 @@ func (w Warning) Text(lang string) string {
 	case WarnNonDeductible:
 		return i18n.T(lang, key, money.FormatAmount(w.Cents, lang)+" €")
 	case WarnSnapshotDrift:
-		return i18n.T(lang, key, w.Revision)
+		return i18n.T(lang, key, RevisionLabel(w.Revision))
 	}
 	return i18n.T(lang, key)
 }
@@ -174,7 +203,7 @@ func (s *ReturnSummary) addWarnings(start, end string) {
 	if s.IsFiled && s.Snapshot == nil {
 		s.Warnings = append(s.Warnings, Warning{Code: WarnLegacyMark})
 	}
-	if s.Snapshot != nil && s.Snapshot.InputDigest != s.InputDigest {
+	if s.Snapshot != nil && s.Snapshot.InputDigest != s.InputDigest && (s.IsFiled || !sameFigures(s.Snapshot, *s)) {
 		s.Warnings = append(s.Warnings, Warning{Code: WarnSnapshotDrift, Revision: s.Snapshot.Revision})
 	}
 }
@@ -182,7 +211,8 @@ func (s *ReturnSummary) addWarnings(start, end string) {
 const snapshotColumns = `id, period, revision, period_kind, period_start, period_end, calc_start, calc_end, due_date,
 	rule_version, input_digest, is_nil, output_vat_cents, deductible_vat_cents, net_payable_cents,
 	ledger_output_cents, ledger_input_cents, event_count, legacy_document_count,
-	boxes_json, events_json, reconciliation_json, confirmed_by, confirmed_at`
+	boxes_json, events_json, reconciliation_json, confirmed_by, confirmed_at,
+	COALESCE((SELECT id FROM journal_entries WHERE source_type = 'vat_transfer' AND source_id = vat_return_snapshots.id), 0)`
 
 func scanSnapshot(row interface{ Scan(...any) error }) (*Snapshot, error) {
 	var sn Snapshot
@@ -190,7 +220,7 @@ func scanSnapshot(row interface{ Scan(...any) error }) (*Snapshot, error) {
 	var by sql.NullInt64
 	if err := row.Scan(&sn.ID, &sn.Period, &sn.Revision, &sn.PeriodKind, &sn.PeriodStart, &sn.PeriodEnd, &sn.CalcStart, &sn.CalcEnd,
 		&sn.DueDate, &sn.RuleVersion, &sn.InputDigest, &sn.IsNil, &sn.OutputVATCents, &sn.DeductibleVATCents, &sn.NetPayableCents,
-		&sn.LedgerOutputCents, &sn.LedgerInputCents, &sn.EventCount, &sn.LegacyDocumentCount, &boxes, &events, &recon, &by, &sn.ConfirmedAt); err != nil {
+		&sn.LedgerOutputCents, &sn.LedgerInputCents, &sn.EventCount, &sn.LegacyDocumentCount, &boxes, &events, &recon, &by, &sn.ConfirmedAt, &sn.TransferEntryID); err != nil {
 		return nil, err
 	}
 	if by.Valid {
@@ -251,81 +281,16 @@ func insertSnapshot(ctx context.Context, tx *sql.Tx, s ReturnSummary, userID *in
 	return scanSnapshot(tx.QueryRowContext(ctx, `SELECT `+snapshotColumns+` FROM vat_return_snapshots WHERE id = ?`, id))
 }
 
-// ConfirmReturn confirms a VAT return: it recomputes the return inside one
-// transaction, refuses a period outside the company schedule or frequency,
-// one that has not ended, one with any variance, or one whose figures differ
-// from the required reviewed digest, and then stores the immutable snapshot,
-// the filing locks, the deadline and the audit row atomically. Confirming an
-// already confirmed period changes nothing and returns its snapshot.
+// ConfirmReturn confirms the original revision (R0) of a VAT return: it
+// recomputes the return inside one transaction, refuses a period outside the
+// company schedule or frequency, one that has not ended, one with any
+// variance, or one whose figures differ from the required reviewed digest,
+// and then stores the immutable snapshot, VAT transfer, filing locks, deadline
+// and audit rows atomically. Confirming is local: Vero receives nothing.
+// Confirming an already confirmed period with its reviewed digest changes
+// nothing and returns its snapshot; any other digest is refused, because a
+// confirmed return is never edited. After a controlled reopen, an unchanged
+// return is locked again as it was; a changed one needs CorrectReturn.
 func ConfirmReturn(ctx context.Context, db *sql.DB, period Period, userID *int64, expectedDigest string) (*Snapshot, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, fmt.Errorf("begin confirm vat return: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	cal, err := tax.LoadCalendar(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-	now := time.Now().UTC()
-	canonical, err := cal.ParsePeriod(period.Code, now)
-	if err != nil {
-		// Wrong frequency, before the VAT start or not yet started.
-		return nil, fmt.Errorf("%w: %w", ErrFilingConflict, err)
-	}
-	if period.Kind != "" && period.Kind != canonical.Kind {
-		return nil, fmt.Errorf("%w: %s is not a %s period", ErrFilingConflict, period.Code, cal.VATPeriod)
-	}
-	if canonical.EndDate >= now.Format(time.DateOnly) {
-		return nil, ErrPeriodNotEnded
-	}
-	period = canonical
-	s, err := compute(ctx, tx, cal, period, now)
-	if err != nil {
-		return nil, err
-	}
-	if s.HistoryConflict || cal.OverlapsFiling(period) || (s.IsFiled && s.Snapshot == nil) {
-		return nil, ErrFilingConflict
-	}
-	if expectedDigest == "" || expectedDigest != s.InputDigest {
-		return nil, ErrStaleReturn
-	}
-	if len(s.Variances) > 0 {
-		if s.HasUnclassifiedVAT {
-			return nil, fmt.Errorf("%w (%d): %w (%d)", ErrReturnVariance, len(s.Variances), ErrUnclassifiedVAT, len(s.UnclassifiedVATPostings))
-		}
-		return nil, fmt.Errorf("%w (%d)", ErrReturnVariance, len(s.Variances))
-	}
-	if s.IsFiled {
-		if s.Snapshot.InputDigest != expectedDigest {
-			return nil, ErrStaleReturn
-		}
-		return s.Snapshot, nil
-	}
-	sn, err := insertSnapshot(ctx, tx, s, userID, now)
-	if err != nil {
-		return nil, err
-	}
-	for _, m := range period.Months {
-		if err := ledger.LockPeriod(ctx, tx, m, ledger.LockVATFiling, period.Code, "", userID); err != nil {
-			return nil, err
-		}
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO deadlines (kind, period, due_date, status, done_at)
-		 VALUES ('vat', ?, ?, 'done', ?)
-		 ON CONFLICT(kind, period) DO UPDATE SET status = 'done', done_at = COALESCE(deadlines.done_at, excluded.done_at)`,
-		period.Code, period.DueDate, now.Format(time.RFC3339),
-	); err != nil {
-		return nil, fmt.Errorf("mark vat deadline done: %w", err)
-	}
-	// filingStatus matches the audit detail on the period code exactly.
-	if err := ledger.WriteAudit(ctx, tx, userID, "vat_period_filed", "vat_return_snapshots", &sn.ID, period.Code); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit confirm vat return: %w", err)
-	}
-	return sn, nil
+	return confirmRevision(ctx, db, period, userID, expectedDigest, "")
 }

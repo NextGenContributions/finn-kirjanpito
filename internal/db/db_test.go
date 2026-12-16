@@ -31,8 +31,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 18 {
-		t.Fatalf("schema_migrations count = %d, want 18", migCount)
+	if migCount != 19 {
+		t.Fatalf("schema_migrations count = %d, want 19", migCount)
 	}
 
 	var accCount int
@@ -195,6 +195,41 @@ func TestPurchaseEvidenceMigrationPreservesLegacyLinks(t *testing.T) {
 	var vouchers, verified, link, gross int
 	if err := database.QueryRow(`SELECT (SELECT COUNT(*) FROM vouchers),(SELECT COUNT(*) FROM purchase_documents),voucher_id,total_gross_cents FROM purchase_invoices WHERE id=1`).Scan(&vouchers, &verified, &link, &gross); err != nil || vouchers != 2 || verified != 0 || link != 2 || gross != 1255 {
 		t.Fatalf("vouchers=%d documents=%d link=%d gross=%d %v", vouchers, verified, link, gross, err)
+	}
+}
+
+func TestVATFilingMigrationLinksLegacyRevisionsWithTheirReopenReason(t *testing.T) {
+	database := databaseBeforeMigration(t, "0018_vat_filing_lifecycle.sql")
+	snapshot := func(id, revision int, payable int64, at string) string {
+		return fmt.Sprintf(`INSERT INTO vat_return_snapshots (id, period, revision, period_kind, period_start, period_end, calc_start, calc_end,
+			due_date, rule_version, input_digest, is_nil, output_vat_cents, deductible_vat_cents, net_payable_cents, ledger_output_cents,
+			ledger_input_cents, event_count, legacy_document_count, boxes_json, events_json, reconciliation_json, confirmed_at)
+			VALUES (%d, '2026-01', %d, 'monthly', '2026-01-01', '2026-01-31', '2026-01-01', '2026-01-31', '2026-03-12', 'r', '%s', 0,
+			%d, 0, %d, %d, 0, 1, 0, '[]', '[]', '{}', '%s');`, id, revision, strings.Repeat("a", 64), payable, payable, payable, at)
+	}
+	if _, err := database.Exec(snapshot(1, 1, 2550, "2026-02-10T00:00:00Z") +
+		`INSERT INTO audit_log (at, action, entity, detail) VALUES ('2026-02-20T00:00:00Z', 'vat_period_reopened', 'period_lock_reasons', '2026-01 — Missed invoice');` +
+		snapshot(2, 2, 3570, "2026-02-21T00:00:00Z") +
+		`INSERT INTO audit_log (at, action, entity, detail) VALUES ('2026-03-01T00:00:00Z', 'vat_period_reopened', 'period_lock_reasons', '2026-01 — Later reopen');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	var prev, legacy int
+	var reason, delta string
+	var payable int64
+	if err := database.QueryRow(`SELECT previous_snapshot_id, reason, delta_json, delta_payable_cents, legacy FROM vat_return_corrections WHERE snapshot_id = 2`).
+		Scan(&prev, &reason, &delta, &payable, &legacy); err != nil || prev != 1 || reason != "Missed invoice" || delta != "" || payable != 1020 || legacy != 1 {
+		t.Fatalf("legacy correction = %d %q %q %d %d, %v", prev, reason, delta, payable, legacy, err)
+	}
+	for _, stmt := range []string{`UPDATE vat_return_corrections SET reason = 'x'`, `DELETE FROM vat_return_corrections`,
+		`INSERT INTO vat_return_submissions (snapshot_id, period, channel, submitted_at, vero_reference, recorded_at) VALUES (2, '2026-01', 'omavero', '2026-02-10', '', 'now')`,
+		`INSERT INTO vat_return_submissions (snapshot_id, period, channel, submitted_at, vero_reference, recorded_at) VALUES (1, '2026-01', 'omavero', '2026-02-10', 'REF', 'now')`,
+		`INSERT INTO vat_return_submissions (snapshot_id, period, channel, submitted_at, vero_reference, recorded_at) VALUES (2, '2026-02', 'omavero', '2026-02-10', 'REF', 'now')`} {
+		if _, err := database.Exec(stmt); err == nil {
+			t.Errorf("%s accepted", stmt)
+		}
 	}
 }
 

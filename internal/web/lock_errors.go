@@ -56,6 +56,8 @@ func workflowErrKey(workflow string) string {
 		return "journal.err_managed_closing"
 	case ledger.WorkflowVATReopen:
 		return "journal.err_managed_vat"
+	case ledger.WorkflowVATSettlementReverse:
+		return "journal.err_managed_vat_settlement"
 	}
 	return "journal.err_managed"
 }

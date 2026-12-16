@@ -1,13 +1,14 @@
 package web
 
 import (
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 )
@@ -30,6 +31,14 @@ type vatDetailView struct {
 	Unsupported []vat.Box
 	Confirmed   map[string]int64
 	NilField    string
+	// Selected is the revision shown in detail (?revision=N, default active).
+	Selected       *vat.Revision
+	NextStep       string
+	Channels       []string
+	Today          string
+	BankCandidates []vat.BankCandidate
+	BankAccounts   []ledger.Account
+	DefaultAccount string
 }
 
 func (s *Server) handleVATList(w http.ResponseWriter, r *http.Request) {
@@ -74,8 +83,9 @@ func (s *Server) renderVATDetail(w http.ResponseWriter, r *http.Request, status 
 		return
 	}
 	pageContext := s.newBaseView(r, "vat.detail_title", "vat")
-	setPageContextSummary(&pageContext, fmt.Sprintf("%s, field 308 payable %d cents, status=%s, variances=%d, filed=%t",
-		sum.Period.Code, sum.NetPayableCents, sum.Status, len(sum.Variances), sum.IsFiled))
+	setPageContextSummary(&pageContext, fmt.Sprintf("%s, field 308 payable %d cents, status=%s, stage=%s, active=%s, outstanding %d cents, settlement=%s, next=%s, variances=%d, confirmed_locally=%t",
+		sum.Period.Code, sum.NetPayableCents, sum.Status, sum.Filing.Stage, sum.Filing.ActiveLabel, sum.Filing.OutstandingCents,
+		sum.Filing.SettlementState, sum.NextStep(), len(sum.Variances), sum.IsFiled))
 	if errKey != "" {
 		pageContext.ErrorMsg = i18n.T(lang, errKey)
 	}
@@ -93,8 +103,22 @@ func (s *Server) renderVATDetail(w http.ResponseWriter, r *http.Request, status 
 			view.Unsupported = append(view.Unsupported, b)
 		}
 	}
-	if sum.Snapshot != nil {
-		view.Confirmed = sum.Snapshot.FieldCents()
+	view.NextStep, view.Channels, view.DefaultAccount = sum.NextStep(), vat.Channels, vat.DefaultSettlementAccount
+	view.Today = time.Now().UTC().Format(time.DateOnly)
+	view.Selected = sum.Filing.Active()
+	if n, convErr := strconv.Atoi(r.FormValue("revision")); convErr == nil {
+		if rev := sum.Filing.FindRevision(n); rev != nil {
+			view.Selected = rev
+		}
+	}
+	if view.Selected != nil {
+		view.Confirmed = view.Selected.Fields
+	}
+	if sum.Filing.CanSettle {
+		view.BankAccounts = s.bankAccounts(r)
+		if view.BankCandidates, err = vat.SettlementCandidates(r.Context(), s.db, sum.Filing, sum.Period.EndDate); err != nil {
+			slog.Error("list vat settlement candidates", "period", period.Code, "error", err)
+		}
 	}
 	s.render(w, r, status, "vat_detail.html", view)
 }
@@ -108,10 +132,8 @@ func (s *Server) handleVATReopen(w http.ResponseWriter, r *http.Request) {
 	}
 	code := r.PathValue("period")
 	if err := vat.ReopenFiledPeriod(r.Context(), s.db, code, currentUserID(r), r.FormValue("reason")); err != nil {
-		errKey := controlErrKey(err)
-		if errors.Is(err, vat.ErrNotFiled) {
-			errKey = "vat.err_not_filed"
-		} else if errKey == "" {
+		errKey := vatErrKey(err)
+		if errKey == "" {
 			slog.Error("reopen vat period", "period", code, "error", err)
 			errKey = "err.internal"
 		}
@@ -128,19 +150,8 @@ func (s *Server) handleVATFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := vat.ConfirmReturn(r.Context(), s.db, period, currentUserID(r), r.PostFormValue("input_digest")); err != nil {
-		errKey := ""
-		switch {
-		case errors.Is(err, vat.ErrStaleReturn):
-			errKey = "vat.err_stale"
-		case errors.Is(err, vat.ErrUnclassifiedVAT):
-			errKey = "vat.unclassified_notice"
-		case errors.Is(err, vat.ErrReturnVariance):
-			errKey = "vat.err_variance"
-		case errors.Is(err, vat.ErrPeriodNotEnded):
-			errKey = "vat.err_not_ended"
-		case errors.Is(err, vat.ErrFilingConflict):
-			errKey = "vat.filing_conflict"
-		default:
+		errKey := vatErrKey(err)
+		if errKey == "" {
 			slog.Error("confirm vat return", "period", period.Code, "error", err)
 			http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
 			return

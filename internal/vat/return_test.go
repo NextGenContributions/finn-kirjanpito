@@ -474,6 +474,13 @@ func TestLastLiableDayIsInclusive(t *testing.T) {
 
 func TestConfirmationRollsBackWithAuditFailure(t *testing.T) {
 	db := setupVATDB(t, "quarterly")
+	if _, err := invoicingtest.PostPurchase(t, db, invoicing.PurchaseInvoiceInput{
+		SupplierName: "Shop", Date: "2026-01-02", DueDate: "2026-01-16",
+		Lines: []invoicing.PurchaseLineInput{{Description: "Supplies", AccountID: mustAccount(t, db, "6100"),
+			QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	s := mustReturn(t, db, "2026-Q1")
 	if _, err := db.Exec(`CREATE TRIGGER fail_audit BEFORE INSERT ON audit_log WHEN NEW.action='vat_period_filed'
 		BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END`); err != nil {
@@ -483,7 +490,8 @@ func TestConfirmationRollsBackWithAuditFailure(t *testing.T) {
 		t.Fatalf("expected audit failure: %v", err)
 	}
 	after := mustReturn(t, db, s.Period.Code)
-	if after.Snapshot != nil || after.IsFiled || !after.CanConfirm || after.InputDigest != s.InputDigest {
+	if after.Snapshot != nil || after.IsFiled || !after.CanConfirm || after.InputDigest != s.InputDigest ||
+		!slices.Equal(after.Reconciliation.Accounts, s.Reconciliation.Accounts) || auditCount(t, db, "vat_transfer_posted") != 0 {
 		t.Fatalf("confirmation was partially committed: %+v", after)
 	}
 }
@@ -552,8 +560,12 @@ func TestConfirmationRulesAndImmutableSnapshot(t *testing.T) {
 	if _, err = ConfirmReturn(ctx, sqlDB, live.Period, &admin, q1.InputDigest); !errors.Is(err, ErrStaleReturn) {
 		t.Fatalf("old digest accepted: %v", err)
 	}
-	if rev2 := confirmed(t, sqlDB, live); rev2.Revision != 2 || rev2.FieldCents()["301"] != 51_00 {
-		t.Fatalf("revision 2 = %+v", rev2)
+	if _, err = ConfirmReturn(ctx, sqlDB, live.Period, &admin, live.InputDigest); !errors.Is(err, ErrCorrectionRequired) {
+		t.Fatalf("changed figures confirmed in place: %v", err)
+	}
+	if rev2, corrErr := CorrectReturn(ctx, sqlDB, live.Period, &admin, "Missed invoice", live.InputDigest); corrErr != nil ||
+		rev2.Revision != 2 || rev2.FieldCents()["301"] != 51_00 {
+		t.Fatalf("revision 2 = %+v, %v", rev2, corrErr)
 	}
 	var first int64
 	if err = sqlDB.QueryRow(`SELECT output_vat_cents FROM vat_return_snapshots WHERE period = '2026-Q1' AND revision = 1`).Scan(&first); err != nil || first != 25_50 {

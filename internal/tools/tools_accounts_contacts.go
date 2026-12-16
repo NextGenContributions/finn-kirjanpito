@@ -186,9 +186,9 @@ func domainError(err error) ToolResult {
 	case errors.Is(err, invoicing.ErrIssueValidation):
 		result.ErrorCode, result.ErrorHint = "issue_validation_failed", issueValidationHint(err)
 	case errors.Is(err, invoicing.ErrReplacementReturnRequired):
-		result.ErrorCode, result.ErrorHint = "replacement_return_required", "The original invoice's VAT period is filed. A commercial credit (return, discount, cancellation) can be issued with purpose=commercial dated in an open period; correcting an erroneous filed original needs a replacement VAT return (an admin reopens the filed return with a reason) and is never moved silently."
+		result.ErrorCode, result.ErrorHint = "replacement_return_required", "The original invoice's VAT return is confirmed (locked). A commercial credit (return, discount, cancellation) can be issued with purpose=commercial dated in an open period. Correcting an error in the original requires a replacement VAT return: an admin reopens the confirmed return with vat_return_correct, then the correction is posted in its period and a correction revision confirmed."
 	case errors.Is(err, invoicing.ErrCreditDateLocked):
-		result.ErrorCode, result.ErrorHint = "credit_date_locked", "Date the credit note (credit_date and vat_date) in an open period. A commercial credit is reported in its own period and leaves the original invoice and its filed return untouched."
+		result.ErrorCode, result.ErrorHint = "credit_date_locked", "Date the credit note (credit_date and vat_date) in an open period. A commercial credit is reported in its own period and leaves the original invoice and its confirmed return untouched."
 	case errors.Is(err, invoicing.ErrCreditExceedsRemaining):
 		result.ErrorCode, result.ErrorHint = "credit_exceeds_remaining", "Read creditable_lines with sales_invoice_get and credit at most the remaining quantity or gross per line."
 	case errors.Is(err, invoicing.ErrCreditStale):
@@ -212,11 +212,11 @@ func domainError(err error) ToolResult {
 	case errors.Is(err, ledger.ErrManagedSource):
 		result.ErrorCode, result.ErrorHint = "managed_source_entry", managedSourceHint(err)
 	case errors.Is(err, ledger.ErrControlledReopenRequired):
-		result.ErrorCode, result.ErrorHint = "controlled_reopen_required", "Filed VAT returns and sealed years are not unlocked generically; an admin must use the reopen action on the VAT return or year-end page, with a reason."
+		result.ErrorCode, result.ErrorHint = "controlled_reopen_required", "Confirmed VAT returns and sealed years are not unlocked generically; an admin must use the reopen action on the VAT return or year-end page (or vat_return_correct action reopen), with a reason."
 	case errors.Is(err, ledger.ErrReasonRequired):
 		result.ErrorCode, result.ErrorHint = "reason_required", "Give a written reason; it is stored in the audit log."
 	case errors.Is(err, ledger.ErrAdminRequired):
-		result.ErrorCode, result.ErrorHint = "admin_required", "Only an administrator can do this, in the web app."
+		result.ErrorCode, result.ErrorHint = "admin_required", "Only an administrator can do this."
 	case errors.Is(err, reports.ErrClosingRequired):
 		result.ErrorCode, result.ErrorHint = "closing_required", "Post the closing entry with yearend_post_closing before sealing the year."
 	case errors.Is(err, reports.ErrClosingStale):
@@ -269,6 +269,46 @@ func domainError(err error) ToolResult {
 		result.ErrorCode, result.ErrorHint = "vat_return_stale", "The return changed after review: call vat_return_get again, show the new fields to the user and pass its input_digest."
 	case errors.Is(err, vat.ErrPeriodNotEnded):
 		result.ErrorCode, result.ErrorHint = "vat_period_not_ended", "A VAT return can be confirmed only after its period has ended."
+	case errors.Is(err, vat.ErrReturnLocked):
+		result.ErrorCode, result.ErrorHint = "vat_return_locked", "A confirmed return is never edited. Post the correction (reversal, credit or adjustment) in an open period, which belongs to that period's return; only a correction of the period itself needs vat_return_correct (admin reopen with reason, explicit postings, then confirm a correction revision)."
+	case errors.Is(err, vat.ErrReopenRequired):
+		result.ErrorCode, result.ErrorHint = "vat_reopen_required", "Correcting the confirmed period itself needs the controlled reopen first: vat_return_correct with action reopen (admin, reason). The default is a reversal or credit in an open period."
+	case errors.Is(err, vat.ErrCorrectionRequired):
+		result.ErrorCode, result.ErrorHint = "vat_correction_required", "The reopened return's figures differ from its confirmed revision: review pending_delta in vat_return_get and confirm the next revision with vat_return_correct (action confirm, reason, input_digest)."
+	case errors.Is(err, vat.ErrNoCorrection):
+		result.ErrorCode, result.ErrorHint = "vat_no_correction", "Nothing changed versus the confirmed revision; lock the period again with vat_return_confirm and its input_digest."
+	case errors.Is(err, vat.ErrNothingToCorrect), errors.Is(err, vat.ErrNotConfirmed), errors.Is(err, vat.ErrNotFiled):
+		result.ErrorCode, result.ErrorHint = "vat_return_not_confirmed", "Review the return with vat_return_get and confirm it with vat_return_confirm first."
+	case errors.Is(err, vat.ErrSilentPeriodMove):
+		result.ErrorCode, result.ErrorHint = "vat_silent_period_move", "Tax events of the confirmed revision left the period. Facts never move between periods silently: restore them, and post an explicit reversal or adjustment instead."
+	case errors.Is(err, vat.ErrRevisionNotFound):
+		result.ErrorCode, result.ErrorHint = "vat_revision_not_found", "Use a revision number listed in filing.revisions of vat_return_get (1 = R0)."
+	case errors.Is(err, vat.ErrStaleRevision):
+		result.ErrorCode, result.ErrorHint = "vat_revision_stale", "The active revision changed; read vat_return_get again and use filing.active_revision."
+	case errors.Is(err, vat.ErrEvidenceRequired):
+		result.ErrorCode, result.ErrorHint = "vat_evidence_required", "Give Vero's reference (vero_reference) or attach the receipt (attachment_id, or filename and content_base64). Never invent a reference."
+	case errors.Is(err, vat.ErrInvalidChannel):
+		result.ErrorCode, result.ErrorHint = "invalid_arguments", "channel is omavero, file_upload or paper."
+	case errors.Is(err, vat.ErrAlreadySubmitted), errors.Is(err, vat.ErrAlreadyAccepted):
+		result.ErrorCode, result.ErrorHint = "vat_evidence_immutable", "This revision's evidence is already recorded and immutable; a different submission belongs to a correction revision."
+	case errors.Is(err, vat.ErrNotSubmitted):
+		result.ErrorCode, result.ErrorHint = "vat_not_submitted", "Record the submission (action submit) before Vero's acceptance (action accept)."
+	case errors.Is(err, vat.ErrInvalidFilingDate):
+		result.ErrorCode, result.ErrorHint = "vat_invalid_date", "Use YYYY-MM-DD, not in the future: submission on or after the period's last day, acceptance on or after the submission, settlement after the period."
+	case errors.Is(err, vat.ErrNothingOutstanding), errors.Is(err, vat.ErrOverSettlement), errors.Is(err, vat.ErrSettlementKind):
+		result.ErrorCode, result.ErrorHint = "vat_settlement_amount", "Read filing.outstanding_cents from vat_return_get: positive means pay (kind payment), negative means a refund is due (kind refund); record at most that amount."
+	case errors.Is(err, vat.ErrSettlementAccount):
+		result.ErrorCode, result.ErrorHint = "vat_settlement_account", "Settle against an active bank account (default 1910)."
+	case errors.Is(err, vat.ErrSettlementBankTxn):
+		result.ErrorCode, result.ErrorHint = "vat_settlement_bank_txn", "Use an unmatched bank transaction on 1910 with the same direction, amount and date, or omit bank_transaction_id."
+	case errors.Is(err, vat.ErrReturnReopened):
+		result.ErrorCode, result.ErrorHint = "vat_return_reopened", "The return is reopened for correction; confirm it (vat_return_confirm or vat_return_correct) before recording evidence or settlement."
+	case errors.Is(err, vat.ErrTransferPending):
+		result.ErrorCode, result.ErrorHint = "vat_transfer_pending", "Review prior VAT postings, then use the controlled reopen and confirm again to transfer VAT to 2960 before settlement."
+	case errors.Is(err, vat.ErrSettlementNotFound):
+		result.ErrorCode = "not_found"
+	case errors.Is(err, vat.ErrSettlementReversed):
+		result.ErrorCode, result.ErrorHint = "already_reversed", "The settlement has already been reversed."
 	case errors.Is(err, vat.ErrFilingConflict):
 		result.ErrorCode, result.ErrorHint = "vat_filing_conflict", "Use a period of the company's VAT frequency; check earlier filing marks, month locks and the audit log on the VAT page."
 	case errors.Is(err, files.ErrFileTooLarge), errors.Is(err, files.ErrUnsupportedType):
@@ -293,7 +333,7 @@ func lockErrorCode(err error) (string, string) {
 	case ledger.LockClosingEntry:
 		return "year_closed", fmt.Sprintf("Financial year %s has a posted closing entry, so P&L postings in it are refused; post in the next year or have an admin reopen the closing.", primary.Ref)
 	case ledger.LockVATFiling:
-		return "period_locked", fmt.Sprintf("VAT return %s is filed: postings that change VAT are refused in %s. VAT-neutral adjustments are allowed until the year is sealed; otherwise correct in an open VAT period or have an admin reopen the return.", primary.Ref, le.Period)
+		return "period_locked", fmt.Sprintf("VAT return %s is confirmed (locked): postings that change VAT are refused in %s. VAT-neutral adjustments are allowed until the year is sealed; otherwise correct in an open VAT period or have an admin reopen the return.", primary.Ref, le.Period)
 	}
 	return "period_locked", "Post a correction in an open period."
 }

@@ -23,6 +23,9 @@ type deadlineRowView struct {
 	DaysLeft  int
 	IsOverdue bool
 	Href      string
+	// FilingStage refines a done VAT deadline: confirmed (locally only),
+	// submitted, accepted or legacy_mark.
+	FilingStage string
 }
 
 type deadlineMonthGroup struct {
@@ -81,16 +84,17 @@ func (s *Server) handleDeadlinesList(w http.ResponseWriter, r *http.Request) {
 		}
 
 		rv := deadlineRowView{
-			ID:        d.ID,
-			Kind:      d.Kind,
-			KindKey:   deadlineKindKey(d.Kind),
-			Period:    d.Period,
-			DueDate:   d.DueDate,
-			Status:    d.Status,
-			DoneAt:    d.DoneAt,
-			DaysLeft:  daysLeft,
-			IsOverdue: isOverdue,
-			Href:      deadlineHref(d.Kind, d.Period),
+			ID:          d.ID,
+			Kind:        d.Kind,
+			KindKey:     deadlineKindKey(d.Kind),
+			Period:      d.Period,
+			DueDate:     d.DueDate,
+			Status:      d.Status,
+			DoneAt:      d.DoneAt,
+			DaysLeft:    daysLeft,
+			IsOverdue:   isOverdue,
+			Href:        deadlineHref(d.Kind, d.Period),
+			FilingStage: d.FilingStage,
 		}
 		view.Rows = append(view.Rows, rv)
 

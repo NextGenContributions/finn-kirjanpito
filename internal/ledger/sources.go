@@ -21,7 +21,11 @@ const (
 	SourceBankEntry       = "bank_entry"
 	SourceDepreciation    = "depreciation"
 	SourceYearClosing     = "year_closing"
-	SourceVATTransfer     = "vat_transfer"
+	// SourceVATTransfer entries have source_id = vat_return_snapshots.id.
+	SourceVATTransfer = "vat_transfer"
+	// SourceVATSettlement entries have source_id = vat_settlements.id: a VAT
+	// payment to or refund from Vero between 2960 and a bank account.
+	SourceVATSettlement = "vat_settlement"
 )
 
 // Correction workflows that own the reversal of managed entries.
@@ -33,6 +37,7 @@ const (
 	WorkflowDepreciationReversal = "depreciation_reversal"
 	WorkflowClosingReopen        = "closing_reopen"
 	WorkflowVATReopen            = "vat_reopen"
+	WorkflowVATSettlementReverse = "vat_settlement_reverse"
 )
 
 // ErrManagedSource indicates a generic reversal of an entry owned by a source workflow.
@@ -56,6 +61,8 @@ func ManagedWorkflow(sourceType string) string {
 		return WorkflowClosingReopen
 	case SourceVATTransfer:
 		return WorkflowVATReopen
+	case SourceVATSettlement:
+		return WorkflowVATSettlementReverse
 	}
 	return ""
 }
@@ -76,7 +83,9 @@ func WorkflowDescription(workflow string) string {
 	case WorkflowClosingReopen:
 		return "a controlled reopen of the year-end closing (administrator with a reason, year-end page)"
 	case WorkflowVATReopen:
-		return "a controlled reopen of the filed VAT return (administrator with a reason, VAT return page)"
+		return "a controlled reopen of the confirmed VAT return (administrator with a reason, VAT return page)"
+	case WorkflowVATSettlementReverse:
+		return "the VAT settlement reversal with a reason (VAT return page, tool vat_settlement with action reverse)"
 	}
 	return workflow
 }

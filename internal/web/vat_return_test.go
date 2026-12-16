@@ -1,8 +1,11 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	htmlpkg "html"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +21,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing/invoicingtest"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tools"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 )
 
 var (
@@ -94,7 +98,7 @@ func TestVATReturnPageMatchesToolAndConfirms(t *testing.T) {
 		t.Fatalf("web fields = %v, want %v", web, want)
 	}
 	var userID int64
-	if err = sqlDB.QueryRow(`SELECT id FROM users LIMIT 1`).Scan(&userID); err != nil {
+	if err = sqlDB.QueryRow(`SELECT id FROM users WHERE role='admin'`).Scan(&userID); err != nil {
 		t.Fatal(err)
 	}
 	result := tools.NewRegistry().Execute(ctx, tools.CallContext{DB: sqlDB, Scope: "read", Lang: "en", User: auth.User{ID: userID, Role: "admin"}},
@@ -155,5 +159,170 @@ func TestVATReturnPageMatchesToolAndConfirms(t *testing.T) {
 	}
 	if _, nilPage := get("/vat/2026-Q2"); !strings.Contains(nilPage, `data-field="056"`) || len(vatFields(nilPage)) != 0 || !digestRe.MatchString(nilPage) {
 		t.Fatal("nil return must show only 056 and allow confirmation")
+	}
+
+	// Confirming is local: the page says so and asks for submission evidence.
+	for _, wantHTML := range []string{`data-stage="confirmed"`, `data-next-step="submit"`, `id="vat-submit-form"`, `data-settlement-state="unpaid"`,
+		i18n.T("en", "vat.status_confirmed"), htmlpkg.EscapeString(i18n.T("en", "vat.lifecycle_guide")), `href="/vat/2026-Q1/revisions/1/summary"`} {
+		if !strings.Contains(page, wantHTML) {
+			t.Errorf("confirmed page missing %q", wantHTML)
+		}
+	}
+	postMultipart := func(path string, fields map[string]string, receipt string) (int, string) {
+		t.Helper()
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("csrf_token", extractCSRFFromHTML(t, page))
+		for k, v := range fields {
+			_ = mw.WriteField(k, v)
+		}
+		if receipt != "" {
+			fw, _ := mw.CreateFormFile("receipt", "receipt.pdf")
+			_, _ = fw.Write([]byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n" + receipt))
+		}
+		_ = mw.Close()
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, &buf)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		res, postErr := client.Do(req)
+		if postErr != nil {
+			t.Fatal(postErr)
+		}
+		return res.StatusCode, readBody(t, res)
+	}
+	submit := map[string]string{"revision": "1", "channel": "omavero", "submitted_on": "2026-04-30", "submitted_time": "12:30"}
+	if status, body := postMultipart("/vat/2026-Q1/submit", submit, ""); status != http.StatusUnprocessableEntity ||
+		!strings.Contains(body, htmlpkg.EscapeString(i18n.T("en", "vat.err_evidence_required"))) {
+		t.Fatalf("submission without evidence = %d", status)
+	}
+	submit["vero_reference"] = "VERO-Q1"
+	if status, _ := postMultipart("/vat/2026-Q1/submit", submit, ""); status != http.StatusSeeOther {
+		t.Fatalf("web submission = %d", status)
+	}
+
+	// The tools read and write the same lifecycle with the same rules.
+	writer := tools.CallContext{DB: sqlDB, Scope: "write", Lang: "en", User: auth.User{ID: userID, Role: "admin"}, Confirmed: true}
+	call := func(cc tools.CallContext, name, args string) tools.ToolResult {
+		t.Helper()
+		return tools.NewRegistry().Execute(ctx, cc, name, json.RawMessage(args))
+	}
+	toolFiling := func() vat.Filing {
+		t.Helper()
+		res := call(writer, "vat_return_get", `{"period":"2026-Q1"}`)
+		f, ok := res.Data.(map[string]any)["summary"].(map[string]any)["filing"].(vat.Filing)
+		if res.IsError || !ok {
+			t.Fatalf("vat_return_get filing = %+v", res)
+		}
+		return f
+	}
+	if f := toolFiling(); f.Stage != vat.StageSubmitted || f.Active().Submission.VeroReference != "VERO-Q1" || f.OutstandingCents != 268_50 ||
+		f.Active().Submission.SubmittedAt != "2026-04-30T12:30:00+03:00" || f.Active().TransferEntryID == 0 ||
+		!strings.Contains(page, `data-transfer-entry="`+strconv.FormatInt(f.Active().TransferEntryID, 10)+`"`) {
+		t.Fatalf("tool sees %+v", f)
+	}
+	unconfirmed := writer
+	unconfirmed.Confirmed = false
+	if res := call(unconfirmed, "vat_settlement", `{"period":"2026-Q1","revision":1,"action":"record","date":"2026-04-30","amount_cents":10000}`); res.ConfirmRequired == nil {
+		t.Fatalf("settlement without confirmation = %+v", res)
+	}
+	for args, code := range map[string]string{
+		`{"period":"2026-Q1","revision":1,"action":"submit","channel":"paper","date":"2026-04-30","vero_reference":"OTHER"}`: "vat_evidence_immutable",
+		`{"period":"2026-Q1","revision":1,"action":"accept","date":"2026-04-30"}`:                                            "vat_evidence_required",
+	} {
+		if res := call(writer, "vat_return_submit", args); res.ErrorCode != code {
+			t.Errorf("vat_return_submit %s = %s %s", args, res.ErrorCode, res.Summary)
+		}
+	}
+	if res := call(writer, "vat_return_correct", `{"period":"2026-Q1","action":"confirm","reason":"x","input_digest":"`+m[1]+`"}`); res.ErrorCode != "vat_reopen_required" {
+		t.Errorf("correction of locked return = %s", res.ErrorCode)
+	}
+	if res := call(writer, "vat_settlement", `{"period":"2026-Q1","revision":1,"action":"record","date":"2026-04-30","amount_cents":26851}`); res.ErrorCode != "vat_settlement_amount" {
+		t.Errorf("over-settlement = %s", res.ErrorCode)
+	}
+	if res := call(writer, "vat_settlement", `{"period":"2026-Q1","revision":1,"action":"record","date":"2026-04-30","amount_cents":10000,"bank_reference":"RF11"}`); res.IsError {
+		t.Fatalf("tool settlement = %+v", res)
+	}
+	if res := call(writer, "vat_return_submit", `{"period":"2026-Q1","revision":1,"action":"accept","date":"2026-05-02","vero_reference":"ACK-1"}`); res.IsError {
+		t.Fatalf("tool acceptance = %+v", res)
+	}
+	_, page = get("/vat/2026-Q1")
+	for _, wantHTML := range []string{`data-stage="accepted"`, `data-outstanding-cents="16850"`, `data-settlement-state="partially_paid"`, "ACK-1", "RF11"} {
+		if !strings.Contains(page, wantHTML) {
+			t.Errorf("page after tool writes missing %q", wantHTML)
+		}
+	}
+	resp, err = client.PostForm(ts.URL+"/vat/2026-Q1/settlements", url.Values{"csrf_token": {extractCSRFFromHTML(t, page)}, "revision": {"1"},
+		"kind": {"payment"}, "date": {"2026-05-03"}, "amount": {"168.50"}, "account_code": {"1910"}})
+	if err != nil || resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("web settlement = %v %v", resp, err)
+	}
+	_ = readBody(t, resp)
+	if f := toolFiling(); f.OutstandingCents != 0 || f.SettlementState != vat.SettleSettled || len(f.Settlements) != 2 || f.Stage != vat.StageAccepted {
+		t.Fatalf("tool after web settlement = %+v", f)
+	}
+	var nonzero int
+	if err = sqlDB.QueryRow(`SELECT COUNT(*) FROM (
+		SELECT a.code FROM postings p JOIN accounts a ON p.account_id=a.id
+		WHERE a.code IN ('1918','2960') GROUP BY a.code HAVING SUM(p.debit_cents-p.credit_cents) != 0
+	)`).Scan(&nonzero); err != nil || nonzero != 0 {
+		t.Fatalf("VAT controls not cleared after settlement: %d, %v", nonzero, err)
+	}
+	if _, list := get("/vat"); !strings.Contains(list, `data-stage="accepted" data-settlement-state="settled"`) {
+		t.Fatal("VAT list lacks accepted/settled state")
+	}
+	if status, summaryCSV := get("/vat/2026-Q1/revisions/1/summary"); status != http.StatusOK || !strings.Contains(summaryCSV, "not_a_submission_file") ||
+		!strings.Contains(summaryCSV, "VERO-Q1") {
+		t.Fatalf("revision summary = %d %s", status, summaryCSV)
+	}
+	if _, deadlines := get("/deadlines"); !strings.Contains(deadlines, `data-filing-stage="accepted"`) {
+		t.Fatal("deadline does not show the accepted stage")
+	}
+	var audits int
+	if err = sqlDB.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action IN ('vat_period_filed', 'vat_return_submitted', 'vat_return_accepted', 'vat_settlement_recorded')`).Scan(&audits); err != nil || audits != 5 {
+		t.Fatalf("transition audits = %d, %v", audits, err)
+	}
+
+	// Replace a settled return. Only the new purchase's deductible VAT
+	// transfers to 2960; the original payments now leave a refund due.
+	if res := call(writer, "vat_return_correct", `{"period":"2026-Q1","action":"reopen","reason":"Missed purchase"}`); res.IsError {
+		t.Fatalf("tool reopen = %+v", res)
+	}
+	if _, err = invoicingtest.PostPurchase(t, sqlDB, invoicing.PurchaseInvoiceInput{SupplierName: "Shop", Date: "2026-02-12", DueDate: "2026-02-15",
+		Lines: []invoicing.PurchaseLineInput{{Description: "Supplies", AccountID: expense.ID, QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550}}}); err != nil {
+		t.Fatal(err)
+	}
+	_, page = get("/vat/2026-Q1")
+	review := digestRe.FindStringSubmatch(page)
+	if review == nil || !strings.Contains(page, `data-delta-field="308" data-delta-cents="-2550"`) || strings.Contains(page, `id="vat-submit-form"`) {
+		t.Fatal("missing correction preview or reopened revision can be submitted")
+	}
+	resp, err = client.PostForm(ts.URL+"/vat/2026-Q1/correct", url.Values{"csrf_token": {extractCSRFFromHTML(t, page)},
+		"reason": {"Missed purchase"}, "input_digest": {review[1]}})
+	if err != nil || resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("web correction = %v %v", resp, err)
+	}
+	_ = readBody(t, resp)
+	f := toolFiling()
+	if f.ActiveLabel != "R1" || f.Active().Correction.DeltaPayableCents != -25_50 || f.OutstandingCents != -25_50 || f.SettlementState != vat.SettleRefundDue {
+		t.Fatalf("tool after correction = %+v", f)
+	}
+	if _, old := get("/vat/2026-Q1?revision=1"); !strings.Contains(old, "VERO-Q1") || !strings.Contains(old, `data-confirmed-cents="26850"`) ||
+		strings.Contains(old, `id="vat-submit-form"`) {
+		t.Fatal("original evidence or frozen figures missing, or superseded version editable")
+	}
+	if res := call(writer, "vat_settlement", `{"period":"2026-Q1","revision":1,"action":"record","date":"2026-05-10","amount_cents":2550}`); res.ErrorCode != "vat_revision_stale" {
+		t.Fatalf("payment on superseded revision = %+v", res)
+	}
+	if status, _ := postMultipart("/vat/2026-Q1/submit", map[string]string{
+		"revision": "2", "channel": "file_upload", "submitted_on": "2026-05-10",
+	}, "replacement receipt"); status != http.StatusSeeOther {
+		t.Fatalf("receipt-only submission = %d", status)
+	}
+	receipt := toolFiling().Active().Submission.Receipt
+	if receipt == nil || len(receipt.SHA256) != 64 || receipt.Size == 0 {
+		t.Fatalf("missing receipt metadata: %+v", receipt)
+	}
+	resp, err = client.Get(ts.URL + receipt.Link)
+	if err != nil || resp.StatusCode != http.StatusOK || !strings.Contains(readBody(t, resp), "replacement receipt") {
+		t.Fatalf("receipt download: %v %v", resp, err)
 	}
 }

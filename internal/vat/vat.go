@@ -140,12 +140,15 @@ type ReturnSummary struct {
 
 	// InputDigest identifies exactly the reviewed inputs and figures.
 	InputDigest string
-	// Snapshot is the latest confirmed revision, if any.
+	// Snapshot is the latest (active) confirmed revision, if any.
 	Snapshot *Snapshot
+	// Filing is the persisted lifecycle: revisions, submission and
+	// acceptance evidence, and settlement of the active revision.
+	Filing Filing
 
 	Status          string
 	IsNil           bool
-	IsFiled         bool
+	IsFiled         bool // Local deadline/lock only. Filing.Submitted reports external evidence.
 	IsOverdue       bool
 	HistoryConflict bool
 	CanConfirm      bool
@@ -251,7 +254,7 @@ func compute(ctx context.Context, q ledger.Querier, cal tax.Calendar, period Per
 		return ReturnSummary{}, err
 	}
 	s.IsFiled, s.HistoryConflict = filed, conflict
-	if s.Snapshot, err = LatestSnapshot(ctx, q, period.Code); err != nil {
+	if err = s.loadFiling(ctx, q); err != nil {
 		return ReturnSummary{}, err
 	}
 	todayStr := today.Format(time.DateOnly)
@@ -276,7 +279,9 @@ func compute(ctx context.Context, q ledger.Querier, cal tax.Calendar, period Per
 		s.Status = StatusReady
 	}
 	s.CanConfirm = s.Status == StatusReady
-	s.IsOverdue = !s.IsFiled && !today.IsZero() && todayStr > period.DueDate
+	s.previewCorrection()
+	s.IsOverdue = !today.IsZero() && todayStr > period.DueDate &&
+		(!s.IsFiled || !s.Filing.Submitted() || s.Filing.OutstandingCents > 0)
 	return s, nil
 }
 
@@ -425,13 +430,14 @@ func filingStatus(ctx context.Context, q ledger.Querier, p Period) (done, confli
 }
 
 // ErrNotFiled indicates a controlled VAT reopen was requested for a period that is not filed.
-var ErrNotFiled = errors.New("VAT period is not marked filed")
+var ErrNotFiled = errors.New("VAT return is not confirmed and locked")
 
 // ReopenFiledPeriod is the controlled reopen of a filed VAT return: an
 // administrator with a written reason releases only this filing's VAT locks
 // and reopens its deadline. Year-close and manual locks on the same months
-// stay active, and the confirmed snapshot is kept. A corrected return must
-// then be confirmed again, which stores a new snapshot revision.
+// stay active, and the confirmed snapshot is kept. An unchanged return is
+// then locked again by ConfirmReturn; changed figures need CorrectReturn,
+// which stores the next revision with its reason and delta.
 func ReopenFiledPeriod(ctx context.Context, db *sql.DB, code string, userID *int64, reason string) error {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {

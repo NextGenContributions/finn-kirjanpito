@@ -88,8 +88,8 @@ type Due struct {
 
 // DueReturn picks the return the dashboard shows: the oldest ended period
 // that is not confirmed; otherwise the latest confirmed period whose payment
-// is still due (its confirmed figure); otherwise the current period's
-// estimate. It returns nil when no period is scheduled.
+// is still due and not settled (its outstanding balance); otherwise the
+// current period's estimate. It returns nil when no period is scheduled.
 func DueReturn(ctx context.Context, q ledger.Querier, today time.Time) (*Due, error) {
 	list, err := ListReturns(ctx, q, []int{today.Year(), today.Year() - 1}, today)
 	if err != nil {
@@ -105,7 +105,7 @@ func DueReturn(ctx context.Context, q ledger.Querier, today time.Time) (*Due, er
 			if unconfirmed == nil || s.Period.EndDate < unconfirmed.Period.EndDate {
 				unconfirmed = s
 			}
-		case ended && s.Status == StatusConfirmed && s.Period.DueDate >= todayStr:
+		case ended && s.Status == StatusConfirmed && s.Period.DueDate >= todayStr && s.Filing.OutstandingCents != 0:
 			if confirmed == nil || s.Period.EndDate > confirmed.Period.EndDate {
 				confirmed = s
 			}
@@ -117,7 +117,7 @@ func DueReturn(ctx context.Context, q ledger.Querier, today time.Time) (*Due, er
 	case unconfirmed != nil:
 		return &Due{Summary: *unconfirmed, State: DueUnconfirmed, Cents: unconfirmed.NetPayableCents}, nil
 	case confirmed != nil:
-		return &Due{Summary: *confirmed, State: DueConfirmed, Cents: confirmed.ReportedPayableCents()}, nil
+		return &Due{Summary: *confirmed, State: DueConfirmed, Cents: confirmed.Filing.OutstandingCents}, nil
 	case current != nil:
 		return &Due{Summary: *current, State: DueInProgress, Cents: current.NetPayableCents}, nil
 	}

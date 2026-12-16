@@ -20,7 +20,7 @@ func (r *Registry) registerServiceTools() {
 		{Name: "company_update", Description: "Update company settings. Dates are inclusive YYYY-MM-DD; use an empty string to clear a boundary.", AdminOnly: true, Mode: ModeWrite, DirtyKeys: []string{"settings", "dashboard", "deadlines", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name","business_id"],"properties":{"name":{"type":"string","minLength":1},"business_id":{"type":"string","minLength":1},"vat_registered":{"type":"boolean"},"vat_number":{"type":"string"},"vat_period":{"type":"string","enum":["monthly","quarterly","annual"]},"fy_start_month":{"type":"integer","minimum":1,"maximum":12},"book_start_date":{"type":"string"},"vat_start_date":{"type":"string"},"vat_end_date":{"type":"string"},"bank_name":{"type":"string"},"iban":{"type":"string"},"email":{"type":"string"},"address":{"type":"string"}}}`), Handler: companyUpdate},
 		{Name: "deadlines_list", Description: "List current reminders; use sync=false for all stored obligations including history", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["all","open","done"]},"sync":{"type":"boolean"}}}`), Handler: deadlinesList},
 		{Name: "deadline_set_status", Description: "Update a non-VAT deadline", Mode: ModeWrite, DirtyKeys: []string{"deadlines", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["deadline_id","done"],"properties":{"deadline_id":{"type":"integer","minimum":1},"done":{"type":"boolean"}}}`), Handler: deadlineSetStatus},
-		{Name: "vat_return_get", Description: "Get VAT return", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7}}}`), Handler: vatReturnGet},
+		{Name: "vat_return_get", Description: "Get VAT return figures, review digest, revisions, submission evidence, settlement balance and next step. Use summary.filing.active_revision for evidence and payment.", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7}}}`), Handler: vatReturnGet},
 	}
 	for _, tool := range tools {
 		if err := r.Register(tool); err != nil {
@@ -263,7 +263,7 @@ func companyUpdate(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 }
 
 func deadlineData(d tax.Deadline, today string) map[string]any {
-	return map[string]any{"id": d.ID, "kind": d.Kind, "period": d.Period, "due_date": d.DueDate, "status": d.Status, "done_at": d.DoneAt, "is_overdue": d.Status == "open" && d.DueDate < today}
+	return map[string]any{"id": d.ID, "kind": d.Kind, "period": d.Period, "due_date": d.DueDate, "status": d.Status, "done_at": d.DoneAt, "filing_stage": d.FilingStage, "is_overdue": d.Status == "open" && d.DueDate < today}
 }
 
 func deadlinesList(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {

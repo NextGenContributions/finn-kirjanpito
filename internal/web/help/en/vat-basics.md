@@ -31,7 +31,7 @@ Return and payment share the due date (the next business day after a weekend or 
 
 ## What the return fields mean
 
-The VAT page shows MyTax fields by number; enter only the numbered lines.
+The VAT page shows OmaVero fields by number; enter only numbered lines.
 
 - **301–303**: VAT on domestic sales by rate (25.5 %, 13.5 %, 10 %; earlier 24 % and 14 %) and self-assessed VAT on non-EU services bought.
 - **305 / 306**: self-assessed VAT on EU goods / services purchases; **313 / 314** are their net values.
@@ -43,7 +43,7 @@ The VAT page shows MyTax fields by number; enter only the numbered lines.
 
 Import, construction and scrap fields (304, 310, 318–320) stay empty.
 
-A credit note is a negative line in the period of its own tax date. Before confirming, the app reconciles the return with the VAT accounts and lists each difference. Fix them, file in MyTax, then **confirm** to store an unchangeable copy and lock the period.
+Credits reduce their own period's VAT. Resolve differences before **confirming**: this freezes R0, transfers deductible VAT to 2960 and locks the period without submitting. Submit in OmaVero; record evidence, acceptance and payments/refunds separately here. Normally correct in open periods. Replacements require reopening; only the difference transfers.
 
 ## Sources
 
@@ -52,4 +52,3 @@ A credit note is a negative line in the period of its own tax date. Before confi
 - [Vero — When to file and pay VAT](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/when-to-file-and-pay/)
 - [Vero — VAT relief scheme ended 1 Jan 2025](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/vat-relief-scheme/)
 - [Vero — VAT return record description VSRALVKV v1.10 (field numbers)](https://www.vero.fi/contentassets/ef5905e0f5b74bcba89aa9ba9c34015d/verohallinto_tietuekuvaus_vsralvkv_290824.pdf)
-- [Karma Accounts — VAT return deadlines](https://karmaaccounts.fi/articles/vat-return-deadlines-finland)

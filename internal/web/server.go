@@ -173,6 +173,12 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("POST /vat/{period}/file", s.requireAuth(s.handleVATFile))
 	mux.HandleFunc("POST /vat/{period}/reopen", s.requireAuth(s.handleVATReopen))
 	mux.HandleFunc("GET /vat/{period}/csv", s.requireAuth(s.handleVATCSV))
+	mux.HandleFunc("POST /vat/{period}/submit", s.requireAuth(s.handleVATSubmit))
+	mux.HandleFunc("POST /vat/{period}/accept", s.requireAuth(s.handleVATAccept))
+	mux.HandleFunc("POST /vat/{period}/correct", s.requireAuth(s.handleVATCorrect))
+	mux.HandleFunc("POST /vat/{period}/settlements", s.requireAuth(s.handleVATSettlementCreate))
+	mux.HandleFunc("POST /vat/{period}/settlements/{id}/reverse", s.requireAuth(s.handleVATSettlementReverse))
+	mux.HandleFunc("GET /vat/{period}/revisions/{rev}/summary", s.requireAuth(s.handleVATRevisionSummary))
 
 	// Bank import & reconciliation
 	mux.HandleFunc("GET /bank", s.requireAuth(s.handleBankList))

@@ -103,6 +103,7 @@ func NewRegistry(webSearch ...*websearch.Service) *Registry {
 	r.registerDocs()
 	r.registerAccountsContacts()
 	r.registerReadOnlyAccounting()
+	r.registerVATFiling()
 	r.registerInvoicing()
 	r.registerJournalBank()
 	r.registerServiceTools()

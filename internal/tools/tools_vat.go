@@ -39,7 +39,7 @@ func vatReturnPayload(s vat.ReturnSummary, lang string) map[string]any {
 		"box_rule_version": s.RuleVersion, "boxes": boxes, "mytax_boxes": s.FieldCents(), "no_activity_056": s.IsNil,
 		"events": s.Events, "reconciliation": s.Reconciliation, "variances": variances, "warnings": warnings,
 		"status": s.Status, "input_digest": s.InputDigest, "used_legacy_path": s.UsedLegacyPath,
-		"has_ledger_variance": s.HasLedgerVariance, "is_nil": s.IsNil, "is_filed": s.IsFiled, "is_overdue": s.IsOverdue,
+		"has_ledger_variance": s.HasLedgerVariance, "is_nil": s.IsNil, "is_filed": s.Filing.Submitted(), "is_overdue": s.IsOverdue,
 		"history_conflict": s.HistoryConflict, "can_confirm": s.CanConfirm, "can_mark_filed": s.CanConfirm,
 		"has_unclassified_vat": s.HasUnclassifiedVAT, "unclassified_vat_postings": s.UnclassifiedVATPostings,
 		"event_documents": s.EventDocuments, "legacy_documents": s.LegacyDocuments,
@@ -50,8 +50,10 @@ func vatReturnPayload(s vat.ReturnSummary, lang string) map[string]any {
 			"id": s.Snapshot.ID, "revision": s.Snapshot.Revision, "confirmed_at": s.Snapshot.ConfirmedAt, "input_digest": s.Snapshot.InputDigest,
 			"rule_version": s.Snapshot.RuleVersion, "net_payable_cents": s.Snapshot.NetPayableCents, "fields": s.Snapshot.FieldCents(),
 			"matches_current": s.Snapshot.InputDigest == s.InputDigest, "no_activity_056": s.Snapshot.IsNil,
+			"label": vat.RevisionLabel(s.Snapshot.Revision),
 		}
 	}
+	vatFilingPayload(out, s, lang)
 	switch {
 	case s.HasUnclassifiedVAT:
 		out["error"] = fmt.Sprintf("%d manual VAT posting(s) are unclassified and excluded from the return boxes; classify them with journal_vat_classify before confirming.", len(s.UnclassifiedVATPostings))
@@ -77,11 +79,24 @@ func vatReturnConfirm(ctx context.Context, cc CallContext, raw json.RawMessage) 
 	if err != nil {
 		return domainError(err)
 	}
+	filing, err := vat.LoadFiling(ctx, cc.DB, period.Code)
+	if err != nil {
+		return domainError(err)
+	}
 	link := "/vat/" + period.Code
 	data := map[string]any{
 		"period": period.Code, "locked_months": period.Months, "status": vat.StatusConfirmed, "link": link,
 		"snapshot_id": sn.ID, "revision": sn.Revision, "input_digest": sn.InputDigest,
 		"net_payable_cents": sn.NetPayableCents, "mytax_boxes": sn.FieldCents(), "is_nil": sn.IsNil, "no_activity_056": sn.IsNil,
 	}
-	return ToolResult{Data: data, Summary: "Confirmed VAT return " + period.Code, Link: link}
+	data["label"] = vat.RevisionLabel(sn.Revision)
+	data["stage"] = filing.Stage
+	data["is_filed"] = filing.Submitted()
+	data["transfer_entry_id"] = sn.TransferEntryID
+	if filing.TransferPending {
+		data["next"] = i18n.T(cc.Lang, "vat.next_review_transfer")
+	} else if !filing.Submitted() {
+		data["next"] = "Confirmed locally only: nothing was sent to Vero. Submit the figures in OmaVero, then record the evidence with vat_return_submit; record the payment or refund with vat_settlement."
+	}
+	return ToolResult{Data: data, Summary: "Confirmed VAT return " + period.Code + " locally (nothing sent to Vero)", Link: link}
 }
