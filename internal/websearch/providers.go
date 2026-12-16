@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	ddgEndpoint       = "https://html.duckduckgo.com/html/"
-	braveEndpoint     = "https://api.search.brave.com/res/v1/web/search"
-	firecrawlEndpoint = "https://api.firecrawl.dev/v1/scrape"
+	ddgEndpoint   = "https://html.duckduckgo.com/html/"
+	braveEndpoint = "https://api.search.brave.com/res/v1/web/search"
+	// Firecrawl retired /v1/scrape on 10 Dec 2026 (HTTP 410); v2 returns the same
+	// {success, data:{markdown, metadata}} shape.
+	firecrawlEndpoint = "https://api.firecrawl.dev/v2/scrape"
 	maxSearchBody     = 1 << 20
 	maxScrapeBody     = 2 << 20
 	maxSnippetRunes   = 500
@@ -389,7 +391,27 @@ func (p *Firecrawl) Scrape(ctx context.Context, targetURL, apiKey string) (Scrap
 		return ScrapeResult{}, failure("scrape_response_invalid", "Firecrawl returned an invalid or oversized response.", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ScrapeResult{}, failure("scrape_provider_error", "Firecrawl returned an unsuccessful response.", fmt.Errorf("HTTP %d", resp.StatusCode))
+		var providerErr struct {
+			Error string `json:"error"`
+			Code  string `json:"code"`
+		}
+		_ = json.Unmarshal(body, &providerErr)
+		detail := fmt.Errorf("HTTP %d", resp.StatusCode)
+		if providerErr.Code != "" || providerErr.Error != "" {
+			detail = fmt.Errorf("HTTP %d: %s %s", resp.StatusCode, providerErr.Code, providerErr.Error)
+		}
+		hint := "Firecrawl returned an unsuccessful response."
+		switch resp.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			hint = "Firecrawl rejected this API key. Check the key in Settings → Assistant."
+		case http.StatusPaymentRequired:
+			hint = "Firecrawl reports insufficient credits for this account."
+		case http.StatusTooManyRequests:
+			hint = "Firecrawl rate limit reached. Try again shortly."
+		case http.StatusGone:
+			hint = "Firecrawl retired this API version. Update finn-kirjanpito to a newer release."
+		}
+		return ScrapeResult{}, failure("scrape_provider_error", hint, detail)
 	}
 	var response struct {
 		Success bool `json:"success"`

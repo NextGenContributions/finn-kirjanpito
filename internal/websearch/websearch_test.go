@@ -139,6 +139,38 @@ func TestFirecrawlScrapeAndTruncation(t *testing.T) {
 	}
 }
 
+func TestFirecrawlDefaultEndpointIsV2AndErrorHints(t *testing.T) {
+	if firecrawlEndpoint != "https://api.firecrawl.dev/v2/scrape" {
+		t.Fatalf("firecrawlEndpoint = %q, want v2/scrape", firecrawlEndpoint)
+	}
+	cases := []struct {
+		status int
+		body   string
+		hint   string
+	}{
+		{http.StatusUnauthorized, `{"success":false,"error":"Invalid token"}`, "API key"},
+		{http.StatusPaymentRequired, `{"success":false,"code":"insufficient_credits","error":"Payment required"}`, "credits"},
+		{http.StatusGone, `{"error":"gone"}`, "retired"},
+	}
+	for _, tc := range cases {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		p := NewFirecrawl()
+		p.Endpoint, p.Client = server.URL, server.Client()
+		_, err := p.Scrape(context.Background(), "https://example.test/page", "key")
+		server.Close()
+		if err == nil {
+			t.Fatalf("status %d: expected error", tc.status)
+		}
+		var providerErr *Error
+		if !errors.As(err, &providerErr) || !strings.Contains(providerErr.Hint, tc.hint) {
+			t.Fatalf("status %d: hint = %+v, want contains %q", tc.status, providerErr, tc.hint)
+		}
+	}
+}
+
 func TestSearchSettingsEncryptionAndProviderSelection(t *testing.T) {
 	database, store, conversationID := searchFixture(t)
 	ctx := context.Background()
