@@ -12,6 +12,9 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
+// testCustomerID is the customer contact (with an address) seeded by setupReportsDB.
+var testCustomerID int64 = 1
+
 func setupReportsDB(t *testing.T) *sql.DB {
 	t.Helper()
 	sqlDB, err := db.Open(t.TempDir())
@@ -21,8 +24,9 @@ func setupReportsDB(t *testing.T) *sql.DB {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	_, err = sqlDB.Exec(`
-		INSERT INTO company (id, name, business_id, vat_number, vat_registered, vat_period, fy_start_month, created_at, onboarded_at)
-		VALUES (1, 'Report Oy', '2345678-9', 'FI23456789', 1, 'quarterly', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+		INSERT INTO company (id, name, business_id, vat_number, vat_registered, vat_period, fy_start_month, address, created_at, onboarded_at)
+		VALUES (1, 'Report Oy', '2345678-0', 'FI23456780', 1, 'quarterly', 1, 'Raporttikatu 1, 00100 Helsinki', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+		INSERT INTO contacts (id, type, name, address, created_at) VALUES (1, 'customer', 'Asiakas Oy', 'Asiakaskatu 2, 00200 Helsinki', '2026-01-01T00:00:00Z');
 	`)
 	if err != nil {
 		t.Fatalf("insert company: %v", err)
@@ -47,7 +51,7 @@ func TestCalendarTurnoverSpansTwoFinancialYears(t *testing.T) {
 	}
 	for i, date := range []string{"2024-12-31", "2025-01-01", "2025-12-31", "2026-01-01"} {
 		id, err := invoicing.CreateSalesDraft(ctx, database, invoicing.SalesInvoiceInput{
-			CustomerName: "Client", Date: date, DueDate: date,
+			ContactID: &testCustomerID, CustomerName: "Client", Date: date, DueDate: date,
 			Lines: []invoicing.SalesLineInput{{Description: "Work", QtyMilli: 1000, UnitPriceCents: int64(i+1) * 100_00, VATRateBP: 2550}},
 		}, nil)
 		if err != nil {

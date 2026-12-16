@@ -28,6 +28,13 @@ func issueSale(t *testing.T, sqlDB *sql.DB, in SalesInvoiceInput) SalesInvoiceDe
 	if in.DueDate == "" {
 		in.DueDate = "2026-12-31"
 	}
+	if in.ContactID == nil {
+		cid, cErr := CreateContact(ctx, sqlDB, ContactInput{Type: "customer", Name: in.CustomerName, Address: "Asiakaskatu 2, 00200 Helsinki"}, nil)
+		if cErr != nil {
+			t.Fatalf("CreateContact: %v", cErr)
+		}
+		in.ContactID = &cid
+	}
 	id, err := CreateSalesDraft(ctx, sqlDB, in, nil)
 	if err != nil {
 		t.Fatalf("CreateSalesDraft: %v", err)
@@ -182,7 +189,7 @@ func TestCreditKeepsOriginalRateAndSignsEvents(t *testing.T) {
 			{Description: "Work", QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550},
 		},
 	})
-	if _, err := CreditSalesInvoice(ctx, sqlDB, d.ID, "2026-01-15", nil, ""); err != nil {
+	if _, err := CreditSalesInvoice(ctx, sqlDB, d.ID, "2026-01-15", nil, "Returned"); err != nil {
 		t.Fatalf("credit: %v", err)
 	}
 	events, err := ledger.ListTaxEvents(ctx, sqlDB, ledger.TaxSourceSalesInvoice, d.ID)
@@ -501,7 +508,13 @@ func TestVATDateValidation(t *testing.T) {
 	if d.VATDate != "2025-03-20" {
 		t.Fatalf("vat date default = %q", d.VATDate)
 	}
-	if _, err = CreditSalesInvoice(ctx, sqlDB, d.ID, "2025-02-28", nil, ""); !errors.Is(err, ErrInvalidVATDate) {
+	if _, err = CreditSalesInvoice(ctx, sqlDB, d.ID, "2025-02-28", nil, "Returned"); !errors.Is(err, ErrInvalidCreditNote) {
+		t.Errorf("credit before the invoice: %v", err)
+	}
+	if _, err = sqlDB.Exec(`UPDATE company SET vat_end_date = '2025-03-31'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = CreditSalesInvoice(ctx, sqlDB, d.ID, "2025-04-15", nil, "Returned"); !errors.Is(err, ErrInvalidVATDate) {
 		t.Errorf("credit outside liability: %v", err)
 	}
 }

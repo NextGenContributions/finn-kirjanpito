@@ -1,0 +1,113 @@
+{{define "document"}}<!DOCTYPE html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="generator" content="finn-kirjanpito {{.RenderVersion}}">
+<title>{{if .IsCreditNote}}{{T "sales.print_credit_note"}}{{else}}{{T "sales.print_invoice"}}{{end}} {{.Number}}</title>
+<style>{{.CSS}}</style>
+</head>
+<body>
+{{template "sheet" .DocumentSnapshot}}
+</body>
+</html>
+{{end}}
+
+{{define "sheet"}}<article class="print-sheet issued-doc" data-doc-type="{{.DocType}}" data-render-version="{{.RenderVersion}}">
+{{if .Draft}}<p class="doc-banner">{{T "sales.print_draft_banner"}}</p>{{end}}
+{{if .Reconstructed}}<p class="doc-banner">{{T "sales.print_reconstructed_banner"}}</p>{{end}}
+<header class="print-header">
+<div>
+<h1 class="page-title">{{if .IsCreditNote}}{{T "sales.print_credit_note"}}{{else}}{{T "sales.print_invoice"}}{{end}}</h1>
+<p class="page-subtitle">{{.Seller.Name}}</p>
+</div>
+<dl class="stack-sm">
+<div><strong>{{if .IsCreditNote}}{{T "sales.print_cn_no"}}{{else}}{{T "sales.print_inv_no"}}{{end}}:</strong> {{if .Number}}{{.Number}}{{else}}{{T "sales.draft_badge"}}{{end}}</div>
+<div><strong>{{T "sales.print_inv_date"}}:</strong> {{.Date}}</div>
+{{with .Credit}}<div><strong>{{T "sales.print_credited_invoice"}}:</strong> {{.Number}} ({{.Date}})</div>
+{{end}}<div><strong>{{T "sales.print_supply_date"}}:</strong> {{.SupplyDate}}</div>
+{{if ne .TaxPoint .SupplyDate}}<div><strong>{{T "sales.print_vat_date"}}:</strong> {{.TaxPoint}}</div>
+{{end}}{{if .DueDate}}<div><strong>{{T "sales.print_due_date"}}:</strong> {{.DueDate}}</div>
+<div><strong>{{T "sales.print_terms"}}:</strong> {{T "sales.print_terms_days" .PaymentTermsDays}}</div>
+{{end}}</dl>
+</header>
+
+<div class="print-parties">
+<div class="stack-sm">
+<h2 class="section-title">{{T "sales.print_supplier"}}</h2>
+<div><strong>{{.Seller.Name}}</strong></div>
+{{if .Seller.Address}}<div>{{.Seller.Address}}</div>
+{{end}}<div>{{T "sales.print_bid"}}: {{.Seller.BusinessID}}</div>
+{{if .Seller.VATNumber}}<div>{{T "sales.print_vat_no"}}: {{.Seller.VATNumber}}</div>
+{{end}}{{if .Seller.IBAN}}<div>{{T "sales.print_iban"}}: {{.Seller.IBAN}}{{if .Seller.BankName}} ({{.Seller.BankName}}){{end}}</div>
+{{end}}{{if .Seller.Email}}<div>{{.Seller.Email}}</div>
+{{end}}</div>
+<div class="stack-sm">
+<h2 class="section-title">{{T "sales.print_buyer"}}</h2>
+<div><strong>{{.Buyer.Name}}</strong></div>
+{{if .Buyer.Address}}<div>{{.Buyer.Address}}</div>
+{{end}}{{if .Buyer.BusinessID}}<div>{{T "sales.print_bid"}}: {{.Buyer.BusinessID}}</div>
+{{end}}{{if .Buyer.VATNumber}}<div>{{T "sales.print_vat_no"}}: {{.Buyer.VATNumber}}</div>
+{{end}}{{if .Buyer.Email}}<div>{{.Buyer.Email}}</div>
+{{end}}</div>
+</div>
+
+<div class="table-wrap">
+<table class="data-table">
+<thead>
+<tr>
+<th>{{T "common.description"}}</th>
+<th class="num">{{T "common.qty"}}</th>
+<th class="num">{{T "common.unit_price"}}{{if eq .PriceBasis "gross"}} ({{T "vatform.incl_vat"}}){{end}}</th>
+<th class="num">{{T "common.vat_rate"}}</th>
+<th class="num">{{T "common.net"}}</th>
+<th class="num">{{T "common.vat"}}</th>
+<th class="num">{{T "common.gross"}}</th>
+</tr>
+</thead>
+<tbody>
+{{range .Lines}}<tr>
+<td>{{.Description}}</td>
+<td class="num">{{if .QtyMilli}}{{Qty .QtyMilli}}{{else}}{{T "sales.print_price_adjustment"}}{{end}}</td>
+<td class="num">{{EUR .UnitPriceCents}}</td>
+<td class="num">{{Rate .VATRateBP}}</td>
+<td class="num">{{EUR .NetCents}}</td>
+<td class="num">{{EUR .VATCents}}</td>
+<td class="num">{{EUR .GrossCents}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+</div>
+
+{{if .VATBreakdown}}<h3 class="section-title">{{T "sales.vat_breakdown"}}</h3>
+<div class="table-wrap">
+<table class="data-table">
+<thead>
+<tr>
+<th>{{T "common.vat_rate"}}</th>
+<th class="num">{{T "common.net"}}</th>
+<th class="num">{{T "common.vat"}}</th>
+<th class="num">{{T "common.gross"}}</th>
+</tr>
+</thead>
+<tbody>
+{{range .VATBreakdown}}<tr>
+<td>{{Rate .VATRateBP}}</td>
+<td class="num">{{EUR .NetCents}}</td>
+<td class="num">{{EUR .VATCents}}</td>
+<td class="num">{{EUR .GrossCents}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+</div>
+{{end}}
+<div class="totals-bar">
+<div class="totals-item"><span class="totals-label">{{T "common.net"}}</span><span class="totals-val">{{EUR .TotalNetCents}}</span></div>
+<div class="totals-item"><span class="totals-label">{{T "common.vat"}}</span><span class="totals-val">{{EUR .TotalVATCents}}</span></div>
+<div class="totals-item"><span class="totals-label">{{T "common.gross"}}</span><span class="totals-val">{{EUR .TotalGrossCents}}</span></div>
+</div>
+
+{{with .Credit}}<p class="why-box">{{T "sales.print_credit_reason"}}: {{.Reason}}</p>
+{{end}}{{range .LegalNotes}}<p class="why-box">{{.Text}}</p>
+{{end}}{{if .Notes}}<p class="field-hint">{{.Notes}}</p>
+{{end}}<p class="field-hint">{{T "sales.print_currency"}}: {{.Currency}}{{if .FrozenAt}} · {{T "sales.print_frozen"}}: {{.FrozenAt}}{{end}} · {{.RenderVersion}} · {{.WordingVersion}}</p>
+</article>{{end}}

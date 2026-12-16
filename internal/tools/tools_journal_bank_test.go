@@ -24,7 +24,7 @@ func TestJournalBankTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
-	if _, execErr := database.Exec(`INSERT INTO company (id, name, business_id, vat_registered, vat_period, fy_start_month, created_at) VALUES (1, 'Test Oy', '1234567-8', 1, 'quarterly', 1, '2026-01-01')`); execErr != nil {
+	if _, execErr := database.Exec(`INSERT INTO company (id, name, business_id, vat_number, address, vat_registered, vat_period, fy_start_month, created_at) VALUES (1, 'Test Oy', '1234567-1', 'FI12345671', 'Testikatu 1, 00100 Helsinki', 1, 'quarterly', 1, '2026-01-01')`); execErr != nil {
 		t.Fatal(execErr)
 	}
 	ctx := context.Background()
@@ -54,7 +54,7 @@ func TestJournalBankTools(t *testing.T) {
 	}
 	names := []string{"journal_entries_list", "journal_entry_get", "journal_entry_create", "journal_entry_reverse", "journal_entry_attach_voucher", "journal_vat_classify", "bank_status_get", "bank_import_preview", "bank_import_commit", "bank_transactions_list", "bank_transaction_match_invoice", "bank_transaction_create_entry", "bank_transaction_ignore", "payment_undo"}
 	// Five Appendix A.1 agent-only tools are deferred until Phase 6.
-	if len(r.List(cc)) != 63 {
+	if len(r.List(cc)) != 66 {
 		t.Fatalf("registered tools: %d", len(r.List(cc)))
 	}
 	for _, name := range names {

@@ -12,23 +12,32 @@
         <span>{{.Invoice.Date}}</span>
         {{if ne .Invoice.VATDate .Invoice.Date}}<span aria-hidden="true">·</span><span>{{T .Lang "vatform.vat_date"}}: {{.Invoice.VATDate}}</span>{{end}}
         <span aria-hidden="true">·</span>
-        {{if eq .Invoice.Status "paid"}}<span class="badge badge-success">{{T .Lang "sales.status_paid"}}</span>
-        {{else if eq .Invoice.Status "sent"}}<span class="badge badge-warn">{{T .Lang "sales.status_sent"}}</span>
-        {{else if eq .Invoice.Status "credited"}}<span class="badge badge-danger">{{T .Lang "sales.status_credited"}}</span>
+        {{$st := .Invoice.DisplayStatus}}
+        {{if eq $st "paid"}}<span class="badge badge-success">{{T .Lang "sales.status_paid"}}</span>
+        {{else if eq $st "sent"}}<span class="badge badge-warn">{{T .Lang "sales.status_sent"}}</span>
+        {{else if eq $st "partially_credited"}}<span class="badge badge-warn">{{T .Lang "sales.status_partially_credited"}}</span>
+        {{else if eq $st "credited"}}<span class="badge badge-danger">{{T .Lang "sales.status_credited"}}</span>
         {{else}}<span class="badge">{{T .Lang "sales.status_draft"}}</span>{{end}}
+        {{if .Invoice.Issued}}{{if .Invoice.Delivered}}<span class="badge badge-success">{{T .Lang "sales.delivered"}}</span>{{else}}<span class="badge badge-muted">{{T .Lang "sales.not_delivered"}}</span>{{end}}{{end}}
       </p>
     </div>
     <div class="btn-group">
       <a class="btn btn-ghost btn-sm" href="/sales">{{T .Lang "common.back"}}</a>
-      {{if ne .Invoice.Status "draft"}}
-      <a class="btn btn-ghost btn-sm" href="/sales/{{.Invoice.ID}}/print">{{T .Lang "common.print"}}</a>
-      {{end}}
+      <a class="btn btn-ghost btn-sm" href="/sales/{{.Invoice.ID}}/print">{{if eq .Invoice.Status "draft"}}{{T .Lang "sales.preview"}}{{else}}{{T .Lang "common.print"}}{{end}}</a>
       {{if .Invoice.JournalEntryID}}
       <a class="btn btn-ghost btn-sm" href="/journal/{{DerefInt64 .Invoice.JournalEntryID}}">{{T .Lang "sales.ledger_link"}}</a>
       {{end}}
     </div>
   </div>
 
+  {{if .IssueErrors}}
+  <div class="alert alert-error" role="alert">
+    <ul>
+      {{range .IssueErrors}}<li>{{.}}</li>{{end}}
+    </ul>
+    <p>{{T .Lang "sales.issue_fix_hint"}}</p>
+  </div>
+  {{end}}
   {{if and .Invoice.VATScopeReason (ne .Invoice.Status "draft")}}
   <p class="why-box">{{T .Lang "sales.outside_vat"}}</p>
   {{end}}
@@ -39,6 +48,7 @@
   <section class="card">
     <div class="card-head">
       <h2 class="section-title">{{T .Lang "sales.update_draft"}}</h2>
+      <p class="field-hint">{{T .Lang "sales.finalise_hint"}}</p>
       <form method="post" action="/sales/{{.Invoice.ID}}/finalise">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <button type="submit" class="btn btn-primary">{{T .Lang "sales.finalise"}}</button>
@@ -70,6 +80,11 @@
         <div class="field">
           <label for="sd-due">{{T .Lang "common.due_date"}}</label>
           <input id="sd-due" type="date" name="due_date" value="{{.DraftForm.DueDate}}" required>
+        </div>
+        <div class="field">
+          <label for="sd-supply">{{T .Lang "sales.supply_date"}}</label>
+          <input id="sd-supply" type="date" name="supply_date" value="{{.DraftForm.SupplyDate}}">
+          <span class="field-hint">{{T .Lang "sales.supply_date_hint"}}</span>
         </div>
         {{template "vat_fields" (.DraftForm.VATFields "sd")}}
       </div>
@@ -173,10 +188,102 @@
     {{end}}
   </section>
 
+  <div class="two-col">
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "sales.issued_copy"}}</h2>
+      {{if .Invoice.IssuedAt}}<p>{{T .Lang "sales.issued_at"}}: {{.Invoice.IssuedAt}}</p>{{end}}
+      {{with .IssuedDoc}}
+      <p class="field-hint">{{T $.Lang "sales.archived_copy_hint"}}</p>
+      <p class="hash">SHA-256 {{.ContentSHA256}}</p>
+      <p>{{if .ContentIntact}}<span class="badge badge-success">{{T $.Lang "sales.copy_intact"}}</span>{{else}}<span class="badge badge-danger">{{T $.Lang "sales.copy_altered"}}</span>{{end}}
+        <span class="field-hint">{{.RenderVersion}} · {{.WordingVersion}} · {{.FrozenAt}}</span></p>
+      <div class="btn-group">
+        <a class="btn btn-ghost btn-sm" href="/sales/{{$.Invoice.ID}}/print">{{T $.Lang "common.print"}}</a>
+        <a class="btn btn-ghost btn-sm" href="/sales/{{$.Invoice.ID}}/document?download=1">{{T $.Lang "sales.download_copy"}}</a>
+      </div>
+      {{else}}
+      <p class="alert alert-warn">{{T .Lang "sales.no_frozen_copy"}}</p>
+      {{end}}
+    </section>
+
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "sales.deliveries"}}</h2>
+      {{if .Deliveries}}
+      <ul>
+        {{range .Deliveries}}<li>{{.DeliveredOn}} — {{T $.Lang (printf "delivery.%s" .Method)}}{{if .Recipient}} · {{.Recipient}}{{end}}{{if .Note}} · {{.Note}}{{end}}</li>{{end}}
+      </ul>
+      {{else}}
+      <p class="field-hint">{{T .Lang "sales.not_delivered_hint"}}</p>
+      {{end}}
+      <form method="post" action="/sales/{{.Invoice.ID}}/deliveries" class="stack-md">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="form-grid">
+          <div class="field">
+            <label for="dl-date">{{T .Lang "sales.delivered_on"}}</label>
+            <input id="dl-date" type="date" name="delivered_on" value="{{.Today}}" required>
+          </div>
+          <div class="field">
+            <label for="dl-method">{{T .Lang "sales.delivery_method"}}</label>
+            <select id="dl-method" name="method">
+              {{range .DeliveryMethods}}<option value="{{.}}">{{T $.Lang (printf "delivery.%s" .)}}</option>{{end}}
+            </select>
+          </div>
+          <div class="field">
+            <label for="dl-recipient">{{T .Lang "sales.delivery_recipient"}}</label>
+            <input id="dl-recipient" type="text" name="recipient" maxlength="200">
+          </div>
+          <div class="field">
+            <label for="dl-note">{{T .Lang "common.notes"}}</label>
+            <input id="dl-note" type="text" name="note" maxlength="500">
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-ghost">{{T .Lang "sales.record_delivery"}}</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  {{if or .CreditNotes .CanCredit}}
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "credit.list_title"}}</h2>
+    <p>{{T .Lang "credit.remaining"}}: <strong>{{FormatEUR .RemainingGross .Lang}}</strong> · {{T .Lang "sales.outstanding"}}: <strong>{{FormatEUR .Invoice.OutstandingGrossCents .Lang}}</strong></p>
+    {{if .CreditNotes}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "credit.number"}}</th>
+            <th>{{T .Lang "common.date"}}</th>
+            <th>{{T .Lang "vatform.vat_date"}}</th>
+            <th>{{T .Lang "credit.purpose"}}</th>
+            <th>{{T .Lang "sales.credit_reason"}}</th>
+            <th class="num">{{T .Lang "common.gross"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .CreditNotes}}
+          <tr>
+            <td><a href="/credit-notes/{{.ID}}">{{.Number}}</a></td>
+            <td>{{.Date}}</td>
+            <td>{{.VATDate}}</td>
+            <td>{{T $.Lang (printf "credit.purpose_%s" .Purpose)}}</td>
+            <td>{{.Reason}}</td>
+            <td class="num">{{FormatEUR .TotalGrossCents $.Lang}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{end}}
+  </section>
+  {{end}}
+
   {{if eq .Invoice.Status "sent"}}
   <div class="two-col">
     <section class="card">
       <h2 class="section-title">{{T .Lang "sales.mark_paid"}}</h2>
+      <p class="field-hint">{{T .Lang "sales.outstanding"}}: {{FormatEUR .Invoice.OutstandingGrossCents .Lang}}</p>
       <form method="post" action="/sales/{{.Invoice.ID}}/pay" class="form-inline">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <div class="field">
@@ -187,25 +294,76 @@
       </form>
     </section>
 
+    {{if .CanCredit}}
     <section class="card">
       <h2 class="section-title">{{T .Lang "sales.credit"}}</h2>
+      <p class="field-hint">{{T .Lang "credit.form_hint"}}</p>
       <form method="post" action="/sales/{{.Invoice.ID}}/credit" class="stack-md">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="expected_remaining_gross_cents" value="{{.RemainingGross}}">
         <div class="form-grid">
           <div class="field">
-            <label for="sc-date">{{T .Lang "common.date"}}</label>
+            <label for="sc-date">{{T .Lang "credit.date"}}</label>
             <input id="sc-date" type="date" name="credit_date" value="{{.Today}}" required>
           </div>
           <div class="field">
+            <label for="sc-vat-date">{{T .Lang "vatform.vat_date"}}</label>
+            <input id="sc-vat-date" type="date" name="vat_date">
+            <span class="field-hint">{{T .Lang "credit.vat_date_hint"}}</span>
+          </div>
+          <div class="field">
+            <label for="sc-purpose">{{T .Lang "credit.purpose"}}</label>
+            <select id="sc-purpose" name="purpose">
+              <option value="commercial">{{T .Lang "credit.purpose_commercial"}}</option>
+              <option value="error_correction">{{T .Lang "credit.purpose_error_correction"}}</option>
+            </select>
+            <span class="field-hint">{{T .Lang "credit.purpose_hint"}}</span>
+          </div>
+          <div class="field">
+            <label for="sc-scope">{{T .Lang "credit.scope"}}</label>
+            <select id="sc-scope" name="scope">
+              <option value="full">{{T .Lang "credit.scope_full"}}</option>
+              <option value="partial">{{T .Lang "credit.scope_partial"}}</option>
+            </select>
+          </div>
+          <div class="field field-full">
             <label for="sc-reason">{{T .Lang "sales.credit_reason"}}</label>
-            <input id="sc-reason" type="text" name="reason">
+            <input id="sc-reason" type="text" name="reason" maxlength="500" required>
           </div>
         </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>{{T .Lang "common.description"}}</th>
+                <th class="num">{{T .Lang "common.vat_rate"}}</th>
+                <th class="num">{{T .Lang "credit.remaining_qty"}}</th>
+                <th class="num">{{T .Lang "credit.remaining"}}</th>
+                <th>{{T .Lang "credit.line_qty"}}</th>
+                <th>{{T .Lang "credit.line_amount"}}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {{range .Creditable}}{{if not .Credited}}
+              <tr>
+                <td>{{.Description}}<input type="hidden" name="credit_line_id" value="{{.ID}}"></td>
+                <td class="num">{{FormatVATRate .VATRateBP $.Lang}}</td>
+                <td class="num">{{FormatQty .RemainingQtyMilli $.Lang}}</td>
+                <td class="num">{{FormatEUR .RemainingGrossCents $.Lang}}</td>
+                <td><input type="text" name="credit_line_qty" inputmode="decimal" aria-label="{{T $.Lang "credit.line_qty"}}"></td>
+                <td><input type="text" name="credit_line_amount" inputmode="decimal" aria-label="{{T $.Lang "credit.line_amount"}}"></td>
+              </tr>
+              {{end}}{{end}}
+            </tbody>
+          </table>
+        </div>
+        <p class="field-hint">{{T .Lang "credit.lines_hint"}}</p>
         <div class="form-actions">
-          <button type="submit" class="btn btn-danger">{{T .Lang "sales.credit"}}</button>
+          <button type="submit" class="btn btn-danger">{{T .Lang "credit.issue"}}</button>
         </div>
       </form>
     </section>
+    {{end}}
   </div>
   {{end}}
   {{end}}

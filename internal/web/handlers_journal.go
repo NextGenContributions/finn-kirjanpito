@@ -409,6 +409,10 @@ func (s *Server) managedCorrection(r *http.Request, view *journalDetailView) {
 		if d.OwnerSourceID != nil {
 			view.ManagedLink = fmt.Sprintf("/sales/%d", *d.OwnerSourceID)
 		}
+	case ledger.WorkflowCreditNoteFinal:
+		if d.OwnerSourceID != nil {
+			view.ManagedLink = fmt.Sprintf("/credit-notes/%d", *d.OwnerSourceID)
+		}
 	case ledger.WorkflowPurchaseReversal:
 		if d.OwnerSourceID != nil {
 			view.ManagedLink = fmt.Sprintf("/purchases/%d", *d.OwnerSourceID)

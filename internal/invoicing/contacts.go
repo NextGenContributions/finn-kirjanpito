@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -160,6 +161,147 @@ func UpdateContact(ctx context.Context, db *sql.DB, id int64, in ContactInput, u
 		return fmt.Errorf("commit update contact: %w", err)
 	}
 	return nil
+}
+
+// ValidBusinessID reports whether id is a well-formed Finnish business ID
+// (Y-tunnus, NNNNNNN-C) whose check digit matches: weights 7,9,10,5,8,4,2,
+// remainder 0 gives 0, remainder 1 is never issued, otherwise 11 − remainder.
+func ValidBusinessID(id string) bool {
+	id = strings.TrimSpace(id)
+	if len(id) != 9 || id[7] != '-' {
+		return false
+	}
+	weights := [7]int{7, 9, 10, 5, 8, 4, 2}
+	sum := 0
+	for i, w := range weights {
+		if id[i] < '0' || id[i] > '9' {
+			return false
+		}
+		sum += int(id[i]-'0') * w
+	}
+	if id[8] < '0' || id[8] > '9' {
+		return false
+	}
+	check := 0
+	switch rem := sum % 11; rem {
+	case 0:
+	case 1:
+		return false
+	default:
+		check = 11 - rem
+	}
+	return int(id[8]-'0') == check
+}
+
+// NormalizeVATID upper-cases a VAT identifier and removes spaces, dots and hyphens.
+func NormalizeVATID(v string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '.', '-', '\t':
+			return -1
+		}
+		if r >= 'a' && r <= 'z' {
+			return r - 'a' + 'A'
+		}
+		return r
+	}, strings.TrimSpace(v))
+}
+
+// ValidFinnishVATNumber reports whether vat is FI followed by the eight digits
+// of a valid Y-tunnus (check digit included) and, when businessID is given,
+// of that business ID.
+func ValidFinnishVATNumber(vat, businessID string) bool {
+	vat = NormalizeVATID(vat)
+	if len(vat) != 10 || vat[:2] != "FI" || !allDigits(vat[2:]) || !ValidBusinessID(vat[2:9]+"-"+vat[9:]) {
+		return false
+	}
+	return businessID == "" || vat[2:] == strings.ReplaceAll(strings.TrimSpace(businessID), "-", "")
+}
+
+// euVATFormats are the structural VAT identifier formats of the other EU
+// member states (and XI for Northern Ireland goods). A match is a format
+// check only, not a VIES confirmation that the number is registered.
+var euVATFormats = map[string]*regexp.Regexp{
+	"AT": regexp.MustCompile(`^U[0-9]{8}$`),
+	"BE": regexp.MustCompile(`^[01][0-9]{9}$`),
+	"BG": regexp.MustCompile(`^[0-9]{9,10}$`),
+	"CY": regexp.MustCompile(`^[0-9]{8}[A-Z]$`),
+	"CZ": regexp.MustCompile(`^[0-9]{8,10}$`),
+	"DE": regexp.MustCompile(`^[0-9]{9}$`),
+	"DK": regexp.MustCompile(`^[0-9]{8}$`),
+	"EE": regexp.MustCompile(`^[0-9]{9}$`),
+	"EL": regexp.MustCompile(`^[0-9]{9}$`),
+	"ES": regexp.MustCompile(`^[0-9A-Z][0-9]{7}[0-9A-Z]$`),
+	"FR": regexp.MustCompile(`^[0-9A-HJ-NP-Z]{2}[0-9]{9}$`),
+	"HR": regexp.MustCompile(`^[0-9]{11}$`),
+	"HU": regexp.MustCompile(`^[0-9]{8}$`),
+	"IE": regexp.MustCompile(`^([0-9]{7}[A-W][A-I]?|[0-9][A-Z+*][0-9]{5}[A-W])$`),
+	"IT": regexp.MustCompile(`^[0-9]{11}$`),
+	"LT": regexp.MustCompile(`^([0-9]{9}|[0-9]{12})$`),
+	"LU": regexp.MustCompile(`^[0-9]{8}$`),
+	"LV": regexp.MustCompile(`^[0-9]{11}$`),
+	"MT": regexp.MustCompile(`^[0-9]{8}$`),
+	"NL": regexp.MustCompile(`^[0-9]{9}B[0-9]{2}$`),
+	"PL": regexp.MustCompile(`^[0-9]{10}$`),
+	"PT": regexp.MustCompile(`^[0-9]{9}$`),
+	"RO": regexp.MustCompile(`^[1-9][0-9]{1,9}$`),
+	"SE": regexp.MustCompile(`^[0-9]{10}01$`),
+	"SI": regexp.MustCompile(`^[0-9]{8}$`),
+	"SK": regexp.MustCompile(`^[0-9]{10}$`),
+	"XI": regexp.MustCompile(`^([0-9]{9}|[0-9]{12}|GD[0-9]{3}|HA[0-9]{3})$`),
+}
+
+// VAT identifier problems reported by CheckEUVATID.
+const (
+	VATIDMissing      = "required"
+	VATIDInvalid      = "invalid"
+	VATIDDomestic     = "domestic"
+	VATIDGoodsOnlyXI  = "goods_only"
+	VATIDNotEUCountry = "not_eu"
+)
+
+// CheckEUVATID checks that a buyer VAT identifier is present and well-formed
+// for an intra-EU supply: another member state's prefix and format. Finnish
+// numbers are domestic sales; XI (Northern Ireland) applies to goods only.
+// It returns "" when the identifier is acceptable, else a VATID* problem.
+func CheckEUVATID(v string, goods bool) string {
+	v = NormalizeVATID(v)
+	if v == "" {
+		return VATIDMissing
+	}
+	if len(v) < 4 {
+		return VATIDInvalid
+	}
+	prefix, body := v[:2], v[2:]
+	if prefix == "FI" {
+		return VATIDDomestic
+	}
+	if prefix == "GR" {
+		prefix = "EL"
+	}
+	format, ok := euVATFormats[prefix]
+	if !ok {
+		return VATIDNotEUCountry
+	}
+	if prefix == "XI" && !goods {
+		return VATIDGoodsOnlyXI
+	}
+	if !format.MatchString(body) {
+		return VATIDInvalid
+	}
+	return ""
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func normalizeContactInput(in ContactInput) (ContactInput, error) {

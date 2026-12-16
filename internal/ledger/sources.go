@@ -10,9 +10,11 @@ import (
 // elsewhere (invoices, payments, bank matches, asset depreciation, closings)
 // and are corrected only through their own workflow.
 const (
-	SourceManual          = "manual"
-	SourceReversal        = "reversal"
-	SourceSalesInvoice    = "sales_invoice"
+	SourceManual       = "manual"
+	SourceReversal     = "reversal"
+	SourceSalesInvoice = "sales_invoice"
+	// SourceSalesCreditNote entries have source_id = sales_credit_notes.id.
+	SourceSalesCreditNote = "sales_credit_note"
 	SourceSalesPayment    = "sales_payment"
 	SourcePurchaseInvoice = "purchase_invoice"
 	SourcePurchasePayment = "purchase_payment"
@@ -25,6 +27,7 @@ const (
 // Correction workflows that own the reversal of managed entries.
 const (
 	WorkflowCreditNote           = "credit_note"
+	WorkflowCreditNoteFinal      = "credit_note_final"
 	WorkflowPurchaseReversal     = "purchase_reversal"
 	WorkflowPaymentUndo          = "payment_undo"
 	WorkflowDepreciationReversal = "depreciation_reversal"
@@ -41,6 +44,8 @@ func ManagedWorkflow(sourceType string) string {
 	switch sourceType {
 	case SourceSalesInvoice:
 		return WorkflowCreditNote
+	case SourceSalesCreditNote:
+		return WorkflowCreditNoteFinal
 	case SourcePurchaseInvoice:
 		return WorkflowPurchaseReversal
 	case SourceSalesPayment, SourcePurchasePayment, SourceBankEntry:
@@ -60,6 +65,8 @@ func WorkflowDescription(workflow string) string {
 	switch workflow {
 	case WorkflowCreditNote:
 		return "a credit note on the sales invoice (sales invoice page, tool sales_invoice_credit)"
+	case WorkflowCreditNoteFinal:
+		return "a new sales invoice: an issued credit note is final and is never reversed"
 	case WorkflowPurchaseReversal:
 		return "the purchase invoice reversal (purchase invoice page, tool purchase_invoice_reverse)"
 	case WorkflowPaymentUndo:
@@ -92,7 +99,7 @@ func (e *ManagedSourceError) Error() string {
 func (e *ManagedSourceError) Unwrap() error { return ErrManagedSource }
 
 func isInvoiceSource(sourceType string) bool {
-	return sourceType == SourceSalesInvoice || sourceType == SourcePurchaseInvoice
+	return sourceType == SourceSalesInvoice || sourceType == SourcePurchaseInvoice || sourceType == SourceSalesCreditNote
 }
 
 // entryOwner follows reversal links to the entry whose source governs corrections.

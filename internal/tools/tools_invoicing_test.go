@@ -24,7 +24,7 @@ func TestInvoiceTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
-	if _, execErr := database.Exec(`INSERT INTO company (id, name, business_id, vat_registered, vat_period, fy_start_month, created_at) VALUES (1, 'Test Oy', '1234567-8', 1, 'quarterly', 1, '2026-01-01')`); execErr != nil {
+	if _, execErr := database.Exec(`INSERT INTO company (id, name, business_id, vat_number, address, vat_registered, vat_period, fy_start_month, created_at) VALUES (1, 'Test Oy', '1234567-1', 'FI12345671', 'Testikatu 1, 00100 Helsinki', 1, 'quarterly', 1, '2026-01-01')`); execErr != nil {
 		t.Fatal(execErr)
 	}
 	ctx := context.Background()
@@ -35,7 +35,7 @@ func TestInvoiceTools(t *testing.T) {
 	cc := CallContext{DB: database, DataDir: dir, FileStore: files.NewStore(dir), Scope: "write", User: auth.User{ID: userID, Role: "admin"}, Actor: ledger.AuditActor{Source: "mcp", ConversationID: "invoice-test"}, Confirmed: true}
 	r := NewRegistry()
 	// Five Appendix A.1 agent-only tools are deferred until Phase 6.
-	if n := len(r.List(cc)); n != 63 {
+	if n := len(r.List(cc)); n != 66 {
 		t.Fatalf("registered tools: %d", n)
 	}
 	call := func(name, args string) ToolResult {
@@ -106,7 +106,7 @@ func TestInvoiceTools(t *testing.T) {
 	}
 	creditID := ok("sales_invoice_create_draft", "{"+salesInput+"}", "sales_draft_created", []string{"sales", "dashboard"})["id"].(int64)
 	ok("sales_invoice_finalise", fmt.Sprintf(`{"invoice_id":%d}`, creditID), "sales_invoice_finalised", []string{"sales", "journal", "vat", "dashboard", "deadlines"})
-	creditArg := fmt.Sprintf(`{"invoice_id":%d,"credit_date":"2026-01-25"}`, creditID)
+	creditArg := fmt.Sprintf(`{"invoice_id":%d,"credit_date":"2026-01-25","reason":"Cancelled order"}`, creditID)
 	cc.Confirmed = false
 	if result := call("sales_invoice_credit", creditArg); result.ConfirmRequired == nil {
 		t.Fatalf("credit confirmation: %+v", result)
@@ -176,9 +176,53 @@ func TestInvoiceTools(t *testing.T) {
 	contactID := contact.Data.(map[string]any)["id"].(int64)
 	euInput := fmt.Sprintf(`{"contact_id":%d,"customer_name":"EU Customer","date":"2026-03-01","due_date":"2026-03-15","vat_treatment":"eu_services","lines":[{"description":"Work","unit_price_cents":10000,"vat_rate_bp":2550}]}`, contactID)
 	euID := ok("sales_invoice_create_draft", euInput, "sales_draft_created", []string{"sales", "dashboard"})["id"].(int64)
+	// A cross-border buyer without an address blocks issue with a field error and uses no number.
+	if result := call("sales_invoice_finalise", fmt.Sprintf(`{"invoice_id":%d}`, euID)); result.ErrorCode != "issue_validation_failed" || !strings.Contains(result.ErrorHint, "buyer.address required") {
+		t.Fatalf("EU buyer without address: %+v", result)
+	}
+	ok("contact_update", fmt.Sprintf(`{"contact_id":%d,"type":"customer","name":"EU Customer","vat_number":"DE123456789","address":"Hauptstrasse 1, 10115 Berlin"}`, contactID), "contact_updated", []string{"contacts"})
 	euResult := ok("sales_invoice_finalise", fmt.Sprintf(`{"invoice_id":%d}`, euID), "sales_invoice_finalised", []string{"sales", "journal", "vat", "dashboard", "deadlines"})
-	if euResult["number"] != "2026-0003" {
+	if euResult["number"] != "2026-0003" || euResult["delivered"] != false || euResult["issued_document"].(map[string]any)["intact"] != true {
 		t.Fatalf("number after failed finalisation: %+v", euResult)
+	}
+
+	// Partial credits are numbered, bounded by the remaining amount and guarded against resubmission.
+	euDetail := ok("sales_invoice_get", fmt.Sprintf(`{"invoice_id":%d}`, euID), "", nil)
+	lineID := euDetail["creditable_lines"].([]map[string]any)[0]["invoice_line_id"].(int64)
+	if euDetail["remaining_creditable_gross_cents"] != int64(100_00) || euDetail["invoice"].(map[string]any)["issued"] != true {
+		t.Fatalf("creditable detail: %+v", euDetail)
+	}
+	partial := fmt.Sprintf(`{"invoice_id":%d,"credit_date":"2026-03-10","reason":"Discount","scope":"partial","expected_remaining_gross_cents":10000,"lines":[{"invoice_line_id":%d,"gross_cents":3000}]}`, euID, lineID)
+	credited := ok("sales_invoice_credit", partial, "sales_invoice_credited", []string{"sales", "journal", "vat", "dashboard"})
+	if credited["number"] != "2026-C0002" || credited["invoice"].(map[string]any)["display_status"] != "partially_credited" ||
+		credited["invoice"].(map[string]any)["outstanding_gross_cents"] != int64(70_00) || len(credited["tax_events"].([]map[string]any)) != 1 {
+		t.Fatalf("partial credit: %+v", credited)
+	}
+	if result := call("sales_invoice_credit", partial); result.ErrorCode != "credit_stale" {
+		t.Fatalf("resubmitted partial credit: %+v", result)
+	}
+	over := fmt.Sprintf(`{"invoice_id":%d,"credit_date":"2026-03-10","reason":"Too much","scope":"partial","lines":[{"invoice_line_id":%d,"gross_cents":7001}]}`, euID, lineID)
+	if result := call("sales_invoice_credit", over); result.ErrorCode != "credit_exceeds_remaining" {
+		t.Fatalf("over-credit: %+v", result)
+	}
+	if result := call("sales_invoice_credit", fmt.Sprintf(`{"invoice_id":%d,"credit_date":"2026-03-10"}`, euID)); result.ErrorCode != "invalid_arguments" {
+		t.Fatalf("credit without reason: %+v", result)
+	}
+	if len(ok("sales_invoices_list", `{"status":"partially_credited"}`, "", nil)["invoices"].([]map[string]any)) != 1 {
+		t.Fatal("partially credited invoice not listed")
+	}
+	notes := ok("sales_credit_notes_list", fmt.Sprintf(`{"invoice_id":%d}`, euID), "", nil)["credit_notes"].([]map[string]any)
+	if len(notes) != 1 || notes[0]["total_gross_cents"] != int64(-30_00) {
+		t.Fatalf("credit notes: %+v", notes)
+	}
+	noteID := notes[0]["id"].(int64)
+	note := ok("sales_credit_note_get", fmt.Sprintf(`{"credit_note_id":%d}`, noteID), "", nil)
+	if note["issued_document"].(map[string]any)["intact"] != true || len(note["lines"].([]map[string]any)) != 1 || len(note["deliveries"].([]map[string]any)) != 0 {
+		t.Fatalf("credit note detail: %+v", note)
+	}
+	ok("sales_document_record_delivery", fmt.Sprintf(`{"credit_note_id":%d,"delivered_on":"2026-03-11","method":"email","recipient":"eu@example.com"}`, noteID), "document_delivered", []string{"sales"})
+	if result := call("sales_document_record_delivery", fmt.Sprintf(`{"invoice_id":%d,"credit_note_id":%d,"delivered_on":"2026-03-11","method":"email"}`, euID, noteID)); result.ErrorCode != "invalid_arguments" {
+		t.Fatalf("ambiguous delivery: %+v", result)
 	}
 	var euDeadline int
 	if err := database.QueryRow(`SELECT COUNT(*) FROM deadlines WHERE kind = 'eu_sales' AND period = '2026-03'`).Scan(&euDeadline); err != nil || euDeadline != 1 {

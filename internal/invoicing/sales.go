@@ -49,6 +49,8 @@ type SalesInvoiceInput struct {
 	VATTreatment string
 	// VATDate is the tax point; empty defaults to Date.
 	VATDate string
+	// SupplyDate is the date of supply printed on the invoice; empty prints the tax point.
+	SupplyDate string
 	// PriceBasis is "net" (default) or "gross" (unit prices include VAT).
 	PriceBasis string
 	// ExemptGrounds is the default grounds code for exempt lines.
@@ -78,25 +80,28 @@ type SalesLine struct {
 
 // VATBreakdownRow summarizes net, VAT, and gross per VAT rate on an invoice.
 type VATBreakdownRow struct {
-	VATRateBP  int
-	NetCents   int64
-	VATCents   int64
-	GrossCents int64
+	VATRateBP  int   `json:"vat_rate_bp"`
+	NetCents   int64 `json:"net_cents"`
+	VATCents   int64 `json:"vat_cents"`
+	GrossCents int64 `json:"gross_cents"`
 }
 
 // SalesInvoice represents a row in sales_invoices.
 type SalesInvoice struct {
-	ID              int64
-	Number          string
-	ContactID       *int64
-	CustomerName    string
-	Date            string
-	DueDate         string
-	Status          string // "draft", "sent", "paid", "credited"
+	ID           int64
+	Number       string
+	ContactID    *int64
+	CustomerName string
+	Date         string
+	DueDate      string
+	// Status is the lifecycle: "draft", then issued as "sent" (issued, not
+	// necessarily delivered), "paid" or "credited" (fully credited).
+	Status          string
 	Notes           string
 	VATTreatment    string
 	VATScopeReason  string
 	VATDate         string
+	SupplyDate      string
 	VATScenario     string
 	PriceBasis      string
 	TotalNetCents   int64
@@ -104,10 +109,66 @@ type SalesInvoice struct {
 	TotalGrossCents int64
 	JournalEntryID  *int64
 	CreatedAt       string
+	// IssuedAt is the freeze time; empty for drafts and for legacy invoices without a finalise audit row.
+	IssuedAt string
+	// CreditStatus is "none", "partial" or "full".
+	CreditStatus string
+	// CreditedGrossCents is the total gross of the credit notes issued against this invoice (positive).
+	CreditedGrossCents int64
+	// Deliveries counts recorded deliveries; issue alone never counts as delivery.
+	Deliveries int
 }
 
 // Legacy reports whether the invoice was saved before per-line VAT classification.
 func (s SalesInvoice) Legacy() bool { return s.VATScenario == "" }
+
+// Issued reports whether the invoice has left draft.
+func (s SalesInvoice) Issued() bool { return s.Status != "draft" }
+
+// Delivered reports whether at least one delivery was recorded.
+func (s SalesInvoice) Delivered() bool { return s.Deliveries > 0 }
+
+// OutstandingGrossCents is the receivable left after credit notes.
+func (s SalesInvoice) OutstandingGrossCents() int64 { return s.TotalGrossCents - s.CreditedGrossCents }
+
+// DisplayStatus returns the list status: partially credited invoices show as such.
+func (s SalesInvoice) DisplayStatus() string {
+	if s.Status == "sent" && s.CreditStatus == "partial" {
+		return "partially_credited"
+	}
+	return s.Status
+}
+
+const salesInvoiceColumns = `id, COALESCE(number, ''), contact_id, customer_name, date, due_date, status, notes,
+		vat_treatment, vat_scope_reason, vat_date, supply_date, vat_scenario, price_basis,
+		total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, created_at,
+		COALESCE(issued_at, ''), credit_status,
+		COALESCE((SELECT -SUM(c.total_gross_cents) FROM sales_credit_notes c WHERE c.invoice_id = sales_invoices.id), 0),
+		(SELECT COUNT(*) FROM document_deliveries dd WHERE dd.doc_type = 'sales_invoice' AND dd.doc_id = sales_invoices.id)`
+
+func scanSalesInvoice(scan func(...any) error, inv *SalesInvoice) error {
+	var cid, jeID sql.NullInt64
+	if err := scan(
+		&inv.ID, &inv.Number, &cid, &inv.CustomerName, &inv.Date, &inv.DueDate, &inv.Status, &inv.Notes,
+		&inv.VATTreatment, &inv.VATScopeReason, &inv.VATDate, &inv.SupplyDate, &inv.VATScenario, &inv.PriceBasis,
+		&inv.TotalNetCents, &inv.TotalVATCents, &inv.TotalGrossCents, &jeID, &inv.CreatedAt,
+		&inv.IssuedAt, &inv.CreditStatus, &inv.CreditedGrossCents, &inv.Deliveries,
+	); err != nil {
+		return err
+	}
+	if inv.VATDate == "" {
+		inv.VATDate = inv.Date
+	}
+	if cid.Valid {
+		v := cid.Int64
+		inv.ContactID = &v
+	}
+	if jeID.Valid {
+		v := jeID.Int64
+		inv.JournalEntryID = &v
+	}
+	return nil
+}
 
 // SalesInvoiceDetail pairs a SalesInvoice with its lines, contact, company info, and VAT breakdown.
 type SalesInvoiceDetail struct {
@@ -337,11 +398,11 @@ func CreateSalesDraft(ctx context.Context, db *sql.DB, in SalesInvoiceInput, use
 		ctx,
 		`INSERT INTO sales_invoices (
 			number, contact_id, customer_name, date, due_date, status, notes, vat_treatment, vat_scope_reason,
-			vat_date, vat_scenario, price_basis,
+			vat_date, supply_date, vat_scenario, price_basis,
 			total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, created_at
-		) VALUES (NULL, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+		) VALUES (NULL, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
 		norm.ContactID, norm.CustomerName, norm.Date, norm.DueDate, norm.Notes, norm.coarseTreatment, norm.vatScopeReason,
-		norm.VATDate, norm.VATTreatment, norm.PriceBasis,
+		norm.VATDate, norm.SupplyDate, norm.VATTreatment, norm.PriceBasis,
 		netSum, vatSum, grossSum, now,
 	)
 	if err != nil {
@@ -393,11 +454,11 @@ func UpdateSalesDraft(ctx context.Context, db *sql.DB, id int64, in SalesInvoice
 		ctx,
 		`UPDATE sales_invoices
 		 SET contact_id = ?, customer_name = ?, date = ?, due_date = ?, notes = ?, vat_treatment = ?, vat_scope_reason = ?,
-		     vat_date = ?, vat_scenario = ?, price_basis = ?,
+		     vat_date = ?, supply_date = ?, vat_scenario = ?, price_basis = ?,
 		     total_net_cents = ?, total_vat_cents = ?, total_gross_cents = ?
 		 WHERE id = ?`,
 		norm.ContactID, norm.CustomerName, norm.Date, norm.DueDate, norm.Notes, norm.coarseTreatment, norm.vatScopeReason,
-		norm.VATDate, norm.VATTreatment, norm.PriceBasis,
+		norm.VATDate, norm.SupplyDate, norm.VATTreatment, norm.PriceBasis,
 		netSum, vatSum, grossSum, id,
 	); err != nil {
 		return fmt.Errorf("update sales draft: %w", err)
@@ -418,8 +479,12 @@ func UpdateSalesDraft(ctx context.Context, db *sql.DB, id int64, in SalesInvoice
 	return nil
 }
 
-// FinaliseSalesInvoice assigns a gap-free YYYY-NNNN number, sets status='sent', and posts the
-// double-entry journal entry: Dr 1700 (gross), Cr 4000/4010/4020 (net), Cr 2960 (VAT if > 0).
+// FinaliseSalesInvoice issues a draft: it validates the legally required
+// seller, buyer, date, line and VAT data for the scenario (missing data
+// returns an *IssueValidationError and consumes no number), assigns a
+// gap-free YYYY-NNNN number, posts Dr 1700 (gross), Cr 4000/4010/4020 (net),
+// Cr 2960 (VAT if > 0), and freezes the issued snapshot and rendered copy.
+// Status becomes 'sent' (issued); delivery is recorded separately.
 func FinaliseSalesInvoice(ctx context.Context, db *sql.DB, id int64, userID *int64) (string, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -460,6 +525,11 @@ func FinaliseSalesInvoice(ctx context.Context, db *sql.DB, id int64, userID *int
 	if err != nil {
 		return "", err
 	}
+	issuedAt := time.Now().UTC().Format(time.RFC3339)
+	snap := buildInvoiceSnapshot(detail, comp, detail.Contact, invNumber, issuedAt)
+	if err = validateSnapshot(snap); err != nil {
+		return "", err
+	}
 
 	postings, events, err := salesPostings(ctx, tx, detail, invNumber)
 	if err != nil {
@@ -482,10 +552,13 @@ func FinaliseSalesInvoice(ctx context.Context, db *sql.DB, id int64, userID *int
 
 	if _, err := tx.ExecContext(
 		ctx,
-		`UPDATE sales_invoices SET number = ?, status = 'sent', journal_entry_id = ? WHERE id = ?`,
-		invNumber, entryID, id,
+		`UPDATE sales_invoices SET number = ?, status = 'sent', journal_entry_id = ?, issued_at = ? WHERE id = ?`,
+		invNumber, entryID, issuedAt, id,
 	); err != nil {
 		return "", fmt.Errorf("update finalised sales invoice: %w", err)
+	}
+	if _, err := freezeDocument(ctx, tx, snap, id, userID); err != nil {
+		return "", err
 	}
 	if err := ledger.WriteAudit(ctx, tx, userID, "sales_invoice_finalised", "sales_invoices", &id, invNumber); err != nil {
 		return "", err
@@ -528,6 +601,10 @@ func MarkSalesInvoicePaidTx(ctx context.Context, tx *sql.Tx, id int64, payDate s
 	if detail.Status != "sent" {
 		return 0, fmt.Errorf("%w: only sent invoices can be marked paid", ErrInvalidStatusTransition)
 	}
+	amount := detail.OutstandingGrossCents()
+	if amount <= 0 {
+		return 0, fmt.Errorf("%w: nothing is outstanding after credit notes", ErrInvalidStatusTransition)
+	}
 
 	acc1910, err := ledger.GetAccountByCode(ctx, tx, "1910")
 	if err != nil {
@@ -546,8 +623,8 @@ func MarkSalesInvoicePaidTx(ctx context.Context, tx *sql.Tx, id int64, payDate s
 		SourceID:    &srcID,
 		CreatedBy:   userID,
 		Lines: []ledger.PostingInput{
-			{AccountID: acc1910.ID, DebitCents: detail.TotalGrossCents, Description: detail.Number},
-			{AccountID: acc1700.ID, CreditCents: detail.TotalGrossCents, Description: detail.Number},
+			{AccountID: acc1910.ID, DebitCents: amount, Description: detail.Number},
+			{AccountID: acc1700.ID, CreditCents: amount, Description: detail.Number},
 		},
 	})
 	if err != nil {
@@ -559,7 +636,7 @@ func MarkSalesInvoicePaidTx(ctx context.Context, tx *sql.Tx, id int64, payDate s
 		ctx,
 		`INSERT INTO payments (kind, invoice_id, date, amount_cents, bank_txn_id, journal_entry_id, created_at)
 		 VALUES ('sales', ?, ?, ?, ?, ?, ?)`,
-		id, strings.TrimSpace(payDate), detail.TotalGrossCents, bankTxnID, entryID, now,
+		id, strings.TrimSpace(payDate), amount, bankTxnID, entryID, now,
 	); err != nil {
 		return 0, fmt.Errorf("insert sales payment: %w", err)
 	}
@@ -573,44 +650,15 @@ func MarkSalesInvoicePaidTx(ctx context.Context, tx *sql.Tx, id int64, payDate s
 	return entryID, nil
 }
 
-// CreditSalesInvoice reverses a sent sales invoice's journal entry and marks status='credited'.
+// CreditSalesInvoice issues a full commercial credit note for the invoice,
+// dated creditDate (empty: today) with the same tax point, and returns the
+// credit note's journal entry ID. See IssueCreditNote for partial credits.
 func CreditSalesInvoice(ctx context.Context, db *sql.DB, id int64, creditDate string, userID *int64, reason string) (int64, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("begin credit sales: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	detail, err := getSalesInvoiceInTx(ctx, tx, id)
+	note, err := IssueCreditNote(ctx, db, id, CreditNoteInput{Date: creditDate, Reason: reason, Scope: CreditScopeFull}, userID)
 	if err != nil {
 		return 0, err
 	}
-	if detail.Status != "sent" || detail.JournalEntryID == nil {
-		return 0, fmt.Errorf("%w: only sent invoices can be credited", ErrInvalidStatusTransition)
-	}
-
-	if strings.TrimSpace(creditDate) == "" {
-		creditDate = detail.Date
-	}
-	if strings.TrimSpace(reason) == "" {
-		reason = fmt.Sprintf("Credit note for invoice %s — %s", detail.Number, detail.CustomerName)
-	}
-
-	revID, err := tax.ReverseManagedEntry(ctx, tx, *detail.JournalEntryID, creditDate, userID, reason, ledger.SourceSalesInvoice)
-	if err != nil {
-		return 0, err
-	}
-
-	if _, err := tx.ExecContext(ctx, `UPDATE sales_invoices SET status = 'credited' WHERE id = ?`, id); err != nil {
-		return 0, fmt.Errorf("mark sales invoice credited: %w", err)
-	}
-	if err := ledger.WriteAudit(ctx, tx, userID, "sales_invoice_credited", "sales_invoices", &id, detail.Number); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit credit sales: %w", err)
-	}
-	return revID, nil
+	return note.JournalEntryID, nil
 }
 
 // GetSalesInvoice loads a sales invoice, its lines, VAT rate breakdown, and optional linked contact.
@@ -620,15 +668,14 @@ func GetSalesInvoice(ctx context.Context, q ledger.Querier, id int64) (SalesInvo
 
 // ListSalesInvoices lists sales invoices ordered newest first, optionally filtered by status.
 func ListSalesInvoices(ctx context.Context, q ledger.Querier, statusFilter string) ([]SalesInvoice, error) {
-	query := `
-		SELECT id, COALESCE(number, ''), contact_id, customer_name, date, due_date, status, notes,
-		       vat_treatment, vat_scope_reason, vat_date, vat_scenario, price_basis,
-		       total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, created_at
-		FROM sales_invoices`
+	query := `SELECT ` + salesInvoiceColumns + ` FROM sales_invoices`
 	var args []any
-	if statusFilter == "draft" || statusFilter == "sent" || statusFilter == "paid" || statusFilter == "credited" {
+	switch statusFilter {
+	case "draft", "sent", "paid", "credited":
 		query += ` WHERE status = ?`
 		args = append(args, statusFilter)
+	case "partially_credited":
+		query += ` WHERE status = 'sent' AND credit_status = 'partial'`
 	}
 	query += ` ORDER BY date DESC, id DESC`
 
@@ -641,24 +688,8 @@ func ListSalesInvoices(ctx context.Context, q ledger.Querier, statusFilter strin
 	var out []SalesInvoice
 	for rows.Next() {
 		var inv SalesInvoice
-		var cid, jeID sql.NullInt64
-		if scanErr := rows.Scan(
-			&inv.ID, &inv.Number, &cid, &inv.CustomerName, &inv.Date, &inv.DueDate, &inv.Status, &inv.Notes,
-			&inv.VATTreatment, &inv.VATScopeReason, &inv.VATDate, &inv.VATScenario, &inv.PriceBasis,
-			&inv.TotalNetCents, &inv.TotalVATCents, &inv.TotalGrossCents, &jeID, &inv.CreatedAt,
-		); scanErr != nil {
+		if scanErr := scanSalesInvoice(rows.Scan, &inv); scanErr != nil {
 			return nil, fmt.Errorf("scan sales invoice: %w", scanErr)
-		}
-		if inv.VATDate == "" {
-			inv.VATDate = inv.Date
-		}
-		if cid.Valid {
-			v := cid.Int64
-			inv.ContactID = &v
-		}
-		if jeID.Valid {
-			v := jeID.Int64
-			inv.JournalEntryID = &v
 		}
 		out = append(out, inv)
 	}
@@ -670,38 +701,17 @@ func ListSalesInvoices(ctx context.Context, q ledger.Querier, statusFilter strin
 
 func getSalesInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (SalesInvoiceDetail, error) {
 	var d SalesInvoiceDetail
-	var cid, jeID sql.NullInt64
-	err := q.QueryRowContext(
-		ctx,
-		`SELECT id, COALESCE(number, ''), contact_id, customer_name, date, due_date, status, notes,
-		        vat_treatment, vat_scope_reason, vat_date, vat_scenario, price_basis,
-		        total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, created_at
-		 FROM sales_invoices WHERE id = ?`,
-		id,
-	).Scan(
-		&d.ID, &d.Number, &cid, &d.CustomerName, &d.Date, &d.DueDate, &d.Status, &d.Notes,
-		&d.VATTreatment, &d.VATScopeReason, &d.VATDate, &d.VATScenario, &d.PriceBasis,
-		&d.TotalNetCents, &d.TotalVATCents, &d.TotalGrossCents, &jeID, &d.CreatedAt,
-	)
+	err := scanSalesInvoice(q.QueryRowContext(ctx, `SELECT `+salesInvoiceColumns+` FROM sales_invoices WHERE id = ?`, id).Scan, &d.SalesInvoice)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return SalesInvoiceDetail{}, ErrSalesInvoiceNotFound
 		}
 		return SalesInvoiceDetail{}, fmt.Errorf("get sales invoice %d: %w", id, err)
 	}
-	if d.VATDate == "" {
-		d.VATDate = d.Date
-	}
-	if cid.Valid {
-		v := cid.Int64
-		d.ContactID = &v
-		if c, cErr := GetContact(ctx, q, v); cErr == nil {
+	if d.ContactID != nil {
+		if c, cErr := GetContact(ctx, q, *d.ContactID); cErr == nil {
 			d.Contact = &c
 		}
-	}
-	if jeID.Valid {
-		v := jeID.Int64
-		d.JournalEntryID = &v
 	}
 
 	rows, err := q.QueryContext(
@@ -772,7 +782,7 @@ func insertSalesLines(ctx context.Context, tx *sql.Tx, invID int64, lines []Sale
 func validateSalesDraft(ctx context.Context, tx *sql.Tx, d SalesInvoiceDetail) error {
 	in := SalesInvoiceInput{
 		ContactID: d.ContactID, CustomerName: d.CustomerName, Date: d.Date, DueDate: d.DueDate,
-		VATDate: d.VATDate, VATTreatment: d.VATScenario, PriceBasis: d.PriceBasis,
+		VATDate: d.VATDate, SupplyDate: d.SupplyDate, VATTreatment: d.VATScenario, PriceBasis: d.PriceBasis,
 		ExpectedGrossCents: &d.TotalGrossCents, ExpectedVATCents: &d.TotalVATCents,
 	}
 	for _, l := range d.Lines {
@@ -857,6 +867,10 @@ func prepareSalesInvoice(ctx context.Context, tx *sql.Tx, in SalesInvoiceInput) 
 	in.Notes = strings.TrimSpace(in.Notes)
 	in.VATTreatment = strings.TrimSpace(in.VATTreatment)
 	in.ExemptGrounds = strings.TrimSpace(in.ExemptGrounds)
+	in.SupplyDate = strings.TrimSpace(in.SupplyDate)
+	if in.SupplyDate != "" && !validDate(in.SupplyDate) {
+		return fail(fmt.Errorf("%w: invalid supply date", ErrInvalidSalesInvoice))
+	}
 	if in.VATTreatment == "" {
 		in.VATTreatment = tax.TreatmentDomestic
 	}

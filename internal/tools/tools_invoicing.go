@@ -55,7 +55,7 @@ const dateProperty = `{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"}`
 var (
 	invoiceLineProperties = `"description":{"type":"string","minLength":1,"maxLength":300},"qty_milli":{"type":"integer","minimum":1},"unit_price_cents":{"type":"integer","minimum":1},"vat_rate_bp":{"type":"integer","enum":` + rateEnumJSON() + `}`
 	expectedTotals        = `,"price_basis":{"type":"string","enum":["net","gross"]},"vat_date":` + dateProperty + `,"expected_total_gross_cents":{"type":"integer","minimum":0},"expected_total_vat_cents":{"type":"integer","minimum":0}`
-	salesFields           = `"contact_id":{"type":"integer","minimum":1},"customer_name":{"type":"string","minLength":1,"maxLength":200},"date":` + dateProperty + `,"due_date":` + dateProperty + `,"vat_treatment":{"type":"string","enum":` + enumJSON(tax.SalesTreatments(), tax.UnsupportedTreatments(), legacyTreatments) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `},"notes":{"type":"string","maxLength":1000}` + expectedTotals + `,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["description","unit_price_cents","vat_rate_bp"],"properties":{` + invoiceLineProperties + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(false), tax.UnsupportedTreatments()) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `}}}}`
+	salesFields           = `"contact_id":{"type":"integer","minimum":1},"customer_name":{"type":"string","minLength":1,"maxLength":200},"date":` + dateProperty + `,"due_date":` + dateProperty + `,"supply_date":` + dateProperty + `,"vat_treatment":{"type":"string","enum":` + enumJSON(tax.SalesTreatments(), tax.UnsupportedTreatments(), legacyTreatments) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `},"notes":{"type":"string","maxLength":1000}` + expectedTotals + `,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["description","unit_price_cents","vat_rate_bp"],"properties":{` + invoiceLineProperties + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(false), tax.UnsupportedTreatments()) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `}}}}`
 	purchaseVATFields     = `,"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.PurchaseExemptGrounds()) + `},"deductible_pct_bp":{"type":"integer","minimum":0,"maximum":10000}`
 	purchaseFields        = `"contact_id":{"type":"integer","minimum":1},"supplier_name":{"type":"string","minLength":1,"maxLength":200},"invoice_ref":{"type":"string","maxLength":100},"date":` + dateProperty + `,"due_date":` + dateProperty + `,"vat_treatment":{"type":"string","enum":` + enumJSON(tax.PurchaseTreatments(), tax.UnsupportedTreatments(), legacyTreatments) + `}` + purchaseVATFields + expectedTotals +
 		`,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["description","unit_price_cents","vat_rate_bp"],"properties":{` + invoiceLineProperties + `,` + accountChoice + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(true), tax.UnsupportedTreatments()) + `}` + purchaseVATFields + `}}}`
@@ -90,6 +90,7 @@ type invoiceArgs struct {
 	DueDate       string            `json:"due_date"`
 	VATTreatment  string            `json:"vat_treatment"`
 	VATDate       string            `json:"vat_date"`
+	SupplyDate    string            `json:"supply_date"`
 	PriceBasis    string            `json:"price_basis"`
 	ExemptGrounds string            `json:"exempt_grounds"`
 	DeductiblePct *int              `json:"deductible_pct_bp"`
@@ -99,8 +100,11 @@ type invoiceArgs struct {
 	Lines         []invoiceLineArgs `json:"lines"`
 }
 
+// salesData describes an invoice. status is the lifecycle (sent = issued);
+// delivered is separate and only true after a recorded delivery.
 func salesData(i invoicing.SalesInvoice, lang string) map[string]any {
-	return map[string]any{"id": i.ID, "number": i.Number, "contact_id": i.ContactID, "customer_name": i.CustomerName, "date": i.Date, "due_date": i.DueDate, "status": i.Status, "notes": i.Notes, "vat_treatment": i.VATTreatment, "vat_scenario": i.VATScenario, "vat_date": i.VATDate, "price_basis": i.PriceBasis, "vat_scope_reason": i.VATScopeReason, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "total_gross_eur": money.FormatEUR(i.TotalGrossCents, lang), "journal_entry_id": i.JournalEntryID, "created_at": i.CreatedAt}
+	return map[string]any{"id": i.ID, "number": i.Number, "contact_id": i.ContactID, "customer_name": i.CustomerName, "date": i.Date, "due_date": i.DueDate, "status": i.Status, "display_status": i.DisplayStatus(), "notes": i.Notes, "vat_treatment": i.VATTreatment, "vat_scenario": i.VATScenario, "vat_date": i.VATDate, "supply_date": i.SupplyDate, "price_basis": i.PriceBasis, "vat_scope_reason": i.VATScopeReason, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "total_gross_eur": money.FormatEUR(i.TotalGrossCents, lang), "journal_entry_id": i.JournalEntryID, "created_at": i.CreatedAt,
+		"issued": i.Issued(), "issued_at": i.IssuedAt, "delivered": i.Delivered(), "credit_status": i.CreditStatus, "credited_gross_cents": i.CreditedGrossCents, "outstanding_gross_cents": i.OutstandingGrossCents()}
 }
 
 func purchaseData(i invoicing.PurchaseInvoice) map[string]any {
@@ -149,13 +153,16 @@ func voucherData(v files.Voucher) map[string]any {
 
 func (r *Registry) registerInvoicing() {
 	tools := []Tool{
-		{Name: "sales_invoices_list", Description: "List sales invoices", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["all","draft","sent","paid","credited"]}}}`), Handler: listSales},
+		{Name: "sales_invoices_list", Description: "List sales invoices", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["all","draft","sent","paid","credited","partially_credited"]}}}`), Handler: listSales},
 		{Name: "sales_invoice_get", Description: "Get a sales invoice", InputSchema: idSchema(), Handler: getSales},
 		{Name: "sales_invoice_create_draft", Description: "Create a sales invoice draft", Mode: ModeWrite, DirtyKeys: []string{"sales", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["customer_name","date","due_date","vat_treatment","lines"],"properties":{` + salesFields + `}}`), Handler: saveSales(false)},
 		{Name: "sales_invoice_update_draft", Description: "Update a sales invoice draft", Mode: ModeWrite, DirtyKeys: []string{"sales"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["invoice_id","customer_name","date","due_date","vat_treatment","lines"],"properties":{` + invoiceIDProperty + `,` + salesFields + `}}`), Handler: saveSales(true)},
 		{Name: "sales_invoice_finalise", Description: "Finalise a sales invoice", Mode: ModeWrite, DirtyKeys: []string{"sales", "journal", "vat", "dashboard", "deadlines"}, InputSchema: idSchema(), Handler: invoiceAction("sales", "finalise")},
 		{Name: "sales_invoice_mark_paid", Description: "Mark a sales invoice paid", Mode: ModeWrite, DirtyKeys: []string{"sales", "journal", "bank", "dashboard"}, InputSchema: actionSchema("pay_date", false), Handler: invoiceAction("sales", "pay_date")},
-		{Name: "sales_invoice_credit", Description: "Credit a sales invoice", Mode: ModeDestructive, DirtyKeys: []string{"sales", "journal", "vat", "dashboard"}, InputSchema: actionSchema("credit_date", true), Handler: invoiceAction("sales", "credit_date")},
+		{Name: "sales_invoice_credit", Description: "Issue a numbered credit note (full or partial) against a sales invoice", Mode: ModeDestructive, DirtyKeys: []string{"sales", "journal", "vat", "dashboard"}, InputSchema: creditSchema(), Handler: creditSales},
+		{Name: "sales_credit_notes_list", Description: "List sales credit notes", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"invoice_id":{"type":"integer","minimum":1}}}`), Handler: listCreditNotes},
+		{Name: "sales_credit_note_get", Description: "Get a sales credit note", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["credit_note_id"],"properties":{"credit_note_id":{"type":"integer","minimum":1}}}`), Handler: getCreditNote},
+		{Name: "sales_document_record_delivery", Description: "Record delivery of an issued sales invoice or credit note", Mode: ModeWrite, DirtyKeys: []string{"sales"}, InputSchema: deliverySchema(), Handler: recordDelivery},
 		{Name: "purchase_invoices_list", Description: "List purchase invoices", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["all","unpaid","paid","reversed","missing_receipt"]}}}`), Handler: listPurchases},
 		{Name: "purchase_invoice_get", Description: "Get a purchase invoice", InputSchema: idSchema(), Handler: getPurchase},
 		{Name: "purchase_invoice_create", Description: "Create a purchase invoice", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "vat", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["supplier_name","date","due_date","vat_treatment","lines"],"properties":{` + purchaseFields + `}}`), Handler: createPurchase},
@@ -215,6 +222,9 @@ func getSales(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResu
 	}
 	data := salesDetailData(d, cc.Lang)
 	data["tax_events"] = taxEventsData(events)
+	if err = addIssuanceData(ctx, cc, data, d); err != nil {
+		return domainError(err)
+	}
 	return ToolResult{Data: data, Summary: "Read sales invoice", Link: fmt.Sprintf("/sales/%d", a.ID)}
 }
 
@@ -225,7 +235,7 @@ func saveSales(update bool) func(context.Context, CallContext, json.RawMessage) 
 			return toolError("invalid_arguments", err.Error())
 		}
 		in := invoicing.SalesInvoiceInput{ContactID: a.ContactID, CustomerName: a.CustomerName, Date: a.Date, DueDate: a.DueDate, VATTreatment: a.VATTreatment, Notes: a.Notes,
-			VATDate: a.VATDate, PriceBasis: a.PriceBasis, ExemptGrounds: a.ExemptGrounds, ExpectedGrossCents: a.ExpectedGross, ExpectedVATCents: a.ExpectedVAT}
+			VATDate: a.VATDate, SupplyDate: a.SupplyDate, PriceBasis: a.PriceBasis, ExemptGrounds: a.ExemptGrounds, ExpectedGrossCents: a.ExpectedGross, ExpectedVATCents: a.ExpectedVAT}
 		for _, l := range a.Lines {
 			in.Lines = append(in.Lines, invoicing.SalesLineInput{Description: l.Description, QtyMilli: l.quantity(), UnitPriceCents: l.UnitPriceCents, VATRateBP: l.VATRateBP, VATCode: l.VATCode, ExemptGrounds: l.ExemptGrounds})
 		}
@@ -341,7 +351,6 @@ func invoiceAction(kind, action string) func(context.Context, CallContext, json.
 		var a struct {
 			ID          int64  `json:"invoice_id"`
 			PayDate     string `json:"pay_date"`
-			CreditDate  string `json:"credit_date"`
 			ReverseDate string `json:"reverse_date"`
 			Reason      string `json:"reason"`
 		}
@@ -366,17 +375,20 @@ func invoiceAction(kind, action string) func(context.Context, CallContext, json.
 						return domainError(evErr)
 					}
 					data["tax_events"] = taxEventsData(events)
+					doc, docErr := invoicing.GetIssuedDocument(ctx, cc.DB, invoicing.DocTypeSalesInvoice, a.ID)
+					if docErr != nil {
+						return domainError(docErr)
+					}
+					data["issued_document"] = issuedDocumentData(doc, link)
+					data["delivered"] = false
 					if _, syncErr := tax.SyncDeadlines(ctx, cc.DB, time.Now().UTC()); syncErr != nil {
 						return toolError("deadline_sync_failed", fmt.Sprintf("Invoice %s was finalised, but deadline synchronization failed: %v", number, syncErr))
 					}
 				}
 			}
-		case kind == "sales" && action == "pay_date":
+		case kind == "sales":
 			entry, err = invoicing.MarkSalesInvoicePaid(ctx, cc.DB, a.ID, a.PayDate, &cc.User.ID)
 			data["journal_entry_id"] = entry
-		case kind == "sales":
-			entry, err = invoicing.CreditSalesInvoice(ctx, cc.DB, a.ID, a.CreditDate, &cc.User.ID, a.Reason)
-			data["reversal_entry_id"] = entry
 		case action == "pay_date":
 			entry, err = invoicing.MarkPurchasePaid(ctx, cc.DB, a.ID, a.PayDate, &cc.User.ID)
 			data["journal_entry_id"] = entry

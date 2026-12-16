@@ -23,8 +23,8 @@ func setupCompanyDB(t *testing.T, vatRegistered bool) *sql.DB {
 		vr = 1
 	}
 	_, err = sqlDB.Exec(
-		`INSERT INTO company (id, name, business_id, vat_number, vat_registered, vat_period, fy_start_month, created_at, onboarded_at)
-		 VALUES (1, 'Test Oy', '1234567-8', 'FI12345678', ?, 'quarterly', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO company (id, name, business_id, vat_number, vat_registered, vat_period, fy_start_month, address, created_at, onboarded_at)
+		 VALUES (1, 'Test Oy', '1234567-1', 'FI12345671', ?, 'quarterly', 1, 'Testikatu 1, 00100 Helsinki', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 		vr,
 	)
 	if err != nil {
@@ -114,8 +114,9 @@ func TestSalesInvoiceLifecycleNumberingAndTreatments(t *testing.T) {
 	custID, err := CreateContact(ctx, sqlDB, ContactInput{
 		Type:       "customer",
 		Name:       "Asiakas Oy",
-		BusinessID: "2345678-9",
-		VATNumber:  "FI23456789",
+		BusinessID: "2345678-0",
+		VATNumber:  "FI23456780",
+		Address:    "Asiakaskatu 2, 00200 Helsinki",
 	}, nil)
 	if err != nil {
 		t.Fatalf("CreateContact: %v", err)
@@ -124,6 +125,7 @@ func TestSalesInvoiceLifecycleNumberingAndTreatments(t *testing.T) {
 		Type:      "customer",
 		Name:      "EU Client GmbH",
 		VATNumber: "DE123456789",
+		Address:   "Hauptstrasse 1, 10115 Berlin",
 	}, nil)
 	if err != nil {
 		t.Fatalf("CreateContact EU: %v", err)

@@ -2,8 +2,10 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -29,8 +31,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 15 {
-		t.Fatalf("schema_migrations count = %d, want 15", migCount)
+	if migCount != 16 {
+		t.Fatalf("schema_migrations count = %d, want 16", migCount)
 	}
 
 	var accCount int
@@ -111,6 +113,70 @@ func TestTaxFactsMigrationPreservesPostedAmountsWithoutBackfill(t *testing.T) {
 	s, err := vat.ComputeReturn(t.Context(), database, vat.Period{Code: "2025-12"}, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	if err != nil || s.LegacyDocuments != 2 || s.TotalOutputVATCents != 1400 || s.TotalInputVATCents != 510 || s.NetPayableCents != 890 {
 		t.Fatalf("migrated return: %+v, %v", s, err)
+	}
+}
+
+func TestIssuanceMigrationBackfillsWithoutInventingSnapshots(t *testing.T) {
+	database := databaseBeforeMigration(t, "0015_issuance_credits.sql")
+	if _, err := database.Exec(`INSERT INTO company (id,name,business_id,vat_registered,vat_period,fy_start_month,created_at)
+		VALUES (1,'Existing Oy','1234567-1',1,'monthly',1,'2024-01-01');
+		INSERT INTO sales_invoices (id,number,date,due_date,status,total_net_cents,total_vat_cents,total_gross_cents,created_at) VALUES
+			(1,NULL,'2025-12-05','2025-12-19','draft',100,0,100,'2025-12-05'),
+			(2,'2025-0001','2025-12-05','2025-12-19','sent',100,0,100,'2025-12-05'),
+			(3,'2025-0002','2025-12-06','2025-12-20','credited',100,0,100,'2025-12-06');
+		INSERT INTO sales_invoice_lines (invoice_id,description,qty_milli,unit_price_cents,vat_rate_bp,net_cents,vat_cents,gross_cents) VALUES
+			(1,'Draft',1000,100,0,100,0,100),(2,'Sent',1000,100,0,100,0,100);
+		INSERT INTO audit_log (at,action,entity,entity_id,detail) VALUES ('2025-12-05T10:00:00Z','sales_invoice_finalised','sales_invoices',2,'2025-0001')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := database.Query(`SELECT id, COALESCE(issued_at, ''), credit_status, supply_date FROM sales_invoices ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var id int
+		var issued, credit, supply string
+		if scanErr := rows.Scan(&id, &issued, &credit, &supply); scanErr != nil {
+			t.Fatal(scanErr)
+		}
+		got = append(got, fmt.Sprintf("%d|%s|%s|%s", id, issued, credit, supply))
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"1||none|", "2|2025-12-05T10:00:00Z|none|", "3||full|"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("backfill = %v, want %v", got, want)
+	}
+	var docs int
+	if err = database.QueryRow(`SELECT COUNT(*) FROM issued_documents`).Scan(&docs); err != nil || docs != 0 {
+		t.Fatalf("legacy invoices got invented snapshots: %d %v", docs, err)
+	}
+	// Issued rows are immutable apart from lifecycle and credit status; drafts stay editable.
+	for _, stmt := range []string{
+		`UPDATE sales_invoices SET customer_name = 'Changed' WHERE id = 2`,
+		`UPDATE sales_invoices SET status = 'draft' WHERE id = 2`,
+		`UPDATE sales_invoice_lines SET description = 'Changed' WHERE invoice_id = 2`,
+		`INSERT INTO sales_invoice_lines (invoice_id,description,qty_milli,unit_price_cents,vat_rate_bp,net_cents,vat_cents,gross_cents) VALUES (2,'Extra',1000,1,0,1,0,1)`,
+		`DELETE FROM sales_invoices WHERE id = 3`,
+	} {
+		if _, execErr := database.Exec(stmt); execErr == nil || !strings.Contains(execErr.Error(), "immutable") {
+			t.Errorf("%s: %v", stmt, execErr)
+		}
+	}
+	for _, stmt := range []string{
+		`UPDATE sales_invoices SET status = 'paid' WHERE id = 2`,
+		`UPDATE sales_invoices SET credit_status = 'partial' WHERE id = 2`,
+		`UPDATE sales_invoices SET customer_name = 'Changed' WHERE id = 1`,
+		`UPDATE sales_invoice_lines SET description = 'Changed' WHERE invoice_id = 1`,
+	} {
+		if _, execErr := database.Exec(stmt); execErr != nil {
+			t.Errorf("%s: %v", stmt, execErr)
+		}
 	}
 }
 

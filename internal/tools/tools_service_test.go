@@ -17,7 +17,7 @@ func TestAppendixARegistry(t *testing.T) {
 	names := strings.Fields(`context_get company_get company_update accounts_list account_create account_archive
 	contacts_list contact_get contact_create contact_update sales_invoices_list sales_invoice_get
 	sales_invoice_create_draft sales_invoice_update_draft sales_invoice_finalise sales_invoice_mark_paid
-	sales_invoice_credit purchase_invoices_list purchase_invoice_get purchase_invoice_create
+	sales_invoice_credit sales_credit_notes_list sales_credit_note_get sales_document_record_delivery purchase_invoices_list purchase_invoice_get purchase_invoice_create
 	purchase_invoice_attach_voucher purchase_invoice_mark_paid purchase_invoice_reverse journal_entries_list
 	journal_entry_get journal_entry_create journal_entry_reverse journal_entry_attach_voucher journal_vat_classify bank_status_get
 	bank_import_preview bank_import_commit bank_transactions_list bank_transaction_match_invoice
@@ -28,7 +28,7 @@ func TestAppendixARegistry(t *testing.T) {
 	yearend_statements_pack_get deadlines_list deadline_set_status period_locks_list docs_search docs_read
 	glossary_get audit_log_list memory_read memory_update web_search web_scrape page_context_refresh`)
 	r := NewRegistry()
-	if len(names) != 68 || len(r.tools) != len(names) {
+	if len(names) != 71 || len(r.tools) != len(names) {
 		t.Fatalf("registered tools: expected %d, registered %d", len(names), len(r.tools))
 	}
 	for _, name := range names {
@@ -45,7 +45,7 @@ func TestServiceTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
-	if _, execErr := database.Exec(`INSERT INTO company (id, name, business_id, vat_registered, vat_period, fy_start_month, created_at) VALUES (1, 'Test Oy', '1234567-8', 1, 'monthly', 1, '2026-01-01')`); execErr != nil {
+	if _, execErr := database.Exec(`INSERT INTO company (id, name, business_id, vat_number, address, vat_registered, vat_period, fy_start_month, created_at) VALUES (1, 'Test Oy', '1234567-1', 'FI12345671', 'Testikatu 1, 00100 Helsinki', 1, 'monthly', 1, '2026-01-01')`); execErr != nil {
 		t.Fatal(execErr)
 	}
 	id, err := auth.CreateUser(ctx, database, "service@example.com", "Service", "sufficiently long password", "admin")
@@ -123,8 +123,8 @@ func TestServiceTools(t *testing.T) {
 		t.Fatalf("company admin: %+v", got)
 	}
 	cc.User.Role, cc.Confirmed = "admin", false
-	ok("company_update", `{"name":"Edited Oy","business_id":"1234567-8","vat_period":"monthly"}`, "company_updated", []string{"settings", "dashboard", "deadlines", "vat"})
-	update := `{"name":"Updated Oy","business_id":"1234567-8","vat_period":"quarterly"}`
+	ok("company_update", `{"name":"Edited Oy","business_id":"1234567-1","vat_period":"monthly"}`, "company_updated", []string{"settings", "dashboard", "deadlines", "vat"})
+	update := `{"name":"Updated Oy","business_id":"1234567-1","vat_period":"quarterly"}`
 	if got := call("company_update", update); got.ConfirmRequired == nil {
 		t.Fatalf("company confirmation: %+v", got)
 	}
@@ -250,7 +250,7 @@ func TestServiceTools(t *testing.T) {
 		t.Fatalf("page_context_refresh return shape: %+v", pageContext)
 	}
 	cc.Actor.Source = "mcp"
-	failedSync := call("company_update", `{"name":"Saved despite sync error","business_id":"1234567-8"}`)
+	failedSync := call("company_update", `{"name":"Saved despite sync error","business_id":"1234567-1"}`)
 	if !failedSync.IsError || !strings.Contains(failedSync.Summary, "company updated") || !reflect.DeepEqual(failedSync.DirtyKeys, []string{"settings", "dashboard", "deadlines", "vat"}) {
 		t.Fatalf("company partial failure: %+v", failedSync)
 	}

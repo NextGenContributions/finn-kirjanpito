@@ -40,9 +40,10 @@ func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 		"admin_password":         {"correct-horse-battery-staple"},
 		"admin_password_confirm": {"correct-horse-battery-staple"},
 		"company_name":           {"Esimerkki Oy"},
-		"business_id":            {"2345678-9"},
+		"business_id":            {"2345678-0"},
 		"vat_registered":         {"1"},
-		"vat_number":             {"FI23456789"},
+		"vat_number":             {"FI23456780"},
+		"address":                {"Esimerkkikatu 1, 00100 Helsinki"},
 		"vat_period":             {"quarterly"},
 		"fy_start_month":         {"1"},
 		"bank_name":              {"OP Yritystili"},
@@ -103,6 +104,7 @@ func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 		"name":        {"Berlin GmbH"},
 		"business_id": {"DE123456789"},
 		"vat_number":  {"DE123456789"},
+		"address":     {"Unter den Linden 1, 10117 Berlin, Germany"},
 	})
 	if err != nil {
 		t.Fatalf("POST /contacts EU customer: %v", err)
@@ -238,7 +240,7 @@ func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 	resp, err = adminClient.PostForm(ts.URL+"/settings/company", url.Values{
 		"csrf_token":     {csrf},
 		"company_name":   {"Esimerkki Oy"},
-		"business_id":    {"2345678-9"},
+		"business_id":    {"2345678-0"},
 		"vat_period":     {"annual"},
 		"fy_start_month": {"1"},
 		"bank_name":      {"OP Yritystili"},

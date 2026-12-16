@@ -171,6 +171,28 @@ func domainError(err error) ToolResult {
 	}
 	result := toolError("domain_error", err.Error())
 	switch {
+	case errors.Is(err, invoicing.ErrIssueValidation):
+		result.ErrorCode, result.ErrorHint = "issue_validation_failed", issueValidationHint(err)
+	case errors.Is(err, invoicing.ErrReplacementReturnRequired):
+		result.ErrorCode, result.ErrorHint = "replacement_return_required", "The original invoice's VAT period is filed. A commercial credit (return, discount, cancellation) can be issued with purpose=commercial dated in an open period; correcting an erroneous filed original needs a replacement VAT return (an admin reopens the filed return with a reason) and is never moved silently."
+	case errors.Is(err, invoicing.ErrCreditDateLocked):
+		result.ErrorCode, result.ErrorHint = "credit_date_locked", "Date the credit note (credit_date and vat_date) in an open period. A commercial credit is reported in its own period and leaves the original invoice and its filed return untouched."
+	case errors.Is(err, invoicing.ErrCreditExceedsRemaining):
+		result.ErrorCode, result.ErrorHint = "credit_exceeds_remaining", "Read creditable_lines with sales_invoice_get and credit at most the remaining quantity or gross per line."
+	case errors.Is(err, invoicing.ErrCreditStale):
+		result.ErrorCode, result.ErrorHint = "credit_stale", "The invoice was credited meanwhile. Re-read remaining_creditable_gross_cents with sales_invoice_get and retry only if another credit is really intended."
+	case errors.Is(err, invoicing.ErrNothingToCredit):
+		result.ErrorCode, result.ErrorHint = "nothing_to_credit", "Nothing remains creditable on this invoice."
+	case errors.Is(err, invoicing.ErrCreditReasonRequired):
+		result.ErrorCode, result.ErrorHint = "reason_required", "Give the reason for the credit; it is printed on the credit note."
+	case errors.Is(err, invoicing.ErrPartialCreditLegacy):
+		result.ErrorCode, result.ErrorHint = "partial_credit_legacy", "This invoice predates line tax facts; credit it in full (scope=full)."
+	case errors.Is(err, invoicing.ErrInvalidCreditNote):
+		result.ErrorCode, result.ErrorHint = "invalid_credit_note", "Use scope=full without lines, or scope=partial with lines giving either qty_milli or gross_cents per invoice_line_id; date the credit on or after the invoice."
+	case errors.Is(err, invoicing.ErrInvalidDelivery):
+		result.ErrorCode, result.ErrorHint = "invalid_delivery", "Record delivery of an issued document with a supported method, dated on or after the document date."
+	case errors.Is(err, invoicing.ErrCreditNoteNotFound), errors.Is(err, invoicing.ErrNoIssuedDocument):
+		result.ErrorCode = "not_found"
 	case errors.Is(err, ledger.ErrUnbalanced):
 		result.ErrorCode, result.ErrorHint = "unbalanced_entry", "Ensure debits equal credits and both totals are positive."
 	case errors.Is(err, ledger.ErrPeriodLocked):

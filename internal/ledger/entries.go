@@ -306,7 +306,7 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 		}
 	}
 	for _, ev := range input.TaxEvents {
-		if err := insertTaxEvent(ctx, tx, entryID, ev, nil); err != nil {
+		if err := insertTaxEvent(ctx, tx, entryID, ev, ev.Adjusts); err != nil {
 			return 0, err
 		}
 	}

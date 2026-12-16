@@ -42,7 +42,7 @@ func seedQ2(t *testing.T, sqlDB *sql.DB) {
 	t.Helper()
 	ctx := context.Background()
 	issue := func(date string, lines ...invoicing.SalesLineInput) int64 {
-		id, err := invoicing.CreateSalesDraft(ctx, sqlDB, invoicing.SalesInvoiceInput{CustomerName: "Asiakas Oy", Date: date, DueDate: "2026-06-30", Lines: lines}, nil)
+		id, err := invoicing.CreateSalesDraft(ctx, sqlDB, invoicing.SalesInvoiceInput{ContactID: &testCustomerID, CustomerName: "Asiakas Oy", Date: date, DueDate: "2026-06-30", Lines: lines}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,7 +55,7 @@ func seedQ2(t *testing.T, sqlDB *sql.DB) {
 		invoicing.SalesLineInput{Description: "Dev", QtyMilli: 1000, UnitPriceCents: 1000_00, VATRateBP: 2550},
 		invoicing.SalesLineInput{Description: "Book", QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 1350})
 	credited := issue("2026-04-20", invoicing.SalesLineInput{Description: "Magazine", QtyMilli: 1000, UnitPriceCents: 50_00, VATRateBP: 1000})
-	if _, err := invoicing.CreditSalesInvoice(ctx, sqlDB, credited, "2026-05-05", nil, ""); err != nil {
+	if _, err := invoicing.CreditSalesInvoice(ctx, sqlDB, credited, "2026-05-05", nil, "Cancelled"); err != nil {
 		t.Fatal(err)
 	}
 	exp := mustAccount(t, sqlDB, "6100")
@@ -137,6 +137,8 @@ func TestLegacyDocumentsWithoutEventsKeepTotals(t *testing.T) {
 	// Strip the P0.3 facts so the rows look like documents booked before migration 0013.
 	for _, stmt := range []string{
 		`DROP TRIGGER tax_events_no_delete`,
+		`DROP TRIGGER sales_invoices_issued_immutable`,
+		`DROP TRIGGER sales_invoice_lines_issued_no_update`,
 		`DELETE FROM tax_events`,
 		`UPDATE sales_invoices SET vat_scenario = '', vat_date = ''`,
 		`UPDATE sales_invoice_lines SET vat_code = ''`,

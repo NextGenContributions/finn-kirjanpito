@@ -15,6 +15,9 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
+// testCustomerID is the customer contact (with an address) seeded by setupVATDB.
+var testCustomerID int64 = 1
+
 func setupVATDB(t *testing.T, periodKind string) *sql.DB {
 	t.Helper()
 	sqlDB, err := db.Open(t.TempDir())
@@ -23,12 +26,15 @@ func setupVATDB(t *testing.T, periodKind string) *sql.DB {
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	_, err = sqlDB.Exec(
-		`INSERT INTO company (id, name, business_id, vat_number, vat_registered, vat_period, fy_start_month, created_at, onboarded_at)
-		 VALUES (1, 'Test Oy', '1234567-8', 'FI12345678', 1, ?, 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO company (id, name, business_id, vat_number, vat_registered, vat_period, fy_start_month, address, created_at, onboarded_at)
+		 VALUES (1, 'Test Oy', '1234567-1', 'FI12345671', 1, ?, 1, 'Testikatu 1, 00100 Helsinki', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 		periodKind,
 	)
 	if err != nil {
 		t.Fatalf("insert company: %v", err)
+	}
+	if _, err = sqlDB.Exec(`INSERT INTO contacts (id, type, name, address, created_at) VALUES (1, 'customer', 'Asiakas Oy', 'Asiakaskatu 2, 00200 Helsinki', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatalf("insert customer: %v", err)
 	}
 	return sqlDB
 }
@@ -56,6 +62,7 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 	// Q2 2026: domestic sales 1000 € (25.5%), domestic sales 100 € (13.5%), EU B2B 500 € (0%),
 	// domestic purchase 200 € (25.5%), reverse charge SaaS 100 € (25.5% self-assessed).
 	s1, err := invoicing.CreateSalesDraft(ctx, sqlDB, invoicing.SalesInvoiceInput{
+		ContactID:    &testCustomerID,
 		CustomerName: "Kotimainen Oy",
 		Date:         "2026-04-10",
 		DueDate:      "2026-04-24",
@@ -76,6 +83,7 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 		Type:      "customer",
 		Name:      "Berlin GmbH",
 		VATNumber: "DE123456789",
+		Address:   "Hauptstrasse 1, 10115 Berlin",
 	}, nil)
 	if err != nil {
 		t.Fatalf("CreateContact EU: %v", err)

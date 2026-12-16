@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"html/template"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -22,6 +23,7 @@ import (
 type salesListView struct {
 	baseView
 	Invoices     []invoicing.SalesInvoice
+	CreditNotes  []invoicing.CreditNote
 	StatusFilter string
 	Today        string
 }
@@ -45,6 +47,7 @@ type salesFormView struct {
 	CustomerName  string
 	Date          string
 	VATDate       string
+	SupplyDate    string
 	DueDate       string
 	VATTreatment  string
 	PriceBasis    string
@@ -71,6 +74,29 @@ type salesDetailView struct {
 	Customers []invoicing.Contact
 	Today     string
 	DraftForm salesFormView
+	// IssuedDoc is the frozen copy; nil for drafts and invoices issued before snapshots.
+	IssuedDoc       *invoicing.IssuedDocument
+	Deliveries      []invoicing.Delivery
+	DeliveryMethods []string
+	CreditNotes     []invoicing.CreditNote
+	Creditable      []invoicing.CreditableLine
+	RemainingGross  int64
+	// IssueErrors lists translated fields that block issuing or crediting.
+	IssueErrors []string
+}
+
+// CanCredit reports whether the credit form applies.
+func (v salesDetailView) CanCredit() bool {
+	return v.Invoice.Status == "sent" && v.Invoice.JournalEntryID != nil && v.RemainingGross > 0
+}
+
+// documentPrintView renders an issued document (or a marked preview) inside the app shell.
+type documentPrintView struct {
+	baseView
+	BackLink     string
+	DocumentLink string
+	Sheet        template.HTML
+	Doc          *invoicing.IssuedDocument
 }
 
 func (s *Server) handleSalesList(w http.ResponseWriter, r *http.Request) {
@@ -81,9 +107,16 @@ func (s *Server) handleSalesList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
 		return
 	}
+	notes, err := invoicing.ListCreditNotes(r.Context(), s.db, 0)
+	if err != nil {
+		slog.Error("list credit notes", "error", err)
+		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+		return
+	}
 	s.render(w, r, http.StatusOK, "sales_list.html", salesListView{
 		baseView:     s.newBaseView(r, "sales.title", "sales"),
 		Invoices:     invs,
+		CreditNotes:  notes,
 		StatusFilter: statusFilter,
 		Today:        todayISO(),
 	})
@@ -99,7 +132,8 @@ func (s *Server) handleSalesCSV(w http.ResponseWriter, r *http.Request) {
 	}
 	var buf bytes.Buffer
 	cw := csv.NewWriter(&buf)
-	_ = cw.Write([]string{"number", "date", "due_date", "customer", "vat_treatment", "status", "net_eur", "vat_eur", "gross_eur"})
+	_ = cw.Write([]string{"number", "date", "due_date", "customer", "vat_treatment", "status", "net_eur", "vat_eur", "gross_eur",
+		"supply_date", "tax_point", "issued_at", "delivered", "credit_status", "credited_gross_eur", "outstanding_gross_eur"})
 	for _, inv := range invs {
 		num := inv.Number
 		if num == "" {
@@ -111,6 +145,8 @@ func (s *Server) handleSalesCSV(w http.ResponseWriter, r *http.Request) {
 			money.FormatAmount(inv.TotalNetCents, lang),
 			money.FormatAmount(inv.TotalVATCents, lang),
 			money.FormatAmount(inv.TotalGrossCents, lang),
+			inv.SupplyDate, inv.VATDate, inv.IssuedAt, strconv.FormatBool(inv.Delivered()), csvsafe.Cell(inv.CreditStatus),
+			money.FormatAmount(inv.CreditedGrossCents, lang), money.FormatAmount(inv.OutstandingGrossCents(), lang),
 		})
 	}
 	cw.Flush()
@@ -197,6 +233,10 @@ func (s *Server) handleSalesFinalise(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		errKey := "sales.err_transition"
+		if errors.Is(err, invoicing.ErrIssueValidation) {
+			s.renderSalesDetailIssue(w, r, id, "sales.err_issue_validation", err)
+			return
+		}
 		if k := taxErrKey(err); k != "" {
 			errKey = k
 		} else if k := lockErrKey(err); k != "" {
@@ -214,32 +254,65 @@ func (s *Server) handleSalesFinalise(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, fmt.Sprintf("/sales/%d", id), http.StatusSeeOther)
 }
 
+// handleSalesPrint shows an issued invoice exactly as frozen at issue, from
+// the stored copy. Drafts, and invoices issued before snapshots existed, show
+// a preview built from current records under a visible banner.
 func (s *Server) handleSalesPrint(w http.ResponseWriter, r *http.Request) {
 	id, err := parsePathID(r, "id")
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	inv, err := invoicing.GetSalesInvoice(r.Context(), s.db, id)
+	lang := i18n.DetectLang(r)
+	view := documentPrintView{baseView: s.newBaseView(r, "sales.print_title", "sales"), BackLink: fmt.Sprintf("/sales/%d", id)}
+	doc, err := invoicing.GetIssuedDocument(r.Context(), s.db, invoicing.DocTypeSalesInvoice, id)
+	switch {
+	case err == nil:
+		view.Doc, view.DocumentLink = &doc, fmt.Sprintf("/sales/%d/document", id)
+		// The stored copy was produced by html/template from the frozen snapshot.
+		view.Sheet = template.HTML(doc.Body())
+	case errors.Is(err, invoicing.ErrNoIssuedDocument):
+		snap, snapErr := invoicing.PreviewInvoiceSnapshot(r.Context(), s.db, id)
+		if errors.Is(snapErr, invoicing.ErrSalesInvoiceNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		if snapErr == nil {
+			view.Sheet, snapErr = invoicing.RenderDocumentBody(snap)
+		}
+		if snapErr != nil {
+			slog.Error("preview sales invoice", "error", snapErr)
+			http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+			return
+		}
+	default:
+		slog.Error("load issued invoice", "error", err)
+		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, r, http.StatusOK, "sales_print.html", view)
+}
+
+// handleSalesDocument serves the archived copy of an issued invoice.
+func (s *Server) handleSalesDocument(w http.ResponseWriter, r *http.Request) {
+	s.serveIssuedDocument(w, r, invoicing.DocTypeSalesInvoice, "invoice")
+}
+
+func (s *Server) handleSalesDelivery(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
 	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.recordDelivery(r, invoicing.DocTypeSalesInvoice, id); err != nil {
 		if errors.Is(err, invoicing.ErrSalesInvoiceNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, deliveryErrKey(err))
 		return
 	}
-	comp, err := invoicing.LoadCompanyProfile(r.Context(), s.db)
-	if err != nil {
-		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
-		return
-	}
-	s.render(w, r, http.StatusOK, "sales_print.html", salesDetailView{
-		baseView: s.newBaseView(r, "sales.print_title", "sales"),
-		Invoice:  inv,
-		Company:  comp,
-		Today:    todayISO(),
-	})
+	http.Redirect(w, r, fmt.Sprintf("/sales/%d", id), http.StatusSeeOther)
 }
 
 func (s *Server) handleSalesPay(w http.ResponseWriter, r *http.Request) {
@@ -275,26 +348,128 @@ func (s *Server) handleSalesCredit(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	reason := strings.TrimSpace(r.FormValue("reason"))
-	creditDate := strings.TrimSpace(r.FormValue("credit_date"))
-	if _, err := invoicing.CreditSalesInvoice(r.Context(), s.db, id, creditDate, currentUserID(r), reason); err != nil {
+	in, parseErr := parseCreditForm(r)
+	if parseErr != nil {
+		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, "sales.err_credit_invalid")
+		return
+	}
+	note, err := invoicing.IssueCreditNote(r.Context(), s.db, id, in, currentUserID(r))
+	if err != nil {
 		if errors.Is(err, invoicing.ErrSalesInvoiceNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		errKey := "sales.err_transition"
-		if k := taxErrKey(err); k != "" {
-			errKey = k
-		} else if k := lockErrKey(err); k != "" {
-			errKey = k
+		if errors.Is(err, invoicing.ErrIssueValidation) {
+			s.renderSalesDetailIssue(w, r, id, "sales.err_credit_issue_validation", err)
+			return
 		}
-		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
+		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, creditErrKey(err))
 		return
 	}
-	http.Redirect(w, r, fmt.Sprintf("/sales/%d", id), http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("/credit-notes/%d", note.ID), http.StatusSeeOther)
+}
+
+// creditErrKey maps credit note refusals to messages that name the right workflow.
+func creditErrKey(err error) string {
+	switch {
+	case errors.Is(err, invoicing.ErrReplacementReturnRequired):
+		return "sales.err_replacement_return"
+	case errors.Is(err, invoicing.ErrCreditDateLocked):
+		return "sales.err_credit_locked"
+	case errors.Is(err, invoicing.ErrCreditReasonRequired):
+		return "sales.err_credit_reason"
+	case errors.Is(err, invoicing.ErrCreditExceedsRemaining):
+		return "sales.err_credit_exceeds"
+	case errors.Is(err, invoicing.ErrCreditStale):
+		return "sales.err_credit_stale"
+	case errors.Is(err, invoicing.ErrNothingToCredit):
+		return "sales.err_nothing_to_credit"
+	case errors.Is(err, invoicing.ErrPartialCreditLegacy):
+		return "sales.err_credit_legacy_partial"
+	case errors.Is(err, invoicing.ErrInvalidCreditNote), errors.Is(err, ledger.ErrInvalidDate):
+		return "sales.err_credit_invalid"
+	}
+	if k := taxErrKey(err); k != "" {
+		return k
+	}
+	if k := lockErrKey(err); k != "" {
+		return k
+	}
+	return "sales.err_transition"
+}
+
+// parseCreditForm reads the credit form: scope, purpose, dates, reason and,
+// for a partial credit, a quantity or an amount per original line.
+func parseCreditForm(r *http.Request) (invoicing.CreditNoteInput, error) {
+	_ = r.ParseForm()
+	in := invoicing.CreditNoteInput{
+		Date:    strings.TrimSpace(r.FormValue("credit_date")),
+		VATDate: strings.TrimSpace(r.FormValue("vat_date")),
+		Reason:  strings.TrimSpace(r.FormValue("reason")),
+		Scope:   strings.TrimSpace(r.FormValue("scope")),
+		Purpose: strings.TrimSpace(r.FormValue("purpose")),
+	}
+	if raw := strings.TrimSpace(r.FormValue("expected_remaining_gross_cents")); raw != "" {
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return in, err
+		}
+		in.ExpectedRemainingGrossCents = &v
+	}
+	if in.Scope != invoicing.CreditScopePartial {
+		return in, nil
+	}
+	ids, qtys, amounts := r.Form["credit_line_id"], r.Form["credit_line_qty"], r.Form["credit_line_amount"]
+	for i, rawID := range ids {
+		lineID, err := strconv.ParseInt(strings.TrimSpace(rawID), 10, 64)
+		if err != nil {
+			return in, err
+		}
+		line := invoicing.CreditNoteLineInput{InvoiceLineID: lineID}
+		if i < len(qtys) && strings.TrimSpace(qtys[i]) != "" {
+			if line.QtyMilli, err = invoicing.ParseQtyMilli(strings.TrimSpace(qtys[i])); err != nil {
+				return in, err
+			}
+		}
+		if i < len(amounts) && strings.TrimSpace(amounts[i]) != "" {
+			if line.GrossCents, err = money.ParseEUR(strings.TrimSpace(amounts[i])); err != nil {
+				return in, err
+			}
+		}
+		if line.QtyMilli != 0 || line.GrossCents != 0 {
+			in.Lines = append(in.Lines, line)
+		}
+	}
+	return in, nil
+}
+
+// renderSalesDetailIssue shows the fields that block issuing a document.
+func (s *Server) renderSalesDetailIssue(w http.ResponseWriter, r *http.Request, id int64, key string, err error) {
+	s.renderSalesDetailWith(w, r, http.StatusUnprocessableEntity, id, key, issueFieldMessages(i18n.DetectLang(r), err))
+}
+
+// issueFieldMessages translates the blocking fields of an issue validation error.
+func issueFieldMessages(lang string, err error) []string {
+	ve, ok := invoicing.AsIssueValidationError(err)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(ve.Fields))
+	for _, f := range ve.Fields {
+		msg := i18n.T(lang, "issue.field."+f.Field) + ": " + i18n.T(lang, "issue.problem."+f.Problem)
+		if f.Line > 0 {
+			msg = i18n.T(lang, "issue.line", f.Line) + " — " + msg
+		}
+		out = append(out, msg)
+	}
+	return out
 }
 
 func (s *Server) renderSalesDetail(w http.ResponseWriter, r *http.Request, status int, id int64, errKey string) {
+	s.renderSalesDetailWith(w, r, status, id, errKey, nil)
+}
+
+func (s *Server) renderSalesDetailWith(w http.ResponseWriter, r *http.Request, status int, id int64, errKey string, issueErrors []string) {
 	lang := i18n.DetectLang(r)
 	inv, err := invoicing.GetSalesInvoice(r.Context(), s.db, id)
 	if err != nil {
@@ -355,6 +530,7 @@ func (s *Server) renderSalesDetail(w http.ResponseWriter, r *http.Request, statu
 			CustomerName: inv.CustomerName,
 			Date:         inv.Date,
 			VATDate:      inv.VATDate,
+			SupplyDate:   inv.SupplyDate,
 			DueDate:      inv.DueDate,
 			VATTreatment: scenario,
 			PriceBasis:   inv.PriceBasis,
@@ -363,11 +539,44 @@ func (s *Server) renderSalesDetail(w http.ResponseWriter, r *http.Request, statu
 			VAT:          newVATChoices(false),
 		},
 	}
-	setPageContextSummary(&view.baseView, fmt.Sprintf("%s, %s, status=%s, gross=%s", inv.Number, inv.CustomerName, inv.Status, money.FormatEUR(inv.TotalGrossCents, lang)))
+	view.IssueErrors = issueErrors
+	view.DeliveryMethods = invoicing.DeliveryMethods
+	if inv.Issued() {
+		if err := s.loadIssuance(r, &view); err != nil {
+			slog.Error("load sales issuance", "error", err)
+			http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+			return
+		}
+	}
+	setPageContextSummary(&view.baseView, fmt.Sprintf("%s, %s, status=%s, gross=%s, outstanding=%s, delivered=%t", inv.Number, inv.CustomerName, inv.DisplayStatus(),
+		money.FormatEUR(inv.TotalGrossCents, lang), money.FormatEUR(inv.OutstandingGrossCents(), lang), inv.Delivered()))
 	if errKey != "" {
 		view.ErrorMsg = i18n.T(lang, errKey)
 	}
 	s.render(w, r, status, "sales_detail.html", view)
+}
+
+// loadIssuance adds the frozen copy, deliveries, credit notes and remaining amounts.
+func (s *Server) loadIssuance(r *http.Request, view *salesDetailView) error {
+	ctx, id := r.Context(), view.Invoice.ID
+	doc, err := invoicing.GetIssuedDocument(ctx, s.db, invoicing.DocTypeSalesInvoice, id)
+	switch {
+	case err == nil:
+		view.IssuedDoc = &doc
+	case !errors.Is(err, invoicing.ErrNoIssuedDocument):
+		return err
+	}
+	if view.Deliveries, err = invoicing.ListDeliveries(ctx, s.db, invoicing.DocTypeSalesInvoice, id); err != nil {
+		return err
+	}
+	if view.CreditNotes, err = invoicing.ListCreditNotes(ctx, s.db, id); err != nil {
+		return err
+	}
+	if view.Creditable, err = invoicing.CreditableLines(ctx, s.db, id); err != nil {
+		return err
+	}
+	view.RemainingGross = invoicing.RemainingGrossCents(view.Creditable)
+	return nil
 }
 
 func (s *Server) buildSalesFormView(r *http.Request, id int64, isEdit bool) salesFormView {
@@ -403,6 +612,7 @@ func (s *Server) buildSalesFormViewFromInput(r *http.Request, id int64, isEdit b
 	v.CustomerName = in.CustomerName
 	v.Date = in.Date
 	v.VATDate = in.VATDate
+	v.SupplyDate = in.SupplyDate
 	v.DueDate = in.DueDate
 	v.VATTreatment = in.VATTreatment
 	if in.PriceBasis != "" {
@@ -437,6 +647,7 @@ func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineFo
 		Notes:         strings.TrimSpace(r.FormValue("notes")),
 		VATTreatment:  strings.TrimSpace(r.FormValue("vat_treatment")),
 		VATDate:       strings.TrimSpace(r.FormValue("vat_date")),
+		SupplyDate:    strings.TrimSpace(r.FormValue("supply_date")),
 		PriceBasis:    strings.TrimSpace(r.FormValue("price_basis")),
 		ExemptGrounds: strings.TrimSpace(r.FormValue("exempt_grounds")),
 	}

@@ -1,0 +1,121 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "credit.detail_title"}} #{{.Note.Number}}</h1>
+      <p class="page-subtitle">
+        <span>{{.Note.CustomerName}}</span>
+        <span aria-hidden="true">·</span>
+        <span>{{.Note.Date}}</span>
+        {{if ne .Note.VATDate .Note.Date}}<span aria-hidden="true">·</span><span>{{T .Lang "vatform.vat_date"}}: {{.Note.VATDate}}</span>{{end}}
+        <span aria-hidden="true">·</span>
+        <span class="badge badge-danger">{{T .Lang (printf "credit.scope_%s" .Note.Scope)}}</span>
+        {{if .Note.Delivered}}<span class="badge badge-success">{{T .Lang "sales.delivered"}}</span>{{else}}<span class="badge badge-muted">{{T .Lang "sales.not_delivered"}}</span>{{end}}
+      </p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/sales/{{.Note.InvoiceID}}">{{T .Lang "credit.original"}} {{.Note.InvoiceNumber}}</a>
+      <a class="btn btn-ghost btn-sm" href="/credit-notes/{{.Note.ID}}/print">{{T .Lang "common.print"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/journal/{{.Note.JournalEntryID}}">{{T .Lang "sales.ledger_link"}}</a>
+    </div>
+  </div>
+
+  <section class="card stack-md">
+    <dl class="stack-sm">
+      <div><strong>{{T .Lang "credit.invoice"}}:</strong> <a href="/sales/{{.Note.InvoiceID}}">{{.Note.InvoiceNumber}}</a> ({{.Note.InvoiceDate}})</div>
+      <div><strong>{{T .Lang "credit.purpose"}}:</strong> {{T .Lang (printf "credit.purpose_%s" .Note.Purpose)}}</div>
+      <div><strong>{{T .Lang "sales.credit_reason"}}:</strong> {{.Note.Reason}}</div>
+    </dl>
+    {{if eq .Note.Purpose "error_correction"}}<p class="why-box">{{T .Lang "credit.error_correction_note"}}</p>{{else}}<p class="why-box">{{T .Lang "credit.commercial_note"}}</p>{{end}}
+    {{if .Note.LegacyReversal}}<p class="alert alert-warn">{{T .Lang "credit.legacy_note"}}</p>{{end}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "common.description"}}</th>
+            <th class="num">{{T .Lang "common.qty"}}</th>
+            <th class="num">{{T .Lang "common.unit_price"}}</th>
+            <th class="num">{{T .Lang "common.vat_rate"}}</th>
+            <th>{{T .Lang "vatform.line_code"}}</th>
+            <th class="num">{{T .Lang "common.net"}}</th>
+            <th class="num">{{T .Lang "common.vat"}}</th>
+            <th class="num">{{T .Lang "common.gross"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Note.Lines}}
+          <tr>
+            <td>{{.Description}}</td>
+            <td class="num">{{if .QtyMilli}}{{FormatQty .QtyMilli $.Lang}}{{else}}{{T $.Lang "credit.price_adjustment"}}{{end}}</td>
+            <td class="num">{{FormatEUR .UnitPriceCents $.Lang}}</td>
+            <td class="num">{{FormatVATRate .VATRateBP $.Lang}}</td>
+            <td>{{T $.Lang (VATCodeKey .VATCode)}}</td>
+            <td class="num">{{FormatEUR .NetCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .VATCents $.Lang}}</td>
+            <td class="num"><strong>{{FormatEUR .GrossCents $.Lang}}</strong></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    <div class="totals-bar">
+      <div class="totals-item"><span class="totals-label">{{T .Lang "common.net"}}</span><span class="totals-val">{{FormatEUR .Note.TotalNetCents .Lang}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T .Lang "common.vat"}}</span><span class="totals-val">{{FormatEUR .Note.TotalVATCents .Lang}}</span></div>
+      <div class="totals-item"><span class="totals-label">{{T .Lang "common.gross"}}</span><span class="totals-val">{{FormatEUR .Note.TotalGrossCents .Lang}}</span></div>
+    </div>
+  </section>
+
+  <div class="two-col">
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "sales.issued_copy"}}</h2>
+      {{with .IssuedDoc}}
+      <p class="field-hint">{{T $.Lang "sales.archived_copy_hint"}}</p>
+      <p class="hash">SHA-256 {{.ContentSHA256}}</p>
+      <p>{{if .ContentIntact}}<span class="badge badge-success">{{T $.Lang "sales.copy_intact"}}</span>{{else}}<span class="badge badge-danger">{{T $.Lang "sales.copy_altered"}}</span>{{end}}
+        <span class="field-hint">{{.RenderVersion}} · {{.WordingVersion}} · {{.FrozenAt}}</span></p>
+      <div class="btn-group">
+        <a class="btn btn-ghost btn-sm" href="/credit-notes/{{$.Note.ID}}/print">{{T $.Lang "common.print"}}</a>
+        <a class="btn btn-ghost btn-sm" href="/credit-notes/{{$.Note.ID}}/document?download=1">{{T $.Lang "sales.download_copy"}}</a>
+      </div>
+      {{end}}
+    </section>
+
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "sales.deliveries"}}</h2>
+      {{if .Deliveries}}
+      <ul>
+        {{range .Deliveries}}<li>{{.DeliveredOn}} — {{T $.Lang (printf "delivery.%s" .Method)}}{{if .Recipient}} · {{.Recipient}}{{end}}{{if .Note}} · {{.Note}}{{end}}</li>{{end}}
+      </ul>
+      {{else}}
+      <p class="field-hint">{{T .Lang "sales.not_delivered_hint"}}</p>
+      {{end}}
+      <form method="post" action="/credit-notes/{{.Note.ID}}/deliveries" class="stack-md">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="form-grid">
+          <div class="field">
+            <label for="cdl-date">{{T .Lang "sales.delivered_on"}}</label>
+            <input id="cdl-date" type="date" name="delivered_on" value="{{.Today}}" required>
+          </div>
+          <div class="field">
+            <label for="cdl-method">{{T .Lang "sales.delivery_method"}}</label>
+            <select id="cdl-method" name="method">
+              {{range .DeliveryMethods}}<option value="{{.}}">{{T $.Lang (printf "delivery.%s" .)}}</option>{{end}}
+            </select>
+          </div>
+          <div class="field">
+            <label for="cdl-recipient">{{T .Lang "sales.delivery_recipient"}}</label>
+            <input id="cdl-recipient" type="text" name="recipient" maxlength="200">
+          </div>
+          <div class="field">
+            <label for="cdl-note">{{T .Lang "common.notes"}}</label>
+            <input id="cdl-note" type="text" name="note" maxlength="500">
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-ghost">{{T .Lang "sales.record_delivery"}}</button>
+        </div>
+      </form>
+    </section>
+  </div>
+</section>
+{{end}}

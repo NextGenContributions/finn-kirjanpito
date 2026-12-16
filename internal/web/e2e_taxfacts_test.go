@@ -29,8 +29,8 @@ func TestTaxFactFormsRefuseUnsafeInput(t *testing.T) {
 	resp, err = client.PostForm(ts.URL+"/setup", url.Values{
 		"csrf_token": {csrf}, "admin_name": {"Aino Admin"}, "admin_email": {"aino@esimerkki.fi"},
 		"admin_password": {"correct-horse-battery-staple"}, "admin_password_confirm": {"correct-horse-battery-staple"},
-		"company_name": {"Esimerkki Oy"}, "business_id": {"2345678-9"}, "vat_registered": {"1"},
-		"vat_number": {"FI23456789"}, "vat_period": {"quarterly"}, "fy_start_month": {"1"}, "bank_name": {"OP"},
+		"company_name": {"Esimerkki Oy"}, "business_id": {"2345678-0"}, "vat_registered": {"1"},
+		"vat_number": {"FI23456780"}, "address": {"Esimerkkikatu 1, 00100 Helsinki"}, "vat_period": {"quarterly"}, "fy_start_month": {"1"}, "bank_name": {"OP"},
 	})
 	if err != nil {
 		t.Fatal(err)

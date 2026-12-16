@@ -59,11 +59,7 @@ func vatCodeKey(code tax.VATCode) string {
 
 // printNoteKey returns the invoice legend required for a line code, or "".
 func printNoteKey(code string) string {
-	switch tax.VATCode(code) {
-	case tax.CodeEUGoods, tax.CodeEUServices, tax.CodeZeroRatedExport, tax.CodeNonEUServices, tax.CodeExempt, tax.CodeOutOfScope:
-		return "sales.print_note_" + code
-	}
-	return ""
+	return invoicing.LegalNoteKey(tax.VATCode(code))
 }
 
 // rateValidOn reports whether a rate option applies on the ISO date; invalid dates show all rates.

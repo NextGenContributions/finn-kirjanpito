@@ -66,6 +66,7 @@ func loadTemplates() (*pageTemplates, error) {
 		"sales_form.html",
 		"sales_detail.html",
 		"sales_print.html",
+		"credit_note_detail.html",
 		"purchases_list.html",
 		"purchases_form.html",
 		"purchases_detail.html",
@@ -188,7 +189,7 @@ func pageContextForRequest(r *http.Request, lang, title string) agent.PageContex
 	path := r.URL.Path
 	resource := "dashboard"
 	switch {
-	case strings.HasPrefix(path, "/sales"):
+	case strings.HasPrefix(path, "/sales"), strings.HasPrefix(path, "/credit-notes"):
 		resource = "sales"
 	case strings.HasPrefix(path, "/purchases"):
 		resource = "purchases"

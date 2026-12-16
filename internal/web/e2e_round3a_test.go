@@ -36,9 +36,10 @@ func TestRound3aEndToEndBankReportsAndYearEnd(t *testing.T) {
 		"admin_password":         {"correct-horse-battery-staple"},
 		"admin_password_confirm": {"correct-horse-battery-staple"},
 		"company_name":           {"Esimerkki Oy"},
-		"business_id":            {"2345678-9"},
+		"business_id":            {"2345678-0"},
 		"vat_registered":         {"1"},
-		"vat_number":             {"FI23456789"},
+		"vat_number":             {"FI23456780"},
+		"address":                {"Esimerkkikatu 1, 00100 Helsinki"},
 		"vat_period":             {"quarterly"},
 		"fy_start_month":         {"1"},
 		"bank_name":              {"OP Yritystili"},
@@ -54,9 +55,25 @@ func TestRound3aEndToEndBankReportsAndYearEnd(t *testing.T) {
 	}
 	csrf = extractCSRFFromHTML(t, readBody(t, resp))
 
-	// 2. Create & finalise a sales invoice for €1,255.00.
+	// 2. Create & finalise a sales invoice for €1,255.00. Above the simplified
+	// invoice threshold the buyer address is required, so use a saved contact.
+	resp, err = client.PostForm(ts.URL+"/contacts", url.Values{
+		"csrf_token": {csrf},
+		"type":       {"customer"},
+		"name":       {"Asiakas Oy"},
+		"address":    {"Mannerheimintie 1, 00100 Helsinki"},
+	})
+	if err != nil {
+		t.Fatalf("POST /contacts: %v", err)
+	}
+	_ = readBody(t, resp)
+	var customerID int64
+	if scanErr := sqlDB.QueryRow(`SELECT id FROM contacts WHERE name = 'Asiakas Oy'`).Scan(&customerID); scanErr != nil {
+		t.Fatalf("select customer: %v", scanErr)
+	}
 	resp, err = client.PostForm(ts.URL+"/sales", url.Values{
 		"csrf_token":       {csrf},
+		"contact_id":       {strconv.FormatInt(customerID, 10)},
 		"customer_name":    {"Asiakas Oy"},
 		"date":             {"2026-04-10"},
 		"due_date":         {"2026-04-24"},

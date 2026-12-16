@@ -44,6 +44,33 @@ func AllocateSalesInvoiceNumber(ctx context.Context, tx *sql.Tx, year int) (stri
 	return fmt.Sprintf("%04d-%04d", year, next), nil
 }
 
+// AllocateCreditNoteNumber allocates the next gap-free YYYY-CNNNN credit note
+// number for year inside an active transaction. Credit notes have their own
+// sequence, separate from invoices, so no invoice number is ever reused.
+func AllocateCreditNoteNumber(ctx context.Context, tx *sql.Tx, year int) (string, error) {
+	key := fmt.Sprintf("sales_credit_note_%04d", year)
+	var lastVal int64
+	err := tx.QueryRowContext(ctx, `SELECT last_val FROM sequences WHERE key = ?`, key).Scan(&lastVal)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if scanErr := tx.QueryRowContext(ctx,
+			`SELECT COALESCE(MAX(CAST(SUBSTR(number, 7) AS INTEGER)), 0) FROM sales_credit_notes WHERE number LIKE ?`,
+			fmt.Sprintf("%04d-C%%", year)).Scan(&lastVal); scanErr != nil {
+			return "", fmt.Errorf("fallback max credit note number: %w", scanErr)
+		}
+		if _, insErr := tx.ExecContext(ctx, `INSERT INTO sequences (key, last_val) VALUES (?, ?)`, key, lastVal+1); insErr != nil {
+			return "", fmt.Errorf("insert sequence %s: %w", key, insErr)
+		}
+	case err != nil:
+		return "", fmt.Errorf("query sequence %s: %w", key, err)
+	default:
+		if _, updErr := tx.ExecContext(ctx, `UPDATE sequences SET last_val = ? WHERE key = ?`, lastVal+1, key); updErr != nil {
+			return "", fmt.Errorf("update sequence %s: %w", key, updErr)
+		}
+	}
+	return fmt.Sprintf("%04d-C%04d", year, lastVal+1), nil
+}
+
 // ErrAmountOverflow indicates an amount cannot be represented as integer euro cents.
 var ErrAmountOverflow = errors.New("invoice amount exceeds supported range")
 
@@ -170,13 +197,20 @@ func ParseQtyMilli(s string) (int64, error) {
 
 // FormatQtyMilli formats milli-units cleanly for display (e.g. 1000 -> "1", 1500 -> "1,5" in fi or "1.5" in en).
 func FormatQtyMilli(qtyMilli int64, lang string) string {
+	sign := ""
+	if qtyMilli < 0 {
+		sign = "-"
+	}
 	whole := qtyMilli / 1000
 	rem := qtyMilli % 1000
+	if whole < 0 {
+		whole = -whole
+	}
 	if rem < 0 {
 		rem = -rem
 	}
 	if rem == 0 {
-		return strconv.FormatInt(whole, 10)
+		return sign + strconv.FormatInt(whole, 10)
 	}
 	sep := "."
 	if lang == "fi" {
@@ -184,5 +218,5 @@ func FormatQtyMilli(qtyMilli int64, lang string) string {
 	}
 	frac := fmt.Sprintf("%03d", rem)
 	frac = strings.TrimRight(frac, "0")
-	return fmt.Sprintf("%d%s%s", whole, sep, frac)
+	return fmt.Sprintf("%s%d%s%s", sign, whole, sep, frac)
 }

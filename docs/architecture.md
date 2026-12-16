@@ -68,6 +68,19 @@ flowchart LR
 - Paying/receiving: debit/credit bank account 1910 against the receivable/payable.
 - Corrections: a *reversing entry* with `reverses = <id>`; original rows are never updated
   (SQLite triggers enforce this) and the audit log records who did what.
+- Sales credits: a separate, numbered credit note (`sales_credit_notes`, `YYYY-CNNNN`) with
+  its own entry (debit income + 2960, credit 1700) and negative tax events at each original
+  line's rate and treatment, linked by `adjustment_of`. A trigger keeps the credited lines
+  within what remains of each original line; the original invoice is never rewritten.
+
+## Issued documents
+
+Finalising a sales invoice (or issuing a credit note) validates the legally required seller,
+buyer, date and VAT fields for the scenario, then freezes a `DocumentSnapshot` (parties, supply
+date, tax point, terms, currency, lines, VAT breakdown, wording/render version) and the rendered
+HTML with SHA-256 hashes in the append-only `issued_documents` table. Print and download render
+only from that row, never from the current company or contact rows. Delivery is recorded
+separately in `document_deliveries`; issuing never implies delivery.
 
 ## Units
 

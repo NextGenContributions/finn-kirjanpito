@@ -13,6 +13,9 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
+// testCustomerID is the customer contact (with an address) seeded by setupTestDB.
+var testCustomerID int64 = 1
+
 func setupTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	sqlDB, err := db.Open(t.TempDir())
@@ -22,8 +25,9 @@ func setupTestDB(t *testing.T) *sql.DB {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 
 	_, err = sqlDB.Exec(`
-		INSERT INTO company (id, name, business_id, vat_number, vat_registered, vat_period, fy_start_month, created_at, onboarded_at)
-		VALUES (1, 'Test Oy', '1234567-8', 'FI12345678', 1, 'quarterly', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+		INSERT INTO company (id, name, business_id, vat_number, vat_registered, vat_period, fy_start_month, address, created_at, onboarded_at)
+		VALUES (1, 'Test Oy', '1234567-1', 'FI12345671', 1, 'quarterly', 1, 'Testikatu 1, 00100 Helsinki', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+		INSERT INTO contacts (id, type, name, address, created_at) VALUES (1, 'customer', 'Asiakas Oy', 'Asiakaskatu 2, 00200 Helsinki', '2026-01-01T00:00:00Z');
 	`)
 	if err != nil {
 		t.Fatalf("insert company: %v", err)
@@ -99,6 +103,7 @@ func TestImportSuggestMatchCreateEntryIgnoreAndBalanceWarning(t *testing.T) {
 
 	// Create and finalise a sales invoice for 1255.00 EUR.
 	salesID, err := invoicing.CreateSalesDraft(ctx, sqlDB, invoicing.SalesInvoiceInput{
+		ContactID:    &testCustomerID,
 		CustomerName: "Asiakas Oy",
 		Date:         "2026-04-15",
 		DueDate:      "2026-04-29",
@@ -245,7 +250,7 @@ func TestGenericPaymentReversalRefusedAndPaymentUndoKeepsStatusConsistent(t *tes
 	ctx := context.Background()
 	sqlDB := setupTestDB(t)
 	salesID, err := invoicing.CreateSalesDraft(ctx, sqlDB, invoicing.SalesInvoiceInput{
-		CustomerName: "Asiakas Oy", Date: "2026-04-15", DueDate: "2026-04-29", VATTreatment: "domestic",
+		ContactID: &testCustomerID, CustomerName: "Asiakas Oy", Date: "2026-04-15", DueDate: "2026-04-29", VATTreatment: "domestic",
 		Lines: []invoicing.SalesLineInput{{Description: "Consulting", QtyMilli: 1000, UnitPriceCents: 100000, VATRateBP: 2550}},
 	}, nil)
 	if err != nil {

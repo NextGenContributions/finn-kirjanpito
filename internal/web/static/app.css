@@ -830,6 +830,21 @@ textarea {
   flex-wrap: wrap;
 }
 
+.doc-banner {
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  border: 2px solid var(--warn-ink);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-weight: 700;
+}
+
+.hash {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+
 .print-parties {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -44,6 +44,8 @@ func workflowErrKey(workflow string) string {
 	switch workflow {
 	case ledger.WorkflowCreditNote:
 		return "journal.err_managed_credit_note"
+	case ledger.WorkflowCreditNoteFinal:
+		return "journal.err_managed_credit_note_final"
 	case ledger.WorkflowPurchaseReversal:
 		return "journal.err_managed_purchase_reversal"
 	case ledger.WorkflowPaymentUndo:

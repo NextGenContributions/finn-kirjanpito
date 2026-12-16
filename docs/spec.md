@@ -87,7 +87,16 @@ Credits and reversals negate the original cents at the original rates on the adj
 date. No history is backfilled: invoices without events retain their original status-based
 calculation. Review and resave older drafts before issuing them. Rate history starts on
 2013-01-01; the user selects the applicable product family.
+Migration 0015 adds `supply_date`, `issued_at` and `credit_status none|partial|full` to sales
+invoices; the append-only `issued_documents(doc_type, doc_id, number, snapshot_json,
+snapshot_sha256, render_version, wording_version, content, content_sha256, frozen_at)`;
+`sales_credit_notes(number UNIQUE, invoice_id, date, vat_date, purpose commercial|error_correction,
+scope full|partial, reason, totals, journal_entry_id, legacy_reversal)` with
+`sales_credit_note_lines` (negative amounts at the original line's rate and code, bounded by a
+trigger to what remains of the line); and append-only `document_deliveries`. Issued invoices,
+their lines and credit notes are immutable. Existing invoices get no invented snapshots.
 Invoice number: `YYYY-NNNN`, allocated server-side at finalisation; gap-free; never reused.
+Credit note number: `YYYY-CNNNN` (year of the credit note date), its own gap-free sequence.
 
 `purchase_invoices(id, supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment
 domestic|reverse_charge|eu_b2b|exempt (coarse; the typed scenario is in vat_scenario), status unpaid|paid, total_net_cents, total_vat_cents,
@@ -137,10 +146,19 @@ approaching audit limits 100k/200k/3 staff, micro limits). Each item links to th
 ### 5.3 Sales invoice
 Create (contact or free-text name, date, due date, lines: description, qty, unit price, VAT
 rate select filtered by the tax point; per-line VAT code; net or VAT-inclusive prices). Live totals. Save as
-draft → "Finalise" assigns number, posts ledger entry (debit 1700 receivable, credit 4000
-revenue, credit 2960 VAT) and creates an audit log row. Printable invoice page (print CSS) with
-all legally required fields and the reverse-charge note when applicable. "Mark paid" → posts
-bank receipt entry (debit 1910, credit 1700) and creates a payment. "Credit" → reversal entry.
+draft → "Issue" validates the legally required seller/buyer/date/VAT fields (a missing or
+malformed field blocks issue with a field-specific error and consumes no number), assigns the
+number, posts ledger entry (debit 1700 receivable, credit 4000 revenue, credit 2960 VAT),
+freezes the issued snapshot and rendered copy with its hash, and creates an audit log row.
+Printable invoice page (print CSS) renders only from the frozen copy, with all legally required
+fields and the scenario's VAT wording; the archived copy is downloadable. Deliveries (email,
+post, e-invoice, …) are recorded separately; issued ≠ delivered. "Mark paid" → posts bank
+receipt entry (debit 1910, credit 1700) for the outstanding amount and creates a payment.
+"Credit note" → a separately numbered linked credit document (full, or partial by quantity or
+amount per line; never beyond what remains; duplicate submissions refused) at the original
+rates with its own date and tax point. The original becomes partially credited / credited.
+A commercial credit is reported in its own (open) period even when the original's period is
+filed; an error correction of a filed period is refused and points to a replacement return.
 
 ### 5.4 Purchase invoice / expense
 Enter supplier, invoice dates, reference and optional tax point. Use net or gross prices.

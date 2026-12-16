@@ -65,6 +65,7 @@ func ListRetentionSchedule(ctx context.Context, db *sql.DB, now time.Time) ([]Re
 	ymQueries := []string{
 		`SELECT DISTINCT substr(date, 1, 7) FROM journal_entries`,
 		`SELECT DISTINCT substr(date, 1, 7) FROM sales_invoices`,
+		`SELECT DISTINCT substr(date, 1, 7) FROM sales_credit_notes`,
 		`SELECT DISTINCT substr(date, 1, 7) FROM purchase_invoices`,
 	}
 	for _, q := range ymQueries {

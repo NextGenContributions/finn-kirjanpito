@@ -41,6 +41,9 @@ type TaxEventInput struct {
 	BaseCents       int64
 	VATCents        int64
 	DeductibleCents int64
+	// Adjusts links a signed correction (e.g. a credit note line) to the
+	// original event it adjusts; stored as adjustment_of.
+	Adjusts *int64
 }
 
 // TaxEvent is a stored tax_events row.
@@ -121,6 +124,7 @@ func mirrorTaxEvents(ctx context.Context, tx *sql.Tx, origEntryID, revEntryID in
 	}
 	for _, ev := range events {
 		in := ev.TaxEventInput
+		in.Adjusts = nil
 		in.TaxDate = revDate
 		in.BaseCents, in.VATCents, in.DeductibleCents = -in.BaseCents, -in.VATCents, -in.DeductibleCents
 		if in.SourceType == TaxSourceJournalEntry {

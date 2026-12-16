@@ -110,7 +110,7 @@ func TestAssistantWidgetAndFragmentContract(t *testing.T) {
 	}
 	printRequest := httptest.NewRequest(http.MethodGet, "/sales/1/print", nil).
 		WithContext(context.WithValue(context.Background(), ctxKeySession, session))
-	printView := salesDetailView{baseView: srv.newBaseView(printRequest, "sales.print_title", "sales")}
+	printView := documentPrintView{baseView: srv.newBaseView(printRequest, "sales.print_title", "sales"), BackLink: "/sales/1"}
 	printResponse := httptest.NewRecorder()
 	srv.render(printResponse, printRequest, http.StatusOK, "sales_print.html", printView)
 	if printResponse.Code != http.StatusOK || strings.Contains(printResponse.Body.String(), `id="fk-chat-widget"`) {

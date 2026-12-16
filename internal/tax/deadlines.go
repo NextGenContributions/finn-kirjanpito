@@ -98,16 +98,26 @@ func CurrentFinancialYear(now time.Time, fyStartMonth int) int {
 	return fy
 }
 
-// CalendarTurnover uses the invoice tax point, not the booking date or FY result.
+// CalendarTurnover sums issued sales invoices by invoice date, less the credit
+// notes dated in the year. Invoices credited by a legacy reversal (before
+// credit notes existed) drop out entirely, as before.
 func CalendarTurnover(ctx context.Context, q ledger.Querier, year int) (int64, error) {
 	var cents int64
+	start, end := fmt.Sprintf("%04d-01-01", year), fmt.Sprintf("%04d-01-01", year+1)
 	err := q.QueryRowContext(ctx, `SELECT COALESCE(SUM(p.credit_cents - p.debit_cents), 0)
-		FROM sales_invoices s
-		JOIN journal_entries j ON j.id = s.journal_entry_id AND j.source_type = 'sales_invoice'
+		FROM (
+			SELECT s.journal_entry_id AS entry_id FROM sales_invoices s
+			WHERE (s.status IN ('sent','paid')
+			       OR EXISTS (SELECT 1 FROM sales_credit_notes c WHERE c.invoice_id = s.id AND c.legacy_reversal = 0))
+			  AND s.date >= ? AND s.date < ?
+			UNION ALL
+			SELECT c.journal_entry_id FROM sales_credit_notes c
+			WHERE c.legacy_reversal = 0 AND c.date >= ? AND c.date < ?
+		) d
+		JOIN journal_entries j ON j.id = d.entry_id AND j.source_type IN ('sales_invoice', 'sales_credit_note')
 		JOIN postings p ON p.entry_id = j.id
-		JOIN accounts a ON a.id = p.account_id AND a.pma_group = 'turnover' AND a.type = 'income'
-		WHERE s.status IN ('sent','paid') AND s.date >= ? AND s.date < ?`,
-		fmt.Sprintf("%04d-01-01", year), fmt.Sprintf("%04d-01-01", year+1)).Scan(&cents)
+		JOIN accounts a ON a.id = p.account_id AND a.pma_group = 'turnover' AND a.type = 'income'`,
+		start, end, start, end).Scan(&cents)
 	if err != nil {
 		return 0, fmt.Errorf("query calendar turnover: %w", err)
 	}
@@ -263,10 +273,15 @@ func generateCurrentDeadlines(ctx context.Context, db ledger.Querier, now time.T
 func loadEUSalesMonths(ctx context.Context, db ledger.Querier, cal Calendar) ([]string, error) {
 	euRows, err := db.QueryContext(
 		ctx,
-		`SELECT DISTINCT substr(date, 1, 7)
-		 FROM sales_invoices
-		 WHERE vat_treatment = 'eu_b2b' AND status IN ('sent', 'paid')
-		   AND vat_scope_reason = '' AND ? AND date >= ? AND (? = '' OR date <= ?)
+		`SELECT DISTINCT substr(date, 1, 7) FROM (
+		   SELECT s.date FROM sales_invoices s
+		   WHERE s.vat_treatment = 'eu_b2b' AND s.vat_scope_reason = ''
+		     AND (s.status IN ('sent', 'paid')
+		          OR EXISTS (SELECT 1 FROM sales_credit_notes c WHERE c.invoice_id = s.id AND c.legacy_reversal = 0))
+		   UNION ALL
+		   SELECT c.date FROM sales_credit_notes c JOIN sales_invoices s ON s.id = c.invoice_id
+		   WHERE s.vat_treatment = 'eu_b2b' AND s.vat_scope_reason = '' AND c.legacy_reversal = 0)
+		 WHERE ? AND date >= ? AND (? = '' OR date <= ?)
 		 ORDER BY 1`,
 		cal.VATRegistered, max(cal.BookStartDate, cal.VATStartDate), cal.VATEndDate, cal.VATEndDate,
 	)

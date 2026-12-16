@@ -1,129 +1,13 @@
 {{define "content"}}
 <section class="stack-md">
   <div class="btn-group no-print">
-    <a class="btn btn-ghost btn-sm" href="/sales/{{.Invoice.ID}}">{{T .Lang "common.back"}}</a>
+    <a class="btn btn-ghost btn-sm" href="{{.BackLink}}">{{T .Lang "common.back"}}</a>
     <button type="button" class="btn btn-primary btn-sm" data-print-btn>{{T .Lang "common.print"}}</button>
+    {{if .DocumentLink}}<a class="btn btn-ghost btn-sm" href="{{.DocumentLink}}?download=1">{{T .Lang "sales.download_copy"}}</a>{{end}}
   </div>
-
-  <article class="print-sheet">
-    <header class="print-header">
-      <div>
-        <h1 class="page-title">{{T "fi" "sales.print_invoice"}}</h1>
-        <p class="page-subtitle">{{.Company.Name}}</p>
-      </div>
-      <dl class="stack-sm">
-        <div><strong>{{T "fi" "sales.print_inv_no"}}:</strong> {{if .Invoice.Number}}{{.Invoice.Number}}{{else}}{{T "fi" "sales.draft_badge"}}{{end}}</div>
-        <div><strong>{{T "fi" "sales.print_inv_date"}}:</strong> {{.Invoice.Date}}</div>
-        {{if ne .Invoice.VATDate .Invoice.Date}}<div><strong>{{T "fi" "sales.print_vat_date"}}:</strong> {{.Invoice.VATDate}}</div>{{end}}
-        <div><strong>{{T "fi" "sales.print_due_date"}}:</strong> {{.Invoice.DueDate}}</div>
-      </dl>
-    </header>
-
-    <div class="print-parties">
-      <div class="stack-sm">
-        <h2 class="section-title">{{T "fi" "sales.print_supplier"}}</h2>
-        <div><strong>{{.Company.Name}}</strong></div>
-        {{if .Company.Address}}<div>{{.Company.Address}}</div>{{end}}
-        <div>{{T "fi" "sales.print_bid"}}: {{.Company.BusinessID}}</div>
-        {{if .Company.VATNumber}}<div>{{T "fi" "sales.print_vat_no"}}: {{.Company.VATNumber}}</div>{{end}}
-        {{if .Company.IBAN}}<div>{{T "fi" "sales.print_iban"}}: {{.Company.IBAN}}</div>{{end}}
-        {{if .Company.Email}}<div>{{.Company.Email}}</div>{{end}}
-      </div>
-
-      <div class="stack-sm">
-        <h2 class="section-title">{{T "fi" "sales.print_buyer"}}</h2>
-        <div><strong>{{.Invoice.CustomerName}}</strong></div>
-        {{if .Invoice.Contact}}
-          {{if .Invoice.Contact.Address}}<div>{{.Invoice.Contact.Address}}</div>{{end}}
-          {{if .Invoice.Contact.BusinessID}}<div>{{T "fi" "sales.print_bid"}}: {{.Invoice.Contact.BusinessID}}</div>{{end}}
-          {{if .Invoice.Contact.VATNumber}}<div>{{T "fi" "sales.print_vat_no"}}: {{.Invoice.Contact.VATNumber}}</div>{{end}}
-        {{end}}
-      </div>
-    </div>
-
-    <div class="table-wrap">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>{{T "fi" "common.description"}}</th>
-            <th class="num">{{T "fi" "common.qty"}}</th>
-            <th class="num">{{T "fi" "common.unit_price"}}{{if eq .Invoice.PriceBasis "gross"}} ({{T "fi" "vatform.incl_vat"}}){{end}}</th>
-            <th class="num">{{T "fi" "common.vat_rate"}}</th>
-            <th class="num">{{T "fi" "common.net"}}</th>
-            <th class="num">{{T "fi" "common.vat"}}</th>
-            <th class="num">{{T "fi" "common.gross"}}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {{range .Invoice.Lines}}
-          <tr>
-            <td>{{.Description}}</td>
-            <td class="num">{{FormatQty .QtyMilli "fi"}}</td>
-            <td class="num">{{FormatEUR .UnitPriceCents "fi"}}</td>
-            <td class="num">{{FormatVATRate .VATRateBP "fi"}}</td>
-            <td class="num">{{FormatEUR .NetCents "fi"}}</td>
-            <td class="num">{{FormatEUR .VATCents "fi"}}</td>
-            <td class="num">{{FormatEUR .GrossCents "fi"}}</td>
-          </tr>
-          {{end}}
-        </tbody>
-      </table>
-    </div>
-
-    {{if .Invoice.VATBreakdown}}
-    <h3 class="section-title">{{T "fi" "sales.vat_breakdown"}}</h3>
-    <div class="table-wrap">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>{{T "fi" "common.vat_rate"}}</th>
-            <th class="num">{{T "fi" "common.net"}}</th>
-            <th class="num">{{T "fi" "common.vat"}}</th>
-            <th class="num">{{T "fi" "common.gross"}}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {{range .Invoice.VATBreakdown}}
-          <tr>
-            <td>{{FormatVATRate .VATRateBP "fi"}}</td>
-            <td class="num">{{FormatEUR .NetCents "fi"}}</td>
-            <td class="num">{{FormatEUR .VATCents "fi"}}</td>
-            <td class="num">{{FormatEUR .GrossCents "fi"}}</td>
-          </tr>
-          {{end}}
-        </tbody>
-      </table>
-    </div>
-    {{end}}
-
-    <div class="totals-bar">
-      <div class="totals-item"><span class="totals-label">{{T "fi" "common.net"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalNetCents "fi"}}</span></div>
-      <div class="totals-item"><span class="totals-label">{{T "fi" "common.vat"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalVATCents "fi"}}</span></div>
-      <div class="totals-item"><span class="totals-label">{{T "fi" "common.gross"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalGrossCents "fi"}}</span></div>
-    </div>
-
-    {{if eq .Invoice.VATScopeReason "outside_vat_interval"}}
-    <p class="why-box">{{T "fi" "sales.outside_vat"}}</p>
-    {{else if or (eq .Invoice.VATScopeReason "not_registered") (and .Invoice.Legacy (not .Company.VATRegistered) (eq .Invoice.TotalVATCents 0))}}
-    <p class="why-box">{{T "fi" "sales.print_non_vat_note"}}</p>
-    {{else if .Invoice.Legacy}}
-    {{if eq .Invoice.VATTreatment "eu_b2b"}}
-    <p class="why-box">{{T "fi" "sales.print_rc_note"}}</p>
-    {{else if eq .Invoice.VATTreatment "exempt"}}
-    <p class="why-box">{{T "fi" "sales.print_exempt_note"}}</p>
-    {{end}}
-    {{else}}
-    {{range .Invoice.VATCodes}}{{if PrintNoteKey .}}
-    <p class="why-box">{{T "fi" (PrintNoteKey .)}}</p>
-    {{end}}{{end}}
-    {{range .Invoice.ExemptGroundsUsed}}
-    <p class="field-hint">{{T "fi" "sales.print_exempt_grounds"}}: {{T "fi" (printf "exempt.%s" .)}}</p>
-    {{end}}
-    {{end}}
-
-    {{if .Invoice.Notes}}
-    <p class="field-hint">{{.Invoice.Notes}}</p>
-    {{end}}
-  </article>
+  {{with .Doc}}
+  <p class="field-hint no-print">{{T $.Lang "sales.archived_copy_hint"}} SHA-256 <code class="hash">{{.ContentSHA256}}</code> · {{if .ContentIntact}}{{T $.Lang "sales.copy_intact"}}{{else}}{{T $.Lang "sales.copy_altered"}}{{end}}</p>
+  {{end}}
+  {{.Sheet}}
 </section>
 {{end}}

@@ -215,9 +215,11 @@ func SuggestMatches(ctx context.Context, q ledger.Querier, txn BankTransaction) 
 	if txn.AmountCents > 0 {
 		rows, err := q.QueryContext(
 			ctx,
-			`SELECT id, COALESCE(number, ''), customer_name, date, total_gross_cents
-			 FROM sales_invoices
-			 WHERE status = 'sent' AND total_gross_cents = ?
+			`SELECT id, number, customer_name, date, outstanding FROM (
+			   SELECT s.id, COALESCE(s.number, '') AS number, s.customer_name, s.date,
+			          s.total_gross_cents + COALESCE((SELECT SUM(c.total_gross_cents) FROM sales_credit_notes c WHERE c.invoice_id = s.id), 0) AS outstanding
+			   FROM sales_invoices s WHERE s.status = 'sent')
+			 WHERE outstanding = ?
 			 ORDER BY date ASC, id ASC`,
 			txn.AmountCents,
 		)
@@ -325,7 +327,7 @@ func MatchToInvoice(ctx context.Context, db *sql.DB, txnID int64, kind string, i
 		if invErr != nil {
 			return 0, invErr
 		}
-		if inv.Status != "sent" || inv.TotalGrossCents != txn.AmountCents {
+		if inv.Status != "sent" || inv.OutstandingGrossCents() != txn.AmountCents {
 			return 0, ErrMatchMismatch
 		}
 		entryID, err = invoicing.MarkSalesInvoicePaidTx(ctx, tx, invoiceID, txn.Date, &txnID, userID)

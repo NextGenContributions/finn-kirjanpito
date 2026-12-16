@@ -18,7 +18,7 @@ func TestTaxFactTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
-	if _, execErr := database.Exec(`INSERT INTO company (id, name, business_id, vat_registered, vat_period, fy_start_month, created_at) VALUES (1, 'Test Oy', '1234567-8', 1, 'quarterly', 1, '2026-01-01')`); execErr != nil {
+	if _, execErr := database.Exec(`INSERT INTO company (id, name, business_id, vat_number, address, vat_registered, vat_period, fy_start_month, created_at) VALUES (1, 'Test Oy', '1234567-1', 'FI12345671', 'Testikatu 1, 00100 Helsinki', 1, 'quarterly', 1, '2026-01-01')`); execErr != nil {
 		t.Fatal(execErr)
 	}
 	ctx := context.Background()

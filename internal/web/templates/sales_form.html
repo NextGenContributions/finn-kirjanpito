@@ -44,6 +44,12 @@
           <input id="s-due" type="date" name="due_date" value="{{.DueDate}}" required>
         </div>
 
+        <div class="field">
+          <label for="s-supply">{{T .Lang "sales.supply_date"}}</label>
+          <input id="s-supply" type="date" name="supply_date" value="{{.SupplyDate}}">
+          <span class="field-hint">{{T .Lang "sales.supply_date_hint"}}</span>
+        </div>
+
         {{template "vat_fields" (.VATFields "s")}}
       </div>
 

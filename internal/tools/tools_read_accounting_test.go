@@ -21,8 +21,8 @@ func TestCompanyCalendarAndQuarterlyReturn(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
-	if _, seedErr := database.Exec(`INSERT INTO company (id,name,business_id,vat_registered,vat_period,fy_start_month,created_at)
-			VALUES (1,'Existing Oy','1234567-8',1,'quarterly',1,'2024-01-01')`); seedErr != nil {
+	if _, seedErr := database.Exec(`INSERT INTO company (id,name,business_id,vat_number,address,vat_registered,vat_period,fy_start_month,created_at)
+			VALUES (1,'Existing Oy','1234567-1','FI12345671','Testikatu 1, 00100 Helsinki',1,'quarterly',1,'2024-01-01')`); seedErr != nil {
 		t.Fatal(seedErr)
 	}
 	user, err := auth.CreateUser(ctx, database, "admin@example.test", "Admin", "sufficiently long password", "admin")
@@ -86,7 +86,7 @@ func TestAccountingReadToolsAndVATFiling(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = database.Close() })
-	_, err = database.Exec(`INSERT INTO company (id, name, business_id, vat_registered, vat_period, fy_start_month, created_at) VALUES (1, 'Test Oy', '1234567-8', 1, 'quarterly', 1, '2026-01-01')`)
+	_, err = database.Exec(`INSERT INTO company (id, name, business_id, vat_number, address, vat_registered, vat_period, fy_start_month, created_at) VALUES (1, 'Test Oy', '1234567-1', 'FI12345671', 'Testikatu 1, 00100 Helsinki', 1, 'quarterly', 1, '2026-01-01')`)
 	if err != nil {
 		t.Fatal(err)
 	}

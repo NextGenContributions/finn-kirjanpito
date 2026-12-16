@@ -132,6 +132,15 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("GET /sales/{id}/print", s.requireAuth(s.handleSalesPrint))
 	mux.HandleFunc("POST /sales/{id}/pay", s.requireAuth(s.handleSalesPay))
 	mux.HandleFunc("POST /sales/{id}/credit", s.requireAuth(s.handleSalesCredit))
+	mux.HandleFunc("GET /sales/{id}/document", s.requireAuth(s.handleSalesDocument))
+	mux.HandleFunc("POST /sales/{id}/deliveries", s.requireAuth(s.handleSalesDelivery))
+
+	// Sales credit notes
+	mux.HandleFunc("GET /credit-notes/csv", s.requireAuth(s.handleCreditNotesCSV))
+	mux.HandleFunc("GET /credit-notes/{id}", s.requireAuth(s.handleCreditNoteDetail))
+	mux.HandleFunc("GET /credit-notes/{id}/print", s.requireAuth(s.handleCreditNotePrint))
+	mux.HandleFunc("GET /credit-notes/{id}/document", s.requireAuth(s.handleCreditNoteDocument))
+	mux.HandleFunc("POST /credit-notes/{id}/deliveries", s.requireAuth(s.handleCreditNoteDelivery))
 
 	// Purchase invoices
 	mux.HandleFunc("GET /purchases", s.requireAuth(s.handlePurchasesList))

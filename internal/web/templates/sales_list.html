@@ -16,6 +16,7 @@
     <a class="btn btn-sm {{if eq .StatusFilter "draft"}}btn-primary{{else}}btn-ghost{{end}}" href="/sales?status=draft">{{T .Lang "sales.status_draft"}}</a>
     <a class="btn btn-sm {{if eq .StatusFilter "sent"}}btn-primary{{else}}btn-ghost{{end}}" href="/sales?status=sent">{{T .Lang "sales.status_sent"}}</a>
     <a class="btn btn-sm {{if eq .StatusFilter "paid"}}btn-primary{{else}}btn-ghost{{end}}" href="/sales?status=paid">{{T .Lang "sales.status_paid"}}</a>
+    <a class="btn btn-sm {{if eq .StatusFilter "partially_credited"}}btn-primary{{else}}btn-ghost{{end}}" href="/sales?status=partially_credited">{{T .Lang "sales.status_partially_credited"}}</a>
     <a class="btn btn-sm {{if eq .StatusFilter "credited"}}btn-primary{{else}}btn-ghost{{end}}" href="/sales?status=credited">{{T .Lang "sales.status_credited"}}</a>
   </div>
 
@@ -44,10 +45,13 @@
             <td>{{.DueDate}}</td>
             <td>{{.CustomerName}}</td>
             <td>
-              {{if eq .Status "paid"}}<span class="badge badge-success">{{T $.Lang "sales.status_paid"}}</span>
-              {{else if eq .Status "sent"}}<span class="badge badge-warn">{{T $.Lang "sales.status_sent"}}</span>
-              {{else if eq .Status "credited"}}<span class="badge badge-danger">{{T $.Lang "sales.status_credited"}}</span>
+              {{$st := .DisplayStatus}}
+              {{if eq $st "paid"}}<span class="badge badge-success">{{T $.Lang "sales.status_paid"}}</span>
+              {{else if eq $st "sent"}}<span class="badge badge-warn">{{T $.Lang "sales.status_sent"}}</span>
+              {{else if eq $st "partially_credited"}}<span class="badge badge-warn">{{T $.Lang "sales.status_partially_credited"}}</span>
+              {{else if eq $st "credited"}}<span class="badge badge-danger">{{T $.Lang "sales.status_credited"}}</span>
               {{else}}<span class="badge">{{T $.Lang "sales.status_draft"}}</span>{{end}}
+              {{if .Issued}}{{if .Delivered}}<span class="badge badge-success">{{T $.Lang "sales.delivered"}}</span>{{else}}<span class="badge badge-muted">{{T $.Lang "sales.not_delivered"}}</span>{{end}}{{end}}
             </td>
             <td class="num">{{FormatEUR .TotalNetCents $.Lang}}</td>
             <td class="num">{{FormatEUR .TotalVATCents $.Lang}}</td>
@@ -65,6 +69,48 @@
     </div>
     {{else}}
     <p class="empty-state">{{T .Lang "sales.empty"}}</p>
+    {{end}}
+  </section>
+
+  <section class="card stack-md">
+    <div class="card-head">
+      <h2 class="section-title">{{T .Lang "credit.list_title"}}</h2>
+      <a class="btn btn-ghost btn-sm" href="/credit-notes/csv">{{T .Lang "common.export_csv"}}</a>
+    </div>
+    {{if .CreditNotes}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "credit.number"}}</th>
+            <th>{{T .Lang "common.date"}}</th>
+            <th>{{T .Lang "credit.invoice"}}</th>
+            <th>{{T .Lang "sales.customer"}}</th>
+            <th>{{T .Lang "credit.purpose"}}</th>
+            <th class="num">{{T .Lang "common.gross"}}</th>
+            <th>{{T .Lang "common.actions"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .CreditNotes}}
+          <tr>
+            <td><strong>{{.Number}}</strong></td>
+            <td>{{.Date}}</td>
+            <td><a href="/sales/{{.InvoiceID}}">{{.InvoiceNumber}}</a></td>
+            <td>{{.CustomerName}}</td>
+            <td>{{T $.Lang (printf "credit.purpose_%s" .Purpose)}}</td>
+            <td class="num"><strong>{{FormatEUR .TotalGrossCents $.Lang}}</strong></td>
+            <td class="btn-group">
+              <a class="btn btn-ghost btn-sm" href="/credit-notes/{{.ID}}">{{T $.Lang "common.view"}}</a>
+              <a class="btn btn-ghost btn-sm" href="/credit-notes/{{.ID}}/print">{{T $.Lang "common.print"}}</a>
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "credit.empty"}}</p>
     {{end}}
   </section>
 </section>

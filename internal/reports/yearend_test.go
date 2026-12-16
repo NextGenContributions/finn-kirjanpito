@@ -221,7 +221,7 @@ func setupLockTrace(t *testing.T) (*sql.DB, *int64) {
 	}
 	admin := &adminID
 	invID, err := invoicing.CreateSalesDraft(ctx, sqlDB, invoicing.SalesInvoiceInput{
-		CustomerName: "Asiakas Oy", Date: "2025-11-10", DueDate: "2025-11-24", VATTreatment: "domestic",
+		ContactID: &testCustomerID, CustomerName: "Asiakas Oy", Date: "2025-11-10", DueDate: "2025-11-24", VATTreatment: "domestic",
 		Lines: []invoicing.SalesLineInput{{Description: "Consulting", QtyMilli: 1000, UnitPriceCents: 100000, VATRateBP: 2550}},
 	}, admin)
 	if err != nil {
