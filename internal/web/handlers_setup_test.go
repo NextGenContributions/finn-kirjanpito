@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/config"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
@@ -123,6 +124,12 @@ func TestSetupLoginLogoutAndCSRF(t *testing.T) {
 		t.Fatalf("found forbidden inline style attribute in /setup HTML")
 	}
 	csrf := extractCSRFFromHTML(t, setupHTML)
+	now := time.Now()
+	if !strings.Contains(setupHTML, `name="book_start_date" type="date" value="`+now.Format("2006")+`-01-01"`) ||
+		!strings.Contains(setupHTML, `name="vat_start_date" type="date" value="`+now.Format(time.DateOnly)+`"`) ||
+		!strings.Contains(setupHTML, `name="vat_end_date" type="date" value=""`) {
+		t.Fatal("missing setup calendar defaults")
+	}
 
 	// 4. POST /setup without CSRF returns 403.
 	noCSRFResp, err := http.PostForm(ts.URL+"/setup", url.Values{
@@ -149,8 +156,20 @@ func TestSetupLoginLogoutAndCSRF(t *testing.T) {
 		"vat_number":             {"FI12345678"},
 		"vat_period":             {"quarterly"},
 		"fy_start_month":         {"1"},
+		"book_start_date":        {"2024-01-01"},
+		"vat_start_date":         {"2025-08-15"},
+		"vat_end_date":           {"2025-08-14"},
 		"bank_name":              {"OP Yritystili"},
 	}
+	resp, err = client.PostForm(ts.URL+"/setup", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = readBody(t, resp)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("reversed VAT dates: got %d", resp.StatusCode)
+	}
+	form.Set("vat_end_date", "2025-09-15")
 	resp, err = client.PostForm(ts.URL+"/setup", form)
 	if err != nil {
 		t.Fatalf("POST /setup: %v", err)
@@ -198,6 +217,16 @@ func TestSetupLoginLogoutAndCSRF(t *testing.T) {
 		t.Fatalf("dashboard missing expected company or checklist progress")
 	}
 	dashCSRF := extractCSRFFromHTML(t, dashHTML)
+	resp, err = client.Get(ts.URL + "/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := readBody(t, resp)
+	for _, field := range []string{"book_start_date", "vat_start_date", "vat_end_date"} {
+		if !strings.Contains(settings, `name="`+field+`" type="date" value="`+form.Get(field)+`"`) {
+			t.Fatalf("settings missing saved %s", field)
+		}
+	}
 
 	// 8. Switch language to Finnish via POST /lang.
 	resp, err = client.PostForm(ts.URL+"/lang", url.Values{

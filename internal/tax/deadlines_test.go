@@ -76,6 +76,19 @@ func TestVATPeriodDueDate(t *testing.T) {
 	}
 }
 
+func TestCalendarDateValidation(t *testing.T) {
+	for _, cal := range []Calendar{
+		{BookStartDate: "2025-02-29"},
+		{VATEndDate: "2025-02-29"},
+		{BookStartDate: "2025-03-01", VATEndDate: "2025-02-28"},
+		{VATStartDate: "2025-03-01", VATEndDate: "2025-02-28"},
+	} {
+		if err := cal.ValidateDates(); err == nil {
+			t.Errorf("accepted invalid calendar: %+v", cal)
+		}
+	}
+}
+
 func TestCorporateAndEUDeadlines(t *testing.T) {
 	// 2027 FY ending 2027-12-31: 4 months -> 2028-04-30 (Sunday), 2028-05-01 (Vappu holiday) -> 2028-05-02 (Tuesday).
 	got6B := Form6BDueDate(dateUTC(2027, time.December, 31))
@@ -107,10 +120,10 @@ func TestCorporateAndEUDeadlines(t *testing.T) {
 }
 
 func TestGenerateDeadlinesVariants(t *testing.T) {
-	now := dateUTC(2026, time.June, 15)
+	now := dateUTC(2026, time.December, 15)
 
 	t.Run("monthly VAT + EU sales + 6B/PRH", func(t *testing.T) {
-		got, err := GenerateDeadlines(true, "monthly", 1, "", now, []string{"2026-05", "2026-05"})
+		got, err := GenerateDeadlines(Calendar{VATRegistered: true, VATPeriod: "monthly", FYStartMonth: 1}, now, []string{"2026-05", "2026-05"})
 		if err != nil {
 			t.Fatalf("GenerateDeadlines monthly: %v", err)
 		}
@@ -128,7 +141,7 @@ func TestGenerateDeadlinesVariants(t *testing.T) {
 	})
 
 	t.Run("quarterly VAT", func(t *testing.T) {
-		got, err := GenerateDeadlines(true, "quarterly", 1, "", now, nil)
+		got, err := GenerateDeadlines(Calendar{VATRegistered: true, VATPeriod: "quarterly", FYStartMonth: 1}, now, nil)
 		if err != nil {
 			t.Fatalf("GenerateDeadlines quarterly: %v", err)
 		}
@@ -148,7 +161,7 @@ func TestGenerateDeadlinesVariants(t *testing.T) {
 	})
 
 	t.Run("annual VAT", func(t *testing.T) {
-		got, err := GenerateDeadlines(true, "annual", 1, "", now, nil)
+		got, err := GenerateDeadlines(Calendar{VATRegistered: true, VATPeriod: "annual", FYStartMonth: 1}, now, nil)
 		if err != nil {
 			t.Fatalf("GenerateDeadlines annual: %v", err)
 		}
@@ -171,7 +184,7 @@ func TestGenerateDeadlinesVariants(t *testing.T) {
 	})
 
 	t.Run("not VAT-registered skips VAT periods", func(t *testing.T) {
-		got, err := GenerateDeadlines(false, "monthly", 4, "", dateUTC(2026, time.May, 10), nil)
+		got, err := GenerateDeadlines(Calendar{VATPeriod: "monthly", FYStartMonth: 4}, dateUTC(2026, time.May, 10), nil)
 		if err != nil {
 			t.Fatalf("GenerateDeadlines non-VAT: %v", err)
 		}
@@ -205,20 +218,22 @@ func TestGenerateDeadlinesRespectsVATStartDate(t *testing.T) {
 	const start = "2026-08-15"
 
 	t.Run("monthly clips periods that ended before the start", func(t *testing.T) {
-		got, err := GenerateDeadlines(true, "monthly", 1, start, now, nil)
+		got, err := GenerateDeadlines(Calendar{VATRegistered: true, VATPeriod: "monthly", FYStartMonth: 1, VATStartDate: start, BookStartDate: "2025-01-01"}, now, nil)
 		if err != nil {
 			t.Fatalf("GenerateDeadlines: %v", err)
 		}
 		var periods []string
+		prior := map[string]bool{}
 		for _, d := range got {
 			if d.Kind == "vat" {
 				periods = append(periods, d.Period)
 			}
-			if d.Kind == "6b" || d.Kind == "prh" {
-				if d.Period == "2025" {
-					t.Fatalf("previous financial year must be skipped when it ended before the start: %+v", d)
-				}
+			if d.Period == "2025" {
+				prior[d.Kind] = true
 			}
+		}
+		if !prior["6b"] || !prior["prh"] {
+			t.Fatalf("VAT registration removed earlier obligations: %v", prior)
 		}
 		if len(periods) != 5 {
 			t.Fatalf("VAT periods = %v, want 2026-08..2026-12", periods)
@@ -231,7 +246,7 @@ func TestGenerateDeadlinesRespectsVATStartDate(t *testing.T) {
 	})
 
 	t.Run("quarterly keeps the quarter that contains the start", func(t *testing.T) {
-		got, err := GenerateDeadlines(true, "quarterly", 1, start, now, nil)
+		got, err := GenerateDeadlines(Calendar{VATRegistered: true, VATPeriod: "quarterly", FYStartMonth: 1, VATStartDate: start}, now, nil)
 		if err != nil {
 			t.Fatalf("GenerateDeadlines: %v", err)
 		}
@@ -247,7 +262,7 @@ func TestGenerateDeadlinesRespectsVATStartDate(t *testing.T) {
 	})
 
 	t.Run("annual only current year", func(t *testing.T) {
-		got, err := GenerateDeadlines(true, "annual", 1, start, now, nil)
+		got, err := GenerateDeadlines(Calendar{VATRegistered: true, VATPeriod: "annual", FYStartMonth: 1, VATStartDate: start}, now, nil)
 		if err != nil {
 			t.Fatalf("GenerateDeadlines: %v", err)
 		}
@@ -263,7 +278,7 @@ func TestGenerateDeadlinesRespectsVATStartDate(t *testing.T) {
 	})
 
 	t.Run("empty start keeps the two-year window", func(t *testing.T) {
-		got, err := GenerateDeadlines(true, "monthly", 1, "", now, nil)
+		got, err := GenerateDeadlines(Calendar{VATRegistered: true, VATPeriod: "monthly", FYStartMonth: 1}, now, nil)
 		if err != nil {
 			t.Fatalf("GenerateDeadlines: %v", err)
 		}

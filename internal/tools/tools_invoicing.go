@@ -55,7 +55,7 @@ type invoiceArgs struct {
 }
 
 func salesData(i invoicing.SalesInvoice, lang string) map[string]any {
-	return map[string]any{"id": i.ID, "number": i.Number, "contact_id": i.ContactID, "customer_name": i.CustomerName, "date": i.Date, "due_date": i.DueDate, "status": i.Status, "notes": i.Notes, "vat_treatment": i.VATTreatment, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "total_gross_eur": money.FormatEUR(i.TotalGrossCents, lang), "journal_entry_id": i.JournalEntryID, "created_at": i.CreatedAt}
+	return map[string]any{"id": i.ID, "number": i.Number, "contact_id": i.ContactID, "customer_name": i.CustomerName, "date": i.Date, "due_date": i.DueDate, "status": i.Status, "notes": i.Notes, "vat_treatment": i.VATTreatment, "vat_scope_reason": i.VATScopeReason, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "total_gross_eur": money.FormatEUR(i.TotalGrossCents, lang), "journal_entry_id": i.JournalEntryID, "created_at": i.CreatedAt}
 }
 
 func purchaseData(i invoicing.PurchaseInvoice) map[string]any {

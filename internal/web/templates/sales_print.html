@@ -101,7 +101,9 @@
       <div class="totals-item"><span class="totals-label">{{T "fi" "common.gross"}}</span><span class="totals-val">{{FormatEUR .Invoice.TotalGrossCents "fi"}}</span></div>
     </div>
 
-    {{if not .Company.VATRegistered}}
+    {{if eq .Invoice.VATScopeReason "outside_vat_interval"}}
+    <p class="why-box">{{T "fi" "sales.outside_vat"}}</p>
+    {{else if or (eq .Invoice.VATScopeReason "not_registered") (and (not .Company.VATRegistered) (eq .Invoice.TotalVATCents 0))}}
     <p class="why-box">{{T "fi" "sales.print_non_vat_note"}}</p>
     {{else if eq .Invoice.VATTreatment "eu_b2b"}}
     <p class="why-box">{{T "fi" "sales.print_rc_note"}}</p>

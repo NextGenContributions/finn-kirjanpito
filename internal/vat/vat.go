@@ -1,3 +1,4 @@
+// Package vat computes Finnish VAT returns, MyTax summaries and filing locks.
 package vat
 
 import (
@@ -5,13 +6,27 @@ import (
 	"context"
 	"database/sql"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
+
+type Period = tax.Period
+
+var ErrFilingConflict = errors.New("VAT period is incomplete, mismatched or conflicts with local filing history")
+
+func ParsePeriod(ctx context.Context, q ledger.Querier, code string) (Period, error) {
+	cal, err := tax.LoadCalendar(ctx, q)
+	if err != nil {
+		return Period{}, err
+	}
+	return cal.ParsePeriod(code, time.Now().UTC())
+}
 
 // ReturnSummary holds all Finnish MyTax (OmaVero) VAT return figures for one period.
 type ReturnSummary struct {
@@ -44,9 +59,11 @@ type ReturnSummary struct {
 	LedgerVarianceCents int64
 	HasLedgerVariance   bool
 
-	IsNil     bool
-	IsFiled   bool
-	IsOverdue bool
+	IsNil           bool
+	IsFiled         bool
+	IsOverdue       bool
+	HistoryConflict bool
+	CanMarkFiled    bool
 }
 
 // ComputeReturn aggregates sales invoices, purchase invoices, and VAT ledger postings
@@ -57,6 +74,12 @@ func ComputeReturn(ctx context.Context, q ledger.Querier, period Period, today t
 		return ReturnSummary{}, err
 	}
 
+	cal := comp.Calendar()
+	period, err = cal.ParsePeriod(period.Code, today)
+	if err != nil {
+		return ReturnSummary{}, err
+	}
+	start, end := cal.ReturnBounds(period)
 	s := ReturnSummary{
 		Period:        period,
 		VATRegistered: comp.VATRegistered,
@@ -69,9 +92,10 @@ func ComputeReturn(ctx context.Context, q ledger.Querier, period Period, today t
 		 FROM sales_invoices si
 		 JOIN sales_invoice_lines sl ON sl.invoice_id = si.id
 		 WHERE si.status IN ('sent', 'paid')
+		   AND si.vat_scope_reason = ''
 		   AND si.date >= ? AND si.date <= ?
 		 GROUP BY si.vat_treatment, sl.vat_rate_bp`,
-		period.StartDate, period.EndDate,
+		start, end,
 	)
 	if err != nil {
 		return ReturnSummary{}, fmt.Errorf("query vat sales: %w", err)
@@ -123,7 +147,7 @@ func ComputeReturn(ctx context.Context, q ledger.Querier, period Period, today t
 		 WHERE status != 'reversed'
 		   AND date >= ? AND date <= ?
 		 GROUP BY vat_treatment`,
-		period.StartDate, period.EndDate,
+		start, end,
 	)
 	if err != nil {
 		return ReturnSummary{}, fmt.Errorf("query vat purchases: %w", err)
@@ -165,7 +189,7 @@ func ComputeReturn(ctx context.Context, q ledger.Querier, period Period, today t
 		 JOIN accounts a ON a.id = p.account_id
 		 JOIN journal_entries j ON j.id = p.entry_id
 		 WHERE a.code = '2960' AND j.date >= ? AND j.date <= ?`,
-		period.StartDate, period.EndDate,
+		start, end,
 	).Scan(&s.Ledger2960NetCents); err != nil {
 		return ReturnSummary{}, fmt.Errorf("query ledger 2960: %w", err)
 	}
@@ -176,7 +200,7 @@ func ComputeReturn(ctx context.Context, q ledger.Querier, period Period, today t
 		 JOIN accounts a ON a.id = p.account_id
 		 JOIN journal_entries j ON j.id = p.entry_id
 		 WHERE a.code = '1918' AND j.date >= ? AND j.date <= ?`,
-		period.StartDate, period.EndDate,
+		start, end,
 	).Scan(&s.Ledger1918NetCents); err != nil {
 		return ReturnSummary{}, fmt.Errorf("query ledger 1918: %w", err)
 	}
@@ -188,17 +212,12 @@ func ComputeReturn(ctx context.Context, q ledger.Querier, period Period, today t
 	// 4. Nil check & filed status.
 	s.IsNil = salesDocs == 0 && purchDocs == 0 && s.Ledger2960NetCents == 0 && s.Ledger1918NetCents == 0
 
-	var filed int
-	if err := q.QueryRowContext(
-		ctx,
-		`SELECT EXISTS (
-			SELECT 1 FROM deadlines WHERE kind = 'vat' AND period = ? AND status = 'done'
-		)`,
-		period.Code,
-	).Scan(&filed); err != nil {
-		return ReturnSummary{}, fmt.Errorf("query VAT filing status: %w", err)
+	filed, conflict, historyErr := filingStatus(ctx, q, period)
+	if historyErr != nil {
+		return ReturnSummary{}, historyErr
 	}
-	s.IsFiled = filed == 1
+	s.IsFiled, s.HistoryConflict = filed, conflict
+	s.CanMarkFiled = !s.IsFiled && !s.HistoryConflict && period.EndDate < today.Format(time.DateOnly)
 
 	if !s.IsFiled && !today.IsZero() {
 		todayStr := today.Format("2006-01-02")
@@ -210,6 +229,24 @@ func ComputeReturn(ctx context.Context, q ledger.Querier, period Period, today t
 	return s, nil
 }
 
+// A local mark is not proof of submission. Never infer a filing from a lock or
+// audit entry when an older sync may have removed the corresponding deadline.
+func filingStatus(ctx context.Context, q ledger.Querier, p Period) (done, conflict bool, err error) {
+	var audited bool
+	var locks, vatLocks int
+	err = q.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM deadlines WHERE kind='vat' AND period=? AND status='done'),
+		EXISTS(SELECT 1 FROM audit_log WHERE action='vat_period_filed'
+			AND (detail=? OR (actor_source='mcp' AND detail LIKE 'MCP: % — ' || ?))),
+		COUNT(*), COUNT(*) FILTER (WHERE kind='vat')
+		FROM period_locks WHERE period BETWEEN ? AND ?`,
+		p.Code, p.Code, p.Code, p.Months[0], p.Months[len(p.Months)-1]).Scan(&done, &audited, &locks, &vatLocks)
+	if err != nil {
+		return false, false, fmt.Errorf("check VAT history: %w", err)
+	}
+	return done, done != audited || (done && locks != len(p.Months)) || (!done && vatLocks > 0), nil
+}
+
 // MarkPeriodFiled locks all calendar months belonging to period and records an audit trail row.
 func MarkPeriodFiled(ctx context.Context, db *sql.DB, period Period, userID *int64) error {
 	tx, err := db.BeginTx(ctx, nil)
@@ -218,18 +255,40 @@ func MarkPeriodFiled(ctx context.Context, db *sql.DB, period Period, userID *int
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	cal, err := tax.LoadCalendar(ctx, tx)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	canonical, err := cal.ParsePeriod(period.Code, now)
+	if err != nil {
+		return err
+	}
+	if period.Kind != canonical.Kind || canonical.EndDate >= now.Format(time.DateOnly) || cal.OverlapsFiling(canonical) {
+		return ErrFilingConflict
+	}
+	period = canonical
+	done, conflict, err := filingStatus(ctx, tx, period)
+	if err != nil {
+		return err
+	}
+	if conflict {
+		return ErrFilingConflict
+	}
+	if done {
+		return nil
+	}
 	for _, m := range period.Months {
 		if err := ledger.LockPeriod(ctx, tx, m, "vat", userID); err != nil {
 			return err
 		}
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO deadlines (kind, period, due_date, status, done_at)
 		 VALUES ('vat', ?, ?, 'done', ?)
 		 ON CONFLICT(kind, period) DO UPDATE SET status = 'done', done_at = COALESCE(deadlines.done_at, excluded.done_at)`,
-		period.Code, period.DueDate, now,
+		period.Code, period.DueDate, now.Format(time.RFC3339),
 	); err != nil {
 		return fmt.Errorf("mark vat deadline done: %w", err)
 	}

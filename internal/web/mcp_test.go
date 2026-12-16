@@ -16,6 +16,10 @@ import (
 
 func TestMCPRoundTripAndTokenUI(t *testing.T) {
 	srv, database := newTestServer(t)
+	if _, err := database.Exec(`INSERT INTO company (id,name,business_id,vat_registered,vat_period,fy_start_month,created_at)
+		VALUES (1,'Test Oy','1234567-8',1,'quarterly',1,'2026-01-01')`); err != nil {
+		t.Fatal(err)
+	}
 	userID, err := auth.CreateUser(context.Background(), database, "mcp@example.com", "MCP", "a sufficiently long password", "admin")
 	if err != nil {
 		t.Fatal(err)

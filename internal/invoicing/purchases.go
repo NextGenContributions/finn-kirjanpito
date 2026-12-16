@@ -161,7 +161,7 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 	}
 
 	isReverseCharge := norm.VATTreatment == "reverse_charge" || norm.VATTreatment == "eu_b2b"
-	if comp.VATRegistered && vatSum > 0 {
+	if comp.Calendar().VATLiable(norm.Date) && vatSum > 0 {
 		postings = append(postings, ledger.PostingInput{
 			AccountID:   acc1918.ID,
 			DebitCents:  vatSum,
@@ -175,7 +175,7 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 		Description: norm.SupplierName,
 	})
 
-	if comp.VATRegistered && isReverseCharge && vatSum > 0 {
+	if comp.Calendar().VATLiable(norm.Date) && isReverseCharge && vatSum > 0 {
 		postings = append(postings, ledger.PostingInput{
 			AccountID:   acc2960.ID,
 			CreditCents: vatSum,
@@ -522,7 +522,7 @@ func preparePurchaseInvoice(ctx context.Context, tx *sql.Tx, in PurchaseInvoiceI
 		var bp int
 		var net, vat, gross int64
 		switch {
-		case !comp.VATRegistered || in.VATTreatment == "exempt":
+		case !comp.Calendar().VATLiable(in.Date) || in.VATTreatment == "exempt":
 			bp = 0
 			net, vat, gross, err = CalcLine(li.QtyMilli, li.UnitPriceCents, 0)
 		case isReverseCharge:

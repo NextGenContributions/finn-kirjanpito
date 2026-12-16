@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
 func setupReportsDB(t *testing.T) *sql.DB {
@@ -35,6 +37,42 @@ func accountID(t *testing.T, sqlDB *sql.DB, code string) int64 {
 		t.Fatalf("get account %s: %v", code, err)
 	}
 	return acc.ID
+}
+
+func TestCalendarTurnoverSpansTwoFinancialYears(t *testing.T) {
+	ctx := t.Context()
+	database := setupReportsDB(t)
+	if _, err := database.Exec(`UPDATE company SET fy_start_month=4`); err != nil {
+		t.Fatal(err)
+	}
+	for i, date := range []string{"2024-12-31", "2025-01-01", "2025-12-31", "2026-01-01"} {
+		id, err := invoicing.CreateSalesDraft(ctx, database, invoicing.SalesInvoiceInput{
+			CustomerName: "Client", Date: date, DueDate: date,
+			Lines: []invoicing.SalesLineInput{{Description: "Work", QtyMilli: 1000, UnitPriceCents: int64(i+1) * 100_00, VATRateBP: 2550}},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := invoicing.FinaliseSalesInvoice(ctx, database, id, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ledger.CreateEntry(ctx, database, ledger.EntryInput{
+		Date: "2025-02-15", Description: "Other income",
+		Lines: []ledger.PostingInput{
+			{AccountID: accountID(t, database, "1910"), DebitCents: 90000},
+			{AccountID: accountID(t, database, "4900"), CreditCents: 90000},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PostYearEndClosing(ctx, database, 2024, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := tax.CalendarTurnover(ctx, database, 2025)
+	if err != nil || got != 500_00 {
+		t.Fatalf("2025 net sales = %d, want 50000: %v", got, err)
+	}
 }
 
 func TestTrialBalanceCSVEscapesFormulaLikeAccountNames(t *testing.T) {

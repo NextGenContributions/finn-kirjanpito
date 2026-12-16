@@ -577,7 +577,7 @@ func (h *Handler) call(ctx context.Context, w http.ResponseWriter, req request, 
 				reply(w, req.ID, nil, -32602, "Invalid params")
 				return
 			}
-			period, err := vat.ParsePeriod(fields.Period)
+			period, err := vat.ParsePeriod(ctx, cc.DB, fields.Period)
 			if err != nil {
 				h.result(w, req.ID, tools.ToolResult{IsError: true, ErrorCode: "invalid_arguments", Summary: err.Error()})
 				return

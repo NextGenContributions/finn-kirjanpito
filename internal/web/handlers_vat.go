@@ -1,13 +1,14 @@
 package web
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
-	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 )
 
@@ -25,7 +26,7 @@ type vatDetailView struct {
 
 func (s *Server) handleVATList(w http.ResponseWriter, r *http.Request) {
 	lang := i18n.DetectLang(r)
-	comp, err := invoicing.LoadCompanyProfile(r.Context(), s.db)
+	comp, err := tax.LoadCalendar(r.Context(), s.db)
 	if err != nil {
 		slog.Error("load company for vat list", "error", err)
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
@@ -33,10 +34,7 @@ func (s *Server) handleVATList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now().UTC()
-	periods, err := vat.ListPeriodsForYears(comp.VATPeriod, []int{now.Year(), now.Year() - 1})
-	if err == nil {
-		periods = vat.FilterPeriodsSince(periods, comp.VATStartDate)
-	}
+	periods, err := comp.Periods([]int{now.Year(), now.Year() - 1}, now)
 	if err != nil {
 		slog.Error("list vat periods", "error", err)
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
@@ -48,7 +46,8 @@ func (s *Server) handleVATList(w http.ResponseWriter, r *http.Request) {
 		sum, cErr := vat.ComputeReturn(r.Context(), s.db, p, now)
 		if cErr != nil {
 			slog.Error("compute vat period", "period", p.Code, "error", cErr)
-			continue
+			http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+			return
 		}
 		summaries = append(summaries, sum)
 	}
@@ -63,7 +62,7 @@ func (s *Server) handleVATList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleVATDetail(w http.ResponseWriter, r *http.Request) {
 	lang := i18n.DetectLang(r)
-	period, err := vat.ParsePeriod(r.PathValue("period"))
+	period, err := vat.ParsePeriod(r.Context(), s.db, r.PathValue("period"))
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -83,12 +82,16 @@ func (s *Server) handleVATDetail(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVATFile(w http.ResponseWriter, r *http.Request) {
-	period, err := vat.ParsePeriod(r.PathValue("period"))
+	period, err := vat.ParsePeriod(r.Context(), s.db, r.PathValue("period"))
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
 	if err := vat.MarkPeriodFiled(r.Context(), s.db, period, currentUserID(r)); err != nil {
+		if errors.Is(err, vat.ErrFilingConflict) {
+			http.Error(w, i18n.T(i18n.DetectLang(r), "vat.filing_conflict"), http.StatusConflict)
+			return
+		}
 		slog.Error("mark vat period filed", "period", period.Code, "error", err)
 		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
 		return
@@ -98,7 +101,7 @@ func (s *Server) handleVATFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleVATCSV(w http.ResponseWriter, r *http.Request) {
 	lang := i18n.DetectLang(r)
-	period, err := vat.ParsePeriod(r.PathValue("period"))
+	period, err := vat.ParsePeriod(r.Context(), s.db, r.PathValue("period"))
 	if err != nil {
 		http.NotFound(w, r)
 		return

@@ -54,6 +54,7 @@ func BuildSystemPrompt(ctx context.Context, db *sql.DB, memory *MemoryStore, use
 		"user":  map[string]any{"name": user.Name, "email": user.Email, "role": user.Role},
 		"company": map[string]any{"name": company.Name, "business_id": company.BusinessID,
 			"vat_number": company.VATNumber, "vat_registered": company.VATRegistered,
+			"book_start_date": company.BookStartDate, "vat_start_date": company.VATStartDate, "vat_end_date": company.VATEndDate,
 			"vat_period": company.VATPeriod, "fy_start_month": company.FYStartMonth},
 		"financial_year_start": start.Format("2006-01-02"), "financial_year_end": end.Format("2006-01-02"),
 		"rates": rates, "page_context": page, "user_memory": content, "default_language": lang,

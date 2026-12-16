@@ -13,6 +13,8 @@ Arvonlisävero (**ALV**) on kulutusvero, jota yritys kerää myyntiensä yhteyde
 
 ALV-rekisteriin on ilmoittauduttava **viimeistään silloin**, kun kalenterivuoden liikevaihto ylittää **20 000 €** (ylittymispäivästä lukien). Huomaa, että alarajahuojennus päättyi **1.1.2025**, joten 20 000–30 000 euron välistä huojennusta ei enää ole. Yritys voi hakeutua rekisteriin myös vapaaehtoisesti ennen rajan täyttymistä, mikä on B2B-yrityksille usein järkevää ostojen ALV-vähennysten vuoksi. Jos yhtiö ei ole ALV-rekisterissä, laskuihin ei lisätä arvonlisäveroa eikä ostoista vähennetä ALV:tä.
 
+Anna käyttöönotossa tai asetuksissa **kirjanpidon alkupäivä** erillään ALV-rekisteröinnistä. Jos toimiva yhtiö rekisteröityy 15.8., aiemmat 6B- ja PRH-muistutukset säilyvät. Kolmannelle vuosineljännekselle lasketaan tapahtumat 15.8. alkaen tai kirjanpidon alkupäivästä, jos se on myöhemmin. Jos velvollisuus päättyy, pidä rekisteröinti valittuna ja anna viimeinen voimassaolopäivä. Molemmat rajapäivät sisältyvät jaksoon. Sen ulkopuolella myyntilaskulla näkyy ALV 0 % perusteluineen eikä ostoista vähennetä ALV:tä. Liikevaihtovaroitukset perustuvat kalenterivuoden myyntiin, eivät tilikauden tulokseen.
+
 ## Verokaudet ja määräpäivät
 
 Oletusverokausi on **kuukausi**. Kalenterivuoden liikevaihdon perusteella voit hakea OmaVerossa harvempaa ilmoitusjaksoa:

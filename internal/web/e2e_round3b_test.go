@@ -258,8 +258,8 @@ func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 	}
 	var vatDeadlineCount int
 	_ = sqlDB.QueryRow(`SELECT COUNT(*) FROM deadlines WHERE kind = 'vat'`).Scan(&vatDeadlineCount)
-	if vatDeadlineCount != 0 {
-		t.Fatalf("expected 0 VAT deadlines when not VAT-registered, got %d", vatDeadlineCount)
+	if vatDeadlineCount == 0 || strings.Contains(nonVATHTML, `href="/vat/2026-Q`) {
+		t.Fatalf("VAT history should be retained but not shown as active reminders, got %d stored rows", vatDeadlineCount)
 	}
 
 	// 7. Period locks: lock 2026-03, unlock requires confirm, unlock succeeds and logs to audit_log.

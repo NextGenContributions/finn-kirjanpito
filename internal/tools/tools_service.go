@@ -17,8 +17,8 @@ import (
 func (r *Registry) registerServiceTools() {
 	tools := []Tool{
 		{Name: "context_get", Description: "Get company and accounting context", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`), Handler: contextGet},
-		{Name: "company_update", Description: "Update company settings", AdminOnly: true, Mode: ModeWrite, DirtyKeys: []string{"settings", "dashboard", "deadlines", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name","business_id"],"properties":{"name":{"type":"string","minLength":1},"business_id":{"type":"string","minLength":1},"vat_registered":{"type":"boolean"},"vat_number":{"type":"string"},"vat_period":{"type":"string","enum":["monthly","quarterly","annual"]},"fy_start_month":{"type":"integer","minimum":1,"maximum":12},"bank_name":{"type":"string"},"iban":{"type":"string"},"email":{"type":"string"},"address":{"type":"string"}}}`), Handler: companyUpdate},
-		{Name: "deadlines_list", Description: "List compliance deadlines", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["all","open","done"]},"sync":{"type":"boolean"}}}`), Handler: deadlinesList},
+		{Name: "company_update", Description: "Update company settings. Dates are inclusive YYYY-MM-DD; use an empty string to clear a boundary.", AdminOnly: true, Mode: ModeWrite, DirtyKeys: []string{"settings", "dashboard", "deadlines", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name","business_id"],"properties":{"name":{"type":"string","minLength":1},"business_id":{"type":"string","minLength":1},"vat_registered":{"type":"boolean"},"vat_number":{"type":"string"},"vat_period":{"type":"string","enum":["monthly","quarterly","annual"]},"fy_start_month":{"type":"integer","minimum":1,"maximum":12},"book_start_date":{"type":"string"},"vat_start_date":{"type":"string"},"vat_end_date":{"type":"string"},"bank_name":{"type":"string"},"iban":{"type":"string"},"email":{"type":"string"},"address":{"type":"string"}}}`), Handler: companyUpdate},
+		{Name: "deadlines_list", Description: "List current reminders; use sync=false for all stored obligations including history", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["all","open","done"]},"sync":{"type":"boolean"}}}`), Handler: deadlinesList},
 		{Name: "deadline_set_status", Description: "Update a non-VAT deadline", Mode: ModeWrite, DirtyKeys: []string{"deadlines", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["deadline_id","done"],"properties":{"deadline_id":{"type":"integer","minimum":1},"done":{"type":"boolean"}}}`), Handler: deadlineSetStatus},
 		{Name: "vat_return_get", Description: "Get VAT return", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7}}}`), Handler: vatReturnGet},
 	}
@@ -56,8 +56,8 @@ func contextGet(ctx context.Context, cc CallContext, _ json.RawMessage) ToolResu
 		return domainError(err)
 	}
 	kpis := map[string]any{"cash_cents": bankStatus.Ledger1910Cents, "revenue_cents": revenue, "expenses_cents": expenses, "profit_cents": revenue - expenses}
-	if company.VATRegistered {
-		period, periodErr := vat.PeriodForDate(company.VATPeriod, now)
+	if company.Calendar().VATLiable(today) && today >= company.BookStartDate {
+		period, periodErr := tax.PeriodForDate(company.VATPeriod, now)
 		if periodErr != nil {
 			return domainError(periodErr)
 		}
@@ -105,14 +105,8 @@ func contextGet(ctx context.Context, cc CallContext, _ json.RawMessage) ToolResu
 		if d.Kind != "vat" && d.DueDate < today {
 			overdueDeadlines++
 		}
-		if d.Kind == "vat" {
-			period, parseErr := vat.ParsePeriod(d.Period)
-			if parseErr != nil {
-				return domainError(parseErr)
-			}
-			if period.EndDate < today {
-				unfiledVAT++
-			}
+		if d.Kind == "vat" && d.PeriodEnd < today {
+			unfiledVAT++
 		}
 	}
 	c := companyGet(ctx, cc, nil)
@@ -134,7 +128,7 @@ func vatReturnGet(ctx context.Context, cc CallContext, raw json.RawMessage) Tool
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
-	period, err := vat.ParsePeriod(a.Period)
+	period, err := vat.ParsePeriod(ctx, cc.DB, a.Period)
 	if err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
@@ -154,7 +148,7 @@ func vatReturnGet(ctx context.Context, cc CallContext, raw json.RawMessage) Tool
 		"total_input_vat": s.TotalInputVATCents, "net_payable": s.NetPayableCents,
 		"ledger_2960_net": s.Ledger2960NetCents, "ledger_1918_net": s.Ledger1918NetCents, "ledger_variance": s.LedgerVarianceCents,
 	}
-	summary := map[string]any{"period": s.Period, "vat_registered": s.VATRegistered, "has_ledger_variance": s.HasLedgerVariance, "is_nil": s.IsNil, "is_filed": s.IsFiled, "is_overdue": s.IsOverdue}
+	summary := map[string]any{"period": s.Period, "vat_registered": s.VATRegistered, "has_ledger_variance": s.HasLedgerVariance, "is_nil": s.IsNil, "is_filed": s.IsFiled, "is_overdue": s.IsOverdue, "history_conflict": s.HistoryConflict}
 	for name, cents := range amounts {
 		summary[name+"_cents"] = cents
 		summary[name+"_eur"] = money.FormatEUR(cents, cc.Lang)
@@ -171,6 +165,9 @@ func companyUpdate(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 		VATNumber     *string `json:"vat_number"`
 		VATPeriod     *string `json:"vat_period"`
 		FYStartMonth  *int    `json:"fy_start_month"`
+		BookStartDate *string `json:"book_start_date"`
+		VATStartDate  *string `json:"vat_start_date"`
+		VATEndDate    *string `json:"vat_end_date"`
 		BankName      *string `json:"bank_name"`
 		IBAN          *string `json:"iban"`
 		Email         *string `json:"email"`
@@ -182,21 +179,6 @@ func companyUpdate(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 	company, err := invoicing.LoadCompanyProfile(ctx, cc.DB)
 	if err != nil {
 		return domainError(err)
-	}
-	destructive := a.VATRegistered != nil && *a.VATRegistered != company.VATRegistered || a.VATPeriod != nil && *a.VATPeriod != company.VATPeriod || a.FYStartMonth != nil && *a.FYStartMonth != company.FYStartMonth
-	if destructive && !cc.Confirmed {
-		changes := map[string]any{}
-		if a.VATRegistered != nil && *a.VATRegistered != company.VATRegistered {
-			changes["vat_registered"] = map[string]any{"from": company.VATRegistered, "to": *a.VATRegistered}
-		}
-		if a.VATPeriod != nil && *a.VATPeriod != company.VATPeriod {
-			changes["vat_period"] = map[string]any{"from": company.VATPeriod, "to": *a.VATPeriod}
-		}
-		if a.FYStartMonth != nil && *a.FYStartMonth != company.FYStartMonth {
-			changes["fy_start_month"] = map[string]any{"from": company.FYStartMonth, "to": *a.FYStartMonth}
-		}
-		summary := "Confirm the validated company tax-period changes."
-		return ToolResult{Summary: summary, ConfirmRequired: &ConfirmationPrompt{Summary: summary, Details: changes}}
 	}
 	expected := company
 	company.Name, company.BusinessID = a.Name, a.BusinessID
@@ -211,6 +193,36 @@ func companyUpdate(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 	}
 	if a.FYStartMonth != nil {
 		company.FYStartMonth = *a.FYStartMonth
+	}
+	if a.BookStartDate != nil {
+		company.BookStartDate = *a.BookStartDate
+	}
+	if a.VATStartDate != nil {
+		company.VATStartDate = *a.VATStartDate
+	}
+	if a.VATEndDate != nil {
+		company.VATEndDate = *a.VATEndDate
+	}
+	if err := company.Calendar().ValidateDates(); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	if !cc.Confirmed {
+		changes := map[string]any{}
+		compare := func(field string, from, to any) {
+			if from != to {
+				changes[field] = map[string]any{"from": from, "to": to}
+			}
+		}
+		compare("vat_registered", expected.VATRegistered, company.VATRegistered)
+		compare("vat_period", expected.VATPeriod, company.VATPeriod)
+		compare("fy_start_month", expected.FYStartMonth, company.FYStartMonth)
+		compare("book_start_date", expected.BookStartDate, company.BookStartDate)
+		compare("vat_start_date", expected.VATStartDate, company.VATStartDate)
+		compare("vat_end_date", expected.VATEndDate, company.VATEndDate)
+		if len(changes) > 0 {
+			summary := "Confirm the validated company tax-period changes."
+			return ToolResult{Summary: summary, ConfirmRequired: &ConfirmationPrompt{Summary: summary, Details: changes}}
+		}
 	}
 	if a.BankName != nil {
 		company.BankName = *a.BankName
@@ -255,12 +267,12 @@ func deadlinesList(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 	now := time.Now().UTC()
 	var deadlines []tax.Deadline
 	var err error
-	if cc.Scope != "read" && (a.Sync == nil || *a.Sync) {
-		deadlines, err = tax.SyncDeadlines(ctx, cc.DB, now)
+	if a.Sync != nil && !*a.Sync {
+		deadlines, err = tax.ListDeadlines(ctx, cc.DB)
 	} else if cc.Scope == "read" {
 		deadlines, err = tax.PreviewDeadlines(ctx, cc.DB, now)
 	} else {
-		deadlines, err = tax.ListDeadlines(ctx, cc.DB)
+		deadlines, err = tax.SyncDeadlines(ctx, cc.DB, now)
 	}
 	if err != nil {
 		return domainError(err)

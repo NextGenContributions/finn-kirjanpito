@@ -756,7 +756,7 @@ func SaveYearEndNotes(ctx context.Context, db *sql.DB, in YearEndNotes, userID *
 
 // GetYearEndStatus builds the real-state ordered year-end checklist for fyYear.
 func GetYearEndStatus(ctx context.Context, q ledger.Querier, fyYear int) (YearEndStatus, error) {
-	comp, err := invoicing.LoadCompanyProfile(ctx, q)
+	comp, err := tax.LoadCalendar(ctx, q)
 	if err != nil {
 		return YearEndStatus{}, err
 	}
@@ -799,15 +799,17 @@ func GetYearEndStatus(ctx context.Context, q ledger.Querier, fyYear int) (YearEn
 		if fyEnd.Year() != fyStart.Year() {
 			years = append(years, fyEnd.Year())
 		}
-		periods, pErr := vat.ListPeriodsForYears(comp.VATPeriod, years)
+		now := time.Now().UTC()
+		periods, pErr := comp.Periods(years, now)
 		if pErr != nil {
 			return YearEndStatus{}, pErr
 		}
 		for _, p := range periods {
-			if p.EndDate < fyStartStr || p.StartDate > fyEndStr {
+			start, end := comp.ReturnBounds(p)
+			if end < fyStartStr || start > fyEndStr {
 				continue
 			}
-			sum, cErr := vat.ComputeReturn(ctx, q, p, time.Now().UTC())
+			sum, cErr := vat.ComputeReturn(ctx, q, p, now)
 			if cErr != nil {
 				return YearEndStatus{}, cErr
 			}

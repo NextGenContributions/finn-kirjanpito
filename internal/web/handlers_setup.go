@@ -10,6 +10,7 @@ import (
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
 type setupView struct {
@@ -23,6 +24,8 @@ type setupView struct {
 	VATPeriod     string
 	FYStartMonth  int
 	VATStartDate  string
+	VATEndDate    string
+	BookStartDate string
 	BankName      string
 	IBAN          string
 	Address       string
@@ -32,6 +35,11 @@ type setupView struct {
 
 func defaultMonths() []int {
 	return []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+}
+
+func defaultBookStart(now time.Time, month int) string {
+	start, _ := tax.FinancialYearBounds(tax.CurrentFinancialYear(now, month), month)
+	return start.Format(time.DateOnly)
 }
 
 func (s *Server) handleSetupGet(w http.ResponseWriter, r *http.Request) {
@@ -46,12 +54,14 @@ func (s *Server) handleSetupGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	now := time.Now()
 	s.render(w, r, http.StatusOK, "setup.html", setupView{
 		baseView:      s.newBaseView(r, "setup.title", ""),
 		VATRegistered: true,
 		VATPeriod:     "monthly",
 		FYStartMonth:  1,
-		VATStartDate:  time.Now().Format("2006-01-02"),
+		VATStartDate:  now.Format(time.DateOnly),
+		BookStartDate: defaultBookStart(now, 1),
 		Months:        defaultMonths(),
 	})
 }
@@ -87,10 +97,10 @@ func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 		fyStartMonth = 1
 	}
 	vatStartDate := strings.TrimSpace(r.FormValue("vat_start_date"))
-	if vatStartDate != "" {
-		if _, parseErr := time.Parse("2006-01-02", vatStartDate); parseErr != nil {
-			vatStartDate = ""
-		}
+	vatEndDate := strings.TrimSpace(r.FormValue("vat_end_date"))
+	bookStartDate := strings.TrimSpace(r.FormValue("book_start_date"))
+	if bookStartDate == "" {
+		bookStartDate = defaultBookStart(time.Now(), fyStartMonth)
 	}
 	bankName := strings.TrimSpace(r.FormValue("bank_name"))
 	iban := strings.TrimSpace(r.FormValue("iban"))
@@ -108,6 +118,8 @@ func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 		VATPeriod:     vatPeriod,
 		FYStartMonth:  fyStartMonth,
 		VATStartDate:  vatStartDate,
+		VATEndDate:    vatEndDate,
+		BookStartDate: bookStartDate,
 		BankName:      bankName,
 		IBAN:          iban,
 		Address:       address,
@@ -117,6 +129,13 @@ func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 
 	if errKey := validateSetupInput(adminName, adminEmail, adminPassword, adminPasswordConfirm, companyName, businessID); errKey != "" {
 		view.ErrorMsg = i18n.T(lang, errKey)
+		s.render(w, r, http.StatusUnprocessableEntity, "setup.html", view)
+		return
+	}
+
+	cal := tax.Calendar{BookStartDate: bookStartDate, VATStartDate: vatStartDate, VATEndDate: vatEndDate}
+	if dateErr := cal.ValidateDates(); dateErr != nil {
+		view.ErrorMsg = i18n.T(lang, "setup.err_calendar")
 		s.render(w, r, http.StatusUnprocessableEntity, "setup.html", view)
 		return
 	}
@@ -184,10 +203,10 @@ func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 		r.Context(),
 		`INSERT INTO company (
 			id, name, business_id, vat_number, vat_registered, vat_period,
-			fy_start_month, vat_start_date, address, email, iban, bank_name, created_at, onboarded_at
-		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			fy_start_month, book_start_date, vat_start_date, vat_end_date, address, email, iban, bank_name, created_at, onboarded_at
+		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		companyName, businessID, vatNumber, vatRegInt, vatPeriod,
-		fyStartMonth, vatStartDate, address, companyEmail, iban, bankName, now, now,
+		fyStartMonth, bookStartDate, vatStartDate, vatEndDate, address, companyEmail, iban, bankName, now, now,
 	); execErr != nil {
 		slog.Error("insert company", "error", execErr)
 		view.ErrorMsg = i18n.T(lang, "err.internal")

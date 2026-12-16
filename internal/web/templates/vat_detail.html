@@ -12,17 +12,20 @@
     <div class="btn-group">
       <a class="btn btn-ghost btn-sm" href="/vat">{{T .Lang "common.back"}}</a>
       <a class="btn btn-ghost btn-sm" href="/vat/{{.Summary.Period.Code}}/csv">{{T .Lang "common.export_csv"}}</a>
-      {{if not .Summary.IsFiled}}
+      {{if .Summary.CanMarkFiled}}
       <form method="post" action="/vat/{{.Summary.Period.Code}}/file">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "vat.mark_filed"}}</button>
       </form>
-      {{else}}
+      {{else if .Summary.IsFiled}}
       <span class="badge badge-success">{{T .Lang "vat.status_filed"}}</span>
       {{end}}
     </div>
   </div>
 
+  {{if .Summary.HistoryConflict}}
+  <div class="alert alert-error">{{T .Lang "vat.filing_conflict"}}</div>
+  {{end}}
   {{if .Summary.IsNil}}
   <div class="alert alert-warn">{{T .Lang "vat.nil_notice"}}</div>
   {{end}}

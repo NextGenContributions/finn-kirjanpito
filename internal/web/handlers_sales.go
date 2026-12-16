@@ -35,18 +35,18 @@ type salesLineForm struct {
 
 type salesFormView struct {
 	baseView
-	InvoiceID     int64
-	IsEdit        bool
-	Customers     []invoicing.Contact
-	VATRates      []tax.VATRateOption
-	VATRegistered bool
-	ContactID     int64
-	CustomerName  string
-	Date          string
-	DueDate       string
-	VATTreatment  string
-	Notes         string
-	Lines         []salesLineForm
+	InvoiceID    int64
+	IsEdit       bool
+	Customers    []invoicing.Contact
+	VATRates     []tax.VATRateOption
+	Calendar     tax.Calendar
+	ContactID    int64
+	CustomerName string
+	Date         string
+	DueDate      string
+	VATTreatment string
+	Notes        string
+	Lines        []salesLineForm
 }
 
 type salesDetailView struct {
@@ -183,6 +183,8 @@ func (s *Server) handleSalesFinalise(w http.ResponseWriter, r *http.Request) {
 			errKey = "journal.err_locked"
 		} else if errors.Is(err, invoicing.ErrInvalidSalesInvoice) {
 			errKey = "sales.err_invalid"
+		} else if errors.Is(err, invoicing.ErrCompanyChanged) {
+			errKey = "sales.err_vat_changed"
 		}
 		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
 		return
@@ -310,19 +312,19 @@ func (s *Server) renderSalesDetail(w http.ResponseWriter, r *http.Request, statu
 		VATRates:  rates.Rates,
 		Today:     todayISO(),
 		DraftForm: salesFormView{
-			baseView:      s.newBaseView(r, "sales.detail_title", "sales"),
-			InvoiceID:     inv.ID,
-			IsEdit:        true,
-			Customers:     customers,
-			VATRates:      rates.Rates,
-			VATRegistered: comp.VATRegistered,
-			ContactID:     contactID,
-			CustomerName:  inv.CustomerName,
-			Date:          inv.Date,
-			DueDate:       inv.DueDate,
-			VATTreatment:  inv.VATTreatment,
-			Notes:         inv.Notes,
-			Lines:         draftLines,
+			baseView:     s.newBaseView(r, "sales.detail_title", "sales"),
+			InvoiceID:    inv.ID,
+			IsEdit:       true,
+			Customers:    customers,
+			VATRates:     rates.Rates,
+			Calendar:     comp.Calendar(),
+			ContactID:    contactID,
+			CustomerName: inv.CustomerName,
+			Date:         inv.Date,
+			DueDate:      inv.DueDate,
+			VATTreatment: inv.VATTreatment,
+			Notes:        inv.Notes,
+			Lines:        draftLines,
 		},
 	}
 	setPageContextSummary(&view.baseView, fmt.Sprintf("%s, %s, status=%s, gross=%s", inv.Number, inv.CustomerName, inv.Status, money.FormatEUR(inv.TotalGrossCents, lang)))
@@ -341,15 +343,15 @@ func (s *Server) buildSalesFormView(r *http.Request, id int64, isEdit bool) sale
 		defaultRate = 0
 	}
 	return salesFormView{
-		baseView:      s.newBaseView(r, "sales.new", "sales"),
-		InvoiceID:     id,
-		IsEdit:        isEdit,
-		Customers:     customers,
-		VATRates:      rates.Rates,
-		VATRegistered: comp.VATRegistered,
-		Date:          todayISO(),
-		DueDate:       defaultDueDateISO(),
-		VATTreatment:  "domestic",
+		baseView:     s.newBaseView(r, "sales.new", "sales"),
+		InvoiceID:    id,
+		IsEdit:       isEdit,
+		Customers:    customers,
+		VATRates:     rates.Rates,
+		Calendar:     comp.Calendar(),
+		Date:         todayISO(),
+		DueDate:      defaultDueDateISO(),
+		VATTreatment: "domestic",
 		Lines: []salesLineForm{
 			{Qty: "1", VATRateBP: defaultRate},
 		},

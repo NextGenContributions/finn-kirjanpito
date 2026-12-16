@@ -28,6 +28,9 @@
     </div>
   </div>
 
+  {{if and .Invoice.VATScopeReason (ne .Invoice.Status "draft")}}
+  <p class="why-box">{{T .Lang "sales.outside_vat"}}</p>
+  {{end}}
   {{if eq .Invoice.Status "draft"}}
   <section class="card">
     <div class="card-head">
@@ -37,7 +40,7 @@
         <button type="submit" class="btn btn-primary">{{T .Lang "sales.finalise"}}</button>
       </form>
     </div>
-    <form method="post" action="/sales/{{.Invoice.ID}}" class="stack-md" data-invoice-form="sales" data-vat-registered="{{if .DraftForm.VATRegistered}}1{{else}}0{{end}}">
+    <form method="post" action="/sales/{{.Invoice.ID}}" class="stack-md" data-invoice-form="sales" data-vat-registered="{{if .DraftForm.Calendar.VATRegistered}}1{{else}}0{{end}}" data-vat-start="{{.DraftForm.Calendar.VATStartDate}}" data-vat-end="{{.DraftForm.Calendar.VATEndDate}}">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 
       <div class="form-grid">
@@ -58,6 +61,7 @@
         <div class="field">
           <label for="sd-date">{{T .Lang "common.date"}}</label>
           <input id="sd-date" type="date" name="date" value="{{.DraftForm.Date}}" required>
+          <span class="field-hint" data-vat-outside hidden>{{T .Lang "sales.outside_vat"}}</span>
         </div>
         <div class="field">
           <label for="sd-due">{{T .Lang "common.due_date"}}</label>

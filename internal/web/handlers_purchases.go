@@ -40,7 +40,7 @@ type purchasesFormView struct {
 	Suppliers       []invoicing.Contact
 	ExpenseAccounts []ledger.AccountWithBalance
 	VATRates        []tax.VATRateOption
-	VATRegistered   bool
+	Calendar        tax.Calendar
 	ContactID       int64
 	SupplierName    string
 	InvoiceRef      string
@@ -320,7 +320,7 @@ func (s *Server) buildPurchasesFormView(r *http.Request) purchasesFormView {
 		Suppliers:       suppliers,
 		ExpenseAccounts: expAccounts,
 		VATRates:        rates.Rates,
-		VATRegistered:   comp.VATRegistered,
+		Calendar:        comp.Calendar(),
 		Date:            todayISO(),
 		DueDate:         defaultDueDateISO(),
 		VATTreatment:    "domestic",

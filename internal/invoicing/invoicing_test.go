@@ -371,6 +371,92 @@ func TestPurchaseInvoicesDomesticReverseChargeAndNonVAT(t *testing.T) {
 	})
 }
 
+func TestCompanyCalendarOptimisticUpdate(t *testing.T) {
+	ctx := t.Context()
+	database := setupCompanyDB(t, true)
+	for _, column := range []string{"book_start_date", "vat_start_date", "vat_end_date"} {
+		before, err := LoadCompanyProfile(ctx, database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := database.Exec(`UPDATE company SET ` + column + `='2025-08-15'`); err != nil {
+			t.Fatal(err)
+		}
+		edit := before
+		edit.Address = "New address"
+		if err := UpdateCompanyProfileIfUnchanged(ctx, database, edit, before, nil); !errors.Is(err, ErrCompanyChanged) {
+			t.Fatalf("stale %s: %v", column, err)
+		}
+	}
+}
+
+func TestInvoiceVATLiabilityAtTaxPoint(t *testing.T) {
+	ctx := t.Context()
+	database := setupCompanyDB(t, true)
+	if _, err := database.Exec(`UPDATE company SET vat_start_date='2025-08-15', vat_end_date='2025-09-15'`); err != nil {
+		t.Fatal(err)
+	}
+	expense, err := ledger.GetAccountByCode(ctx, database, "6100")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		date   string
+		liable bool
+	}{{"2025-08-14", false}, {"2025-08-15", true}, {"2025-09-15", true}, {"2025-09-16", false}} {
+		id, err := CreateSalesDraft(ctx, database, SalesInvoiceInput{
+			CustomerName: "Client", Date: tc.date, DueDate: "2025-10-01",
+			Lines: []SalesLineInput{{Description: "Work", QtyMilli: 1000, UnitPriceCents: 10000, VATRateBP: 2550}},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, issueErr := FinaliseSalesInvoice(ctx, database, id, nil); issueErr != nil {
+			t.Fatal(issueErr)
+		}
+		sale, err := GetSalesInvoice(ctx, database, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want int64
+		if tc.liable {
+			want = 2550
+		}
+		if sale.TotalVATCents != want || int64(sale.Lines[0].VATRateBP) != want || (sale.VATScopeReason == "") != tc.liable {
+			t.Fatalf("sale on %s: %+v", tc.date, sale)
+		}
+		pid, err := CreatePurchaseInvoice(ctx, database, PurchaseInvoiceInput{
+			SupplierName: "Supplier", Date: tc.date, DueDate: "2025-10-01", VATTreatment: "reverse_charge",
+			Lines: []PurchaseLineInput{{Description: "SaaS", AccountID: expense.ID, QtyMilli: 1000, UnitPriceCents: 10000, VATRateBP: 2550}},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		purchase, err := GetPurchaseInvoice(ctx, database, pid)
+		if err != nil || purchase.TotalVATCents != want {
+			t.Fatalf("purchase on %s: %+v %v", tc.date, purchase, err)
+		}
+	}
+}
+
+func TestSalesDraftRequiresReviewWhenLiabilityChanges(t *testing.T) {
+	ctx := t.Context()
+	database := setupCompanyDB(t, true)
+	id, err := CreateSalesDraft(ctx, database, SalesInvoiceInput{
+		CustomerName: "Client", Date: "2025-08-14", DueDate: "2025-09-01",
+		Lines: []SalesLineInput{{Description: "Work", QtyMilli: 1000, UnitPriceCents: 10000, VATRateBP: 2550}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`UPDATE company SET vat_start_date='2025-08-15'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FinaliseSalesInvoice(ctx, database, id, nil); !errors.Is(err, ErrCompanyChanged) {
+		t.Fatalf("stale draft issued: %v", err)
+	}
+}
+
 func TestCompanyProfileVATStartDateRoundTrip(t *testing.T) {
 	database := setupCompanyDB(t, true)
 	ctx := context.Background()

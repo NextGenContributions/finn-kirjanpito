@@ -13,6 +13,8 @@ Value Added Tax (**ALV**) is collected on behalf of the Finnish Tax Administrati
 
 Registering for VAT is **compulsory** once your calendar-year turnover exceeds **€20,000** (calculated from the day the limit is crossed). Note that Finland ended the small-business VAT relief scheme (*alarajahuojennus*) on **1 January 2025** — there is no partial relief between €20,000 and €30,000 anymore. You can also register voluntarily below €20,000, which is common for B2B startups so you can deduct input VAT on purchases. If you are not VAT-registered, do not charge VAT on sales invoices and do not deduct input VAT on expenses.
 
+In Setup or Settings, enter the **bookkeeping start** independently of VAT registration. For example, if an existing company registers on 15 August, its earlier 6B and PRH reminders remain. Q3 includes transactions from 15 August, or the bookkeeping start if later. If registration ends, keep registration checked and enter the last day of liability. Both VAT dates are inclusive. Outside them, sales show 0 % with a reason and purchases generate no VAT deduction. Turnover warnings use calendar-year sales, not fiscal-year profit.
+
 ## Reporting periods and due dates
 
 By default, VAT returns are **monthly**. Based on calendar-year turnover, you can apply in MyTax (OmaVero) for a longer cycle:

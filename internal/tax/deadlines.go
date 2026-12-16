@@ -17,12 +17,13 @@ var ErrVATDeadlineMustBeFiledFromReturn = errors.New("VAT deadlines must be file
 
 // Deadline represents a persisted compliance deadline row in the deadlines table.
 type Deadline struct {
-	ID      int64
-	Kind    string // "vat", "6b", "prh", "eu_sales"
-	Period  string // e.g. "2026-03", "2026-Q1", "2026", "2026-05"
-	DueDate string // YYYY-MM-DD
-	Status  string // "open" or "done"
-	DoneAt  string
+	ID        int64
+	Kind      string // "vat", "6b", "prh", "eu_sales"
+	Period    string // e.g. "2026-03", "2026-Q1", "2026", "2026-05"
+	PeriodEnd string // VAT period end for scheduled reminders
+	DueDate   string // YYYY-MM-DD
+	Status    string // "open" or "done"
+	DoneAt    string
 }
 
 // VATPeriodDueDate computes the Finnish Tax Administration (Vero) due date for a VAT period.
@@ -55,19 +56,6 @@ func FinancialYearBounds(fyStartYear, fyStartMonth int) (start, end time.Time) {
 	start = time.Date(fyStartYear, time.Month(fyStartMonth), 1, 0, 0, 0, 0, time.UTC)
 	end = start.AddDate(1, 0, -1)
 	return start, end
-}
-
-// parseOptionalDate parses a YYYY-MM-DD setting; empty or invalid input means "not set".
-func parseOptionalDate(value string) (time.Time, bool) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return time.Time{}, false
-	}
-	parsed, err := time.Parse("2006-01-02", value)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return parsed, true
 }
 
 // Form6BDueDate returns the corporate tax return (6B) due date:
@@ -110,86 +98,38 @@ func CurrentFinancialYear(now time.Time, fyStartMonth int) int {
 	return fy
 }
 
+// CalendarTurnover uses the invoice tax point, not the booking date or FY result.
+func CalendarTurnover(ctx context.Context, q ledger.Querier, year int) (int64, error) {
+	var cents int64
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(SUM(p.credit_cents - p.debit_cents), 0)
+		FROM sales_invoices s
+		JOIN journal_entries j ON j.id = s.journal_entry_id AND j.source_type = 'sales_invoice'
+		JOIN postings p ON p.entry_id = j.id
+		JOIN accounts a ON a.id = p.account_id AND a.pma_group = 'turnover' AND a.type = 'income'
+		WHERE s.status IN ('sent','paid') AND s.date >= ? AND s.date < ?`,
+		fmt.Sprintf("%04d-01-01", year), fmt.Sprintf("%04d-01-01", year+1)).Scan(&cents)
+	if err != nil {
+		return 0, fmt.Errorf("query calendar turnover: %w", err)
+	}
+	return cents, nil
+}
+
 // GenerateDeadlines computes all statutory Finnish compliance deadlines for the current and previous
 // calendar/financial years based on company settings and EU B2B sales months.
-func GenerateDeadlines(vatRegistered bool, vatPeriod string, fyStartMonth int, vatStartDate string, now time.Time, euSalesMonths []string) ([]Deadline, error) {
-	if fyStartMonth < 1 || fyStartMonth > 12 {
-		fyStartMonth = 1
+func GenerateDeadlines(cal Calendar, now time.Time, euSalesMonths []string) ([]Deadline, error) {
+	periods, err := cal.Periods([]int{now.Year(), now.Year() - 1}, now)
+	if err != nil {
+		return nil, err
 	}
-	if vatPeriod == "" {
-		vatPeriod = "monthly"
-	}
-	// VAT liability / bookkeeping start date (Kitsas "AlvAlkaa"): periods that ended
-	// before the company existed are neither returns nor deadlines. Empty keeps the
-	// historic two-year window for installs that never set it.
-	vatStart, hasVATStart := parseOptionalDate(vatStartDate)
-
 	var out []Deadline
-	if vatRegistered {
-		calYears := []int{now.Year() - 1, now.Year()}
-		for _, y := range calYears {
-			switch vatPeriod {
-			case "monthly":
-				for m := 1; m <= 12; m++ {
-					start := time.Date(y, time.Month(m), 1, 0, 0, 0, 0, time.UTC)
-					end := start.AddDate(0, 1, -1)
-					if hasVATStart && end.Before(vatStart) {
-						continue
-					}
-					due, err := VATPeriodDueDate("monthly", end)
-					if err != nil {
-						return nil, err
-					}
-					out = append(out, Deadline{
-						Kind:    "vat",
-						Period:  start.Format("2006-01"),
-						DueDate: due.Format("2006-01-02"),
-						Status:  "open",
-					})
-				}
-			case "quarterly":
-				for q := 1; q <= 4; q++ {
-					start := time.Date(y, time.Month((q-1)*3+1), 1, 0, 0, 0, 0, time.UTC)
-					end := start.AddDate(0, 3, -1)
-					if hasVATStart && end.Before(vatStart) {
-						continue
-					}
-					due, err := VATPeriodDueDate("quarterly", end)
-					if err != nil {
-						return nil, err
-					}
-					out = append(out, Deadline{
-						Kind:    "vat",
-						Period:  fmt.Sprintf("%04d-Q%d", y, q),
-						DueDate: due.Format("2006-01-02"),
-						Status:  "open",
-					})
-				}
-			case "annual":
-				end := time.Date(y, time.December, 31, 0, 0, 0, 0, time.UTC)
-				if hasVATStart && end.Before(vatStart) {
-					continue
-				}
-				due, err := VATPeriodDueDate("annual", end)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, Deadline{
-					Kind:    "vat",
-					Period:  fmt.Sprintf("%04d", y),
-					DueDate: due.Format("2006-01-02"),
-					Status:  "open",
-				})
-			default:
-				return nil, fmt.Errorf("unsupported vat period kind %q", vatPeriod)
-			}
-		}
+	for _, p := range periods {
+		out = append(out, Deadline{Kind: "vat", Period: p.Code, PeriodEnd: p.EndDate, DueDate: p.DueDate, Status: "open"})
 	}
 
-	curFY := CurrentFinancialYear(now, fyStartMonth)
+	curFY := CurrentFinancialYear(now, cal.FYStartMonth)
 	for _, fy := range []int{curFY - 1, curFY} {
-		_, fyEnd := FinancialYearBounds(fy, fyStartMonth)
-		if hasVATStart && fyEnd.Before(vatStart) {
+		_, fyEnd := FinancialYearBounds(fy, cal.FYStartMonth)
+		if fyEnd.Format(time.DateOnly) < cal.BookStartDate {
 			continue
 		}
 		fyStr := fmt.Sprintf("%04d", fy)
@@ -244,44 +184,38 @@ func GenerateDeadlines(vatRegistered bool, vatPeriod string, fyStartMonth int, v
 	return out, nil
 }
 
-// SyncDeadlines generates deadlines from the current company settings and finalised EU B2B invoices,
-// upserts them into the deadlines table while preserving existing done/open status, prunes stale
-// generated rows, and returns the sorted list from the database.
+// SyncDeadlines returns only rolling reminders. ListDeadlines retains the complete history.
 func SyncDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadline, error) {
-	generated, err := generateCurrentDeadlines(ctx, db, now)
-	if err != nil || generated == nil {
-		return nil, err
-	}
-
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin sync deadlines: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	keep := make(map[string]struct{}, len(generated))
-	for _, d := range generated {
-		keep[d.Kind+"|"+d.Period] = struct{}{}
-		if _, execErr := tx.ExecContext(
+	generated, err := generateCurrentDeadlines(ctx, tx, now)
+	if err != nil {
+		return nil, err
+	}
+	for i := range generated {
+		d := &generated[i]
+		if execErr := tx.QueryRowContext(
 			ctx,
 			`INSERT INTO deadlines (kind, period, due_date, status)
 			 VALUES (?, ?, ?, 'open')
-			 ON CONFLICT(kind, period) DO UPDATE SET due_date = excluded.due_date`,
+			 ON CONFLICT(kind, period) DO UPDATE SET due_date =
+			   CASE WHEN deadlines.status = 'done' THEN deadlines.due_date ELSE excluded.due_date END
+			 RETURNING id, due_date, status, COALESCE(done_at, '')`,
 			d.Kind, d.Period, d.DueDate,
-		); execErr != nil {
+		).Scan(&d.ID, &d.DueDate, &d.Status, &d.DoneAt); execErr != nil {
 			return nil, fmt.Errorf("upsert deadline %s/%s: %w", d.Kind, d.Period, execErr)
 		}
-	}
-
-	if err := pruneStaleDeadlines(ctx, tx, keep); err != nil {
-		return nil, err
 	}
 
 	if commitErr := tx.Commit(); commitErr != nil {
 		return nil, fmt.Errorf("commit sync deadlines: %w", commitErr)
 	}
 
-	return ListDeadlines(ctx, db)
+	return generated, nil
 }
 
 // PreviewDeadlines computes the current schedule without modifying the persisted deadlines.
@@ -301,18 +235,16 @@ func PreviewDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadlin
 	for i := range generated {
 		if d, ok := byPeriod[generated[i].Kind+"|"+generated[i].Period]; ok {
 			generated[i].ID, generated[i].Status, generated[i].DoneAt = d.ID, d.Status, d.DoneAt
+			if d.Status == "done" {
+				generated[i].DueDate = d.DueDate
+			}
 		}
 	}
 	return generated, nil
 }
 
-func generateCurrentDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadline, error) {
-	var vatRegInt, fyStartMonth int
-	var vatPeriod, vatStartDate string
-	err := db.QueryRowContext(
-		ctx,
-		`SELECT vat_registered, vat_period, fy_start_month, COALESCE(vat_start_date, '') FROM company WHERE id = 1`,
-	).Scan(&vatRegInt, &vatPeriod, &fyStartMonth, &vatStartDate)
+func generateCurrentDeadlines(ctx context.Context, db ledger.Querier, now time.Time) ([]Deadline, error) {
+	cal, err := LoadCalendar(ctx, db)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
@@ -320,21 +252,23 @@ func generateCurrentDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([
 		return nil, fmt.Errorf("load company for deadlines: %w", err)
 	}
 
-	euMonths, err := loadEUSalesMonths(ctx, db)
+	euMonths, err := loadEUSalesMonths(ctx, db, cal)
 	if err != nil {
 		return nil, err
 	}
 
-	return GenerateDeadlines(vatRegInt == 1, vatPeriod, fyStartMonth, vatStartDate, now, euMonths)
+	return GenerateDeadlines(cal, now, euMonths)
 }
 
-func loadEUSalesMonths(ctx context.Context, db *sql.DB) ([]string, error) {
+func loadEUSalesMonths(ctx context.Context, db ledger.Querier, cal Calendar) ([]string, error) {
 	euRows, err := db.QueryContext(
 		ctx,
 		`SELECT DISTINCT substr(date, 1, 7)
 		 FROM sales_invoices
 		 WHERE vat_treatment = 'eu_b2b' AND status IN ('sent', 'paid')
+		   AND vat_scope_reason = '' AND ? AND date >= ? AND (? = '' OR date <= ?)
 		 ORDER BY 1`,
+		cal.VATRegistered, max(cal.BookStartDate, cal.VATStartDate), cal.VATEndDate, cal.VATEndDate,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("query eu sales months: %w", err)
@@ -353,41 +287,6 @@ func loadEUSalesMonths(ctx context.Context, db *sql.DB) ([]string, error) {
 		return nil, fmt.Errorf("iterate eu sales months: %w", rowErr)
 	}
 	return euMonths, nil
-}
-
-func pruneStaleDeadlines(ctx context.Context, tx *sql.Tx, keep map[string]struct{}) error {
-	existingRows, err := tx.QueryContext(ctx, `SELECT id, kind, period FROM deadlines`)
-	if err != nil {
-		return fmt.Errorf("list existing deadlines: %w", err)
-	}
-	var staleIDs []int64
-	func() {
-		defer existingRows.Close()
-		for existingRows.Next() {
-			var id int64
-			var kind, period string
-			if scanErr := existingRows.Scan(&id, &kind, &period); scanErr != nil {
-				err = fmt.Errorf("scan existing deadline: %w", scanErr)
-				return
-			}
-			if _, ok := keep[kind+"|"+period]; !ok {
-				staleIDs = append(staleIDs, id)
-			}
-		}
-		if rowErr := existingRows.Err(); rowErr != nil {
-			err = fmt.Errorf("iterate existing deadlines: %w", rowErr)
-		}
-	}()
-	if err != nil {
-		return err
-	}
-
-	for _, id := range staleIDs {
-		if _, delErr := tx.ExecContext(ctx, `DELETE FROM deadlines WHERE id = ?`, id); delErr != nil {
-			return fmt.Errorf("delete stale deadline %d: %w", id, delErr)
-		}
-	}
-	return nil
 }
 
 // ListDeadlines returns all persisted deadlines ordered by due_date ascending.

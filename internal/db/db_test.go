@@ -27,8 +27,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 12 {
-		t.Fatalf("schema_migrations count = %d, want 12", migCount)
+	if migCount != 13 {
+		t.Fatalf("schema_migrations count = %d, want 13", migCount)
 	}
 
 	var accCount int
@@ -48,12 +48,13 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	defer sqlDB2.Close()
 }
 
-func TestChatUXV13MigrationBackfillAndCleanup(t *testing.T) {
+func databaseBeforeMigration(t *testing.T, before string) *sql.DB {
+	t.Helper()
 	sqlDB, openErr := sql.Open("sqlite", ":memory:")
 	if openErr != nil {
 		t.Fatal(openErr)
 	}
-	defer sqlDB.Close()
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	sqlDB.SetMaxOpenConns(1)
 	if _, err := sqlDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
 		t.Fatal(err)
@@ -64,7 +65,7 @@ func TestChatUXV13MigrationBackfillAndCleanup(t *testing.T) {
 	}
 	var versions []string
 	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".sql") && entry.Name() < "0010_chat_ux_v13.sql" {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".sql") && entry.Name() < before {
 			versions = append(versions, entry.Name())
 		}
 	}
@@ -81,6 +82,31 @@ func TestChatUXV13MigrationBackfillAndCleanup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return sqlDB
+}
+
+func TestCalendarMigrationPreservesLegacyDatesAndHistory(t *testing.T) {
+	database := databaseBeforeMigration(t, "0012_company_calendar.sql")
+	if _, err := database.Exec(`INSERT INTO company (id,name,business_id,vat_registered,vat_period,fy_start_month,vat_start_date,created_at)
+		VALUES (1,'Existing Oy','1234567-8',1,'quarterly',1,'2025-08-15','2024-01-01');
+		INSERT INTO deadlines (kind,period,due_date,status,done_at) VALUES ('vat','2025-Q3','2025-11-12','done','2025-11-01')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	var book, start, end, done string
+	if err := database.QueryRow(`SELECT book_start_date,vat_start_date,vat_end_date,done_at
+		FROM company CROSS JOIN deadlines WHERE kind='vat' AND status='done'`).Scan(&book, &start, &end, &done); err != nil {
+		t.Fatal(err)
+	}
+	if book != "" || start != "2025-08-15" || end != "" || done != "2025-11-01" {
+		t.Fatalf("changed legacy history: %q %q %q %q", book, start, end, done)
+	}
+}
+
+func TestChatUXV13MigrationBackfillAndCleanup(t *testing.T) {
+	sqlDB := databaseBeforeMigration(t, "0010_chat_ux_v13.sql")
 	if _, err := sqlDB.Exec(`INSERT INTO users (id,email,name,password_hash,role,created_at)
 		VALUES (1,'migration@example.test','Migration','x','admin','now')`); err != nil {
 		t.Fatal(err)

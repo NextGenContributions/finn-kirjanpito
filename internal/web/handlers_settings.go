@@ -135,12 +135,18 @@ func (s *Server) handleSettingsCompanyPost(w http.ResponseWriter, r *http.Reques
 		VATPeriod:     r.FormValue("vat_period"),
 		FYStartMonth:  fyStart,
 		VATStartDate:  strings.TrimSpace(r.FormValue("vat_start_date")),
+		VATEndDate:    strings.TrimSpace(r.FormValue("vat_end_date")),
+		BookStartDate: strings.TrimSpace(r.FormValue("book_start_date")),
 		BankName:      r.FormValue("bank_name"),
 		IBAN:          r.FormValue("iban"),
 		Email:         r.FormValue("company_email"),
 		Address:       r.FormValue("address"),
 	}
 
+	if err := prof.Calendar().ValidateDates(); err != nil {
+		s.renderSettings(w, r, http.StatusUnprocessableEntity, "setup.err_calendar", "")
+		return
+	}
 	if err := invoicing.UpdateCompanyProfile(r.Context(), s.db, prof, currentUserID(r)); err != nil {
 		s.renderSettings(w, r, http.StatusUnprocessableEntity, "settings.err_company", "")
 		return

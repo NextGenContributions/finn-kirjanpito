@@ -68,38 +68,25 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		baseView: s.newBaseView(r, "dashboard.title", "dashboard"),
 	}
 
-	var vatReg, fyStartMonth int
-	var vatPeriod string
+	var cal tax.Calendar
 	var onboardedAt sql.NullString
 	err := s.db.QueryRowContext(
 		ctx,
-		`SELECT name, business_id, vat_registered, vat_period, fy_start_month, onboarded_at FROM company WHERE id = 1`,
-	).Scan(&view.CompanyName, &view.BusinessID, &vatReg, &vatPeriod, &fyStartMonth, &onboardedAt)
+		`SELECT name, business_id, vat_registered, vat_period, fy_start_month, onboarded_at,
+		 book_start_date, vat_start_date, vat_end_date FROM company WHERE id = 1`,
+	).Scan(&view.CompanyName, &view.BusinessID, &cal.VATRegistered, &cal.VATPeriod, &cal.FYStartMonth, &onboardedAt,
+		&cal.BookStartDate, &cal.VATStartDate, &cal.VATEndDate)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		slog.Error("load company for dashboard", "error", err)
 		view.ErrorMsg = i18n.T(lang, "err.internal")
 	}
 
-	view.VATRegistered = vatReg == 1
-	switch vatPeriod {
-	case "quarterly":
-		view.VATPeriodKey = "setup.vat_period_quarterly"
-	case "annual":
-		view.VATPeriodKey = "setup.vat_period_annual"
-	default:
-		vatPeriod = "monthly"
-		view.VATPeriodKey = "setup.vat_period_monthly"
-	}
-	if fyStartMonth < 1 || fyStartMonth > 12 {
-		fyStartMonth = 1
-	}
+	view.VATRegistered = cal.VATLiable(todayStr)
+	view.VATPeriodKey = vatPeriodLabelKey(cal.VATPeriod)
 
 	// Financial year bounds for YTD KPIs.
-	fyStartYear := now.Year()
-	if int(now.Month()) < fyStartMonth {
-		fyStartYear--
-	}
-	fyStart, fyEnd := tax.FinancialYearBounds(fyStartYear, fyStartMonth)
+	fyStartYear := tax.CurrentFinancialYear(now, cal.FYStartMonth)
+	fyStart, fyEnd := tax.FinancialYearBounds(fyStartYear, cal.FYStartMonth)
 	fyStartStr := fyStart.Format("2006-01-02")
 	fyEndStr := fyEnd.Format("2006-01-02")
 
@@ -132,8 +119,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	view.ProfitCents = view.RevenueCents - view.ExpensesCents
 
 	// Current VAT period KPI (skipped if not VAT-registered).
-	if view.VATRegistered {
-		if curPeriod, pErr := vat.PeriodForDate(vatPeriod, now); pErr == nil {
+	if view.VATRegistered && todayStr >= cal.BookStartDate {
+		if curPeriod, pErr := tax.PeriodForDate(cal.VATPeriod, now); pErr == nil {
 			if sum, cErr := vat.ComputeReturn(ctx, s.db, curPeriod, now); cErr == nil {
 				view.VATCents = sum.NetPayableCents
 				view.VATPeriodCode = curPeriod.Code
@@ -148,7 +135,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sales_invoices WHERE status != 'draft'`).Scan(&salesCount)
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM purchase_invoices`).Scan(&purchaseCount)
 	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM vouchers`).Scan(&voucherCount)
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM period_locks WHERE kind = 'vat'`).Scan(&vatFiledCount)
+	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM deadlines WHERE kind = 'vat' AND status = 'done'`).Scan(&vatFiledCount)
 
 	view.Checklist = []checklistItem{
 		{LabelKey: "dashboard.step_company", Href: "/accounts", Done: onboardedAt.Valid && onboardedAt.String != ""},
@@ -177,7 +164,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			isOverdue := d.DueDate < todayStr
 
 			if d.Kind == "vat" {
-				if p, pErr := vat.ParsePeriod(d.Period); pErr == nil && p.EndDate < todayStr {
+				if d.PeriodEnd < todayStr {
 					view.Attention = append(view.Attention, attentionItem{
 						TextKey: "dashboard.att_vat_unfiled",
 						Arg1:    d.Period,
@@ -258,11 +245,25 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rates := tax.CurrentRates(now)
-	if !view.VATRegistered && view.RevenueCents >= (rates.VATRegistrationTurnover*80)/100 {
+	var limit int64
+	var warning string
+	switch {
+	case !view.VATRegistered:
+		limit, warning = rates.VATRegistrationTurnover, "dashboard.att_vat_threshold"
+	case cal.VATPeriod == "quarterly":
+		limit, warning = rates.VATQuarterlyTurnoverLimit, "dashboard.att_vat_quarterly"
+	case cal.VATPeriod == "annual":
+		limit, warning = rates.VATAnnualTurnoverLimit, "dashboard.att_vat_annual"
+	}
+	turnover, err := tax.CalendarTurnover(ctx, s.db, now.Year())
+	if err != nil {
+		slog.Error("load calendar turnover", "error", err)
+		view.ErrorMsg = i18n.T(lang, "err.internal")
+	} else if limit > 0 && turnover >= limit*80/100 {
 		view.Attention = append(view.Attention, attentionItem{
-			TextKey: "dashboard.att_vat_threshold",
+			TextKey: warning,
 			Href:    "/vat",
-			IsError: view.RevenueCents >= rates.VATRegistrationTurnover,
+			IsError: turnover >= limit,
 		})
 	}
 	if view.RevenueCents >= (rates.AuditTurnoverLimit*80)/100 {

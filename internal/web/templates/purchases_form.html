@@ -13,7 +13,7 @@
 
   <section class="card">
     <p class="why-box">{{T .Lang "purchases.why"}}</p>
-    <form method="post" action="/purchases" enctype="multipart/form-data" class="stack-md" data-invoice-form="purchase" data-vat-registered="{{if .VATRegistered}}1{{else}}0{{end}}">
+    <form method="post" action="/purchases" enctype="multipart/form-data" class="stack-md" data-invoice-form="purchase" data-vat-registered="{{if .Calendar.VATRegistered}}1{{else}}0{{end}}" data-vat-start="{{.Calendar.VATStartDate}}" data-vat-end="{{.Calendar.VATEndDate}}">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
 
       <div class="form-grid">
@@ -54,6 +54,7 @@
         <div class="field">
           <label for="p-date">{{T .Lang "common.date"}}</label>
           <input id="p-date" type="date" name="date" value="{{.Date}}" required>
+          <span class="field-hint" data-vat-outside hidden>{{T .Lang "purchases.outside_vat"}}</span>
         </div>
 
         <div class="field">

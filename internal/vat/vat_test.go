@@ -37,7 +37,7 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 	ctx := context.Background()
 
 	// Q1 2026: nil period initially.
-	q1, err := ParsePeriod("2026-Q1")
+	q1, err := ParsePeriod(ctx, sqlDB, "2026-Q1")
 	if err != nil {
 		t.Fatalf("ParsePeriod 2026-Q1: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 		t.Fatalf("unexpected reverse-charge posting legs: %+v", gotLegs)
 	}
 
-	q2, _ := ParsePeriod("2026-Q2")
+	q2, _ := ParsePeriod(ctx, sqlDB, "2026-Q2")
 	sum, err := ComputeReturn(ctx, sqlDB, q2, time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("ComputeReturn Q2: %v", err)
@@ -198,7 +198,7 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 func TestYearEndMonthLockDoesNotMarkVATFiledAndToggleIsRejected(t *testing.T) {
 	sqlDB := setupVATDB(t, "quarterly")
 	ctx := context.Background()
-	period, err := ParsePeriod("2026-Q1")
+	period, err := ParsePeriod(ctx, sqlDB, "2026-Q1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,21 +235,107 @@ func TestYearEndMonthLockDoesNotMarkVATFiledAndToggleIsRejected(t *testing.T) {
 	}
 }
 
-func TestFilterPeriodsSince(t *testing.T) {
-	periods, err := ListPeriodsForYears("monthly", []int{2026, 2025})
+func TestOrphanVATLockRequiresHistoryReview(t *testing.T) {
+	ctx := t.Context()
+	database := setupVATDB(t, "quarterly")
+	p, err := ParsePeriod(ctx, database, "2025-Q3")
 	if err != nil {
-		t.Fatalf("ListPeriodsForYears: %v", err)
+		t.Fatal(err)
 	}
-	if got := FilterPeriodsSince(periods, ""); len(got) != len(periods) {
-		t.Fatalf("empty start filtered %d of %d periods", len(periods)-len(got), len(periods))
+	if lockErr := ledger.LockPeriod(ctx, database, "2025-08", "vat", nil); lockErr != nil {
+		t.Fatal(lockErr)
 	}
-	got := FilterPeriodsSince(periods, "2026-08-15")
-	if len(got) != 5 {
-		t.Fatalf("FilterPeriodsSince = %d periods, want 5: %+v", len(got), got)
+	summary, err := ComputeReturn(ctx, database, p, time.Now().UTC())
+	if err != nil || summary.IsFiled || !summary.HistoryConflict || summary.CanMarkFiled {
+		t.Fatalf("orphan VAT lock: %+v, %v", summary, err)
 	}
-	for _, p := range got {
-		if p.EndDate < "2026-08-15" {
-			t.Fatalf("period %s ends before the start date", p.Code)
+	if err := MarkPeriodFiled(ctx, database, p, nil); !errors.Is(err, ErrFilingConflict) {
+		t.Fatalf("accepted overlapping lock: %v", err)
+	}
+}
+
+func TestCalendarPeriodBoundaries(t *testing.T) {
+	cal := tax.Calendar{VATRegistered: true, VATPeriod: "monthly", BookStartDate: "2026-08-15", VATEndDate: "2026-09-01"}
+	now := time.Date(2026, 9, 15, 0, 0, 0, 0, time.UTC)
+	periods, err := cal.Periods([]int{2026, 2025}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(periods) != 2 || periods[0].Code != "2026-09" || periods[1].Code != "2026-08" {
+		t.Fatalf("unexpected periods: %+v", periods)
+	}
+	cal.VATEndDate = ""
+	for _, code := range []string{"2026-07", "2026-Q3", "2026-10", "2027-01"} {
+		if _, parseErr := cal.ParsePeriod(code, now); parseErr == nil {
+			t.Errorf("accepted unscheduled period %s", code)
 		}
+	}
+	cal.VATPeriod = "annual"
+	p, err := cal.ParsePeriod("2027", now.AddDate(1, 0, 0))
+	if err != nil || p.DueDate != "2028-02-29" {
+		t.Fatalf("leap February: %+v, %v", p, err)
+	}
+}
+
+func TestVATFilingSurvivesScheduleChanges(t *testing.T) {
+	db := setupVATDB(t, "monthly")
+	ctx := t.Context()
+	now := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := tax.SyncDeadlines(ctx, db, now); err != nil {
+		t.Fatal(err)
+	}
+	jan, err := ParsePeriod(ctx, db, "2025-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if fileErr := MarkPeriodFiled(ctx, db, jan, nil); fileErr != nil {
+			t.Fatal(fileErr)
+		}
+	}
+	var id int64
+	var at string
+	if scanErr := db.QueryRow(`SELECT id, done_at FROM deadlines WHERE kind='vat' AND period='2025-01'`).Scan(&id, &at); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	q1, err := tax.BuildQuarterlyPeriod(2025, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileErr := MarkPeriodFiled(ctx, db, q1, nil); fileErr == nil {
+		t.Fatal("accepted wrong frequency")
+	}
+	if _, err := db.Exec(`UPDATE company SET vat_period='quarterly'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := MarkPeriodFiled(ctx, db, q1, nil); err == nil {
+		t.Fatal("accepted a quarter overlapping a filed month")
+	}
+	if _, err := db.Exec(`UPDATE company SET vat_start_date='2026-08-15'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tax.SyncDeadlines(ctx, db, now.AddDate(2, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	history, listErr := tax.ListDeadlines(ctx, db)
+	if listErr != nil {
+		t.Fatal(listErr)
+	}
+	var completed, outstanding bool
+	for _, d := range history {
+		if d.ID == id && d.Status == "done" && d.DoneAt == at {
+			completed = true
+		}
+		if d.Kind == "vat" && d.Period == "2025-02" && d.Status == "open" {
+			outstanding = true
+		}
+	}
+	var audits, locks int
+	if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM audit_log WHERE action='vat_period_filed'),
+		(SELECT COUNT(*) FROM period_locks WHERE kind='vat')`).Scan(&audits, &locks); err != nil {
+		t.Fatal(err)
+	}
+	if !completed || !outstanding || audits != 1 || locks != 1 {
+		t.Fatalf("completed=%v outstanding=%v audits=%d locks=%d", completed, outstanding, audits, locks)
 	}
 }

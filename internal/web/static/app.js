@@ -125,6 +125,21 @@
 
   function initMainBehaviors(mainEl) {
     if (!mainEl) return;
+    var fyMonth = mainEl.querySelector("#fy-start-month");
+    var bookStart = mainEl.querySelector("#book-start-date");
+    if (fyMonth && bookStart) {
+      var now = new Date();
+      function fyStart(month) {
+        var year = now.getFullYear() - (month > now.getMonth() + 1 ? 1 : 0);
+        return year + "-" + String(month).padStart(2, "0") + "-01";
+      }
+      var previousStart = fyStart(Number(fyMonth.value));
+      fyMonth.addEventListener("change", function () {
+        var nextStart = fyStart(Number(fyMonth.value));
+        if (bookStart.value === previousStart) bookStart.value = nextStart;
+        previousStart = nextStart;
+      });
+    }
     var vatToggle = mainEl.querySelector("[data-vat-toggle]");
     var vatFields = mainEl.querySelectorAll("[data-vat-fields]");
     if (vatToggle && vatFields.length > 0) {
@@ -144,6 +159,8 @@
     mainEl.querySelectorAll("[data-invoice-form]").forEach(function (form) {
     var mode = form.getAttribute("data-invoice-form"); // "sales" or "purchase"
     var vatReg = form.getAttribute("data-vat-registered") === "1";
+    var invoiceDate = form.querySelector('[name="date"]');
+    var outsideHint = form.querySelector("[data-vat-outside]");
     var body = form.querySelector("[data-lines-body]");
     var addBtn = form.querySelector("[data-add-line]");
     var treatSel = form.querySelector("[data-vat-treatment]");
@@ -161,9 +178,12 @@
     }
 
     function recalcInvoice() {
+      var date = invoiceDate.value;
+      var liable = vatReg && date >= form.dataset.vatStart && (!form.dataset.vatEnd || date <= form.dataset.vatEnd);
+      if (outsideHint) outsideHint.hidden = liable;
       var treat = treatSel ? treatSel.value : "domestic";
       if (rcHint) {
-        if (treat === "reverse_charge" || treat === "eu_b2b") {
+        if (liable && (treat === "reverse_charge" || treat === "eu_b2b")) {
           rcHint.classList.remove("is-hidden");
         } else {
           rcHint.classList.add("is-hidden");
@@ -182,11 +202,18 @@
         var vatCell = row.querySelector("[data-line-vat]");
         var grossCell = row.querySelector("[data-line-gross]");
 
+        if (rateSelect && !liable) {
+          if (!rateSelect.hasAttribute("data-in-scope-rate")) rateSelect.dataset.inScopeRate = rateSelect.value;
+          rateSelect.value = "0";
+        } else if (rateSelect && rateSelect.hasAttribute("data-in-scope-rate")) {
+          rateSelect.value = rateSelect.dataset.inScopeRate;
+          delete rateSelect.dataset.inScopeRate;
+        }
         var qtyMilli = parseDecimalToScaled(qtyInput ? qtyInput.value : "1", 1000);
         var priceCents = parseDecimalToScaled(priceInput ? priceInput.value : "0", 100);
         var rateBP = rateSelect ? parseInt(rateSelect.value || "0", 10) : 0;
 
-        if (!vatReg) {
+        if (!liable) {
           rateBP = 0;
         } else if (mode === "sales" && treat !== "domestic") {
           rateBP = 0;
@@ -253,6 +280,7 @@
     if (treatSel) {
       treatSel.addEventListener("change", recalcInvoice);
     }
+    invoiceDate.addEventListener("input", recalcInvoice);
     recalcInvoice();
   });
 

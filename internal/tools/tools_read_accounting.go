@@ -52,7 +52,7 @@ func vatReturnCSV(ctx context.Context, cc CallContext, raw json.RawMessage) Tool
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
-	period, err := vat.ParsePeriod(args.Period)
+	period, err := vat.ParsePeriod(ctx, cc.DB, args.Period)
 	if err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
@@ -77,7 +77,7 @@ func vatPeriodMarkFiled(ctx context.Context, cc CallContext, raw json.RawMessage
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
-	period, err := vat.ParsePeriod(args.Period)
+	period, err := vat.ParsePeriod(ctx, cc.DB, args.Period)
 	if err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
@@ -96,6 +96,7 @@ func companyGet(ctx context.Context, cc CallContext, _ json.RawMessage) ToolResu
 	return ToolResult{Data: map[string]any{
 		"name": c.Name, "business_id": c.BusinessID, "vat_number": c.VATNumber,
 		"vat_registered": c.VATRegistered, "vat_period": c.VATPeriod, "fy_start_month": c.FYStartMonth,
+		"book_start_date": c.BookStartDate, "vat_start_date": c.VATStartDate, "vat_end_date": c.VATEndDate,
 		"address": c.Address, "email": c.Email, "iban": c.IBAN, "bank_name": c.BankName, "default_lang": c.DefaultLang,
 	}, Summary: "Read company profile"}
 }
@@ -142,7 +143,7 @@ func vatPeriodsList(ctx context.Context, cc CallContext, raw json.RawMessage) To
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
-	company, err := invoicing.LoadCompanyProfile(ctx, cc.DB)
+	company, err := tax.LoadCalendar(ctx, cc.DB)
 	if err != nil {
 		return domainError(err)
 	}
@@ -150,18 +151,17 @@ func vatPeriodsList(ctx context.Context, cc CallContext, raw json.RawMessage) To
 	if len(args.Years) == 0 {
 		args.Years = []int{now.Year(), now.Year() - 1}
 	}
-	periods, err := vat.ListPeriodsForYears(company.VATPeriod, args.Years)
+	periods, err := company.Periods(args.Years, now)
 	if err != nil {
 		return domainError(err)
 	}
-	periods = vat.FilterPeriodsSince(periods, company.VATStartDate)
 	out := make([]map[string]any, 0, len(periods))
 	for _, period := range periods {
 		summary, err := vat.ComputeReturn(ctx, cc.DB, period, now)
 		if err != nil {
 			return domainError(err)
 		}
-		out = append(out, map[string]any{"code": period.Code, "start_date": period.StartDate, "end_date": period.EndDate, "due_date": period.DueDate, "is_filed": summary.IsFiled, "is_overdue": summary.IsOverdue, "is_nil": summary.IsNil, "net_payable_cents": summary.NetPayableCents})
+		out = append(out, map[string]any{"code": period.Code, "start_date": period.StartDate, "end_date": period.EndDate, "due_date": period.DueDate, "is_filed": summary.IsFiled, "is_overdue": summary.IsOverdue, "is_nil": summary.IsNil, "net_payable_cents": summary.NetPayableCents, "history_conflict": summary.HistoryConflict})
 	}
 	return ToolResult{Data: map[string]any{"vat_registered": company.VATRegistered, "vat_period": company.VATPeriod, "periods": out}, Summary: "Listed VAT periods"}
 }
