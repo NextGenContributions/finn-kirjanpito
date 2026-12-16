@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-16
+
+### Added
+- **Dark mode**: light / dark / system preference per user (persisted in the database and a cookie, applied before first paint), print views stay light, WCAG AA colour tokens.
+- **Built-in MCP server** at `/mcp` (MCP Streamable HTTP, JSON-RPC 2.0): per-user API tokens with read-only / read-write scope, 61 service-backed tools covering the whole app (company, accounts, contacts, sales and purchase invoices, journal, bank import and reconciliation, VAT returns and filing, reports, year-end, deadlines, docs search, glossary, audit log) plus agent-only memory and web tools; server-issued single-use confirmation tokens for destructive actions; every mutation audited with the acting token and conversation.
+- **Companion `skills/finn-kirjanpito/SKILL.md`** — importable by Hermes or any MCP-capable agent: connection setup, Finnish chart of accounts and VAT reference, tool-by-tool workflows, mandatory guardrails, example prompts, troubleshooting.
+- **Bookkeeping Assistant**: floating chat widget (draggable, resizable, collapsible) on every page plus a dedicated `/assistant` workspace with conversation history; SSE streaming; tool calls rendered in the transcript; confirmations for irreversible actions; page awareness with a live `page_dirty` refresh of `<main>` (no reload, widget state preserved); attachments forwarded natively to the model and managed in a Library tab; per-user markdown memory editable in Settings.
+- **Provider configuration**: OpenAI-compatible chat completions and Responses API, presets for OpenRouter, Requesty.ai and OpenAI, arbitrary base URL; API keys encrypted at rest (AES-256-GCM) and never returned to the browser.
+- **Web research tools**: DuckDuckGo (default), SearXNG and Brave Search, with Firecrawl Cloud scraping, HTTPS-only, SSRF guards and a per-conversation URL allowlist; disabled until configured.
+- **`docs/maintenance-compliance.md`**: what to re-check as Finnish law and rates change, mapped to the exact code paths and tests, with monitoring sources and a review cadence.
+- Adversarial-review hardening: native attachment forwarding and provider MIME errors, MCP confirmation tokens, SSE keepalives beyond the write timeout, unreadable-key recovery after backup restore, prompt-injection gating of write tools after web content, uploads confined to `DATA_DIR`, MCP protocol edge cases (`arguments: null`, batch, version checks, proxy-safe rate limiting), fragment header encoding, catalogue schema conformance and updated operator docs.
+
+### Changed
+- Settings gained theme, API tokens, assistant provider/search/scrape configuration and per-user memory.
+- Backups now include conversations, assistant attachments and memory (never the encryption key).
+
 ## [1.1.0] - 2026-12-15
 
 ### Changed
