@@ -34,6 +34,9 @@ func (s *Server) handleVATList(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().UTC()
 	periods, err := vat.ListPeriodsForYears(comp.VATPeriod, []int{now.Year(), now.Year() - 1})
+	if err == nil {
+		periods = vat.FilterPeriodsSince(periods, comp.VATStartDate)
+	}
 	if err != nil {
 		slog.Error("list vat periods", "error", err)
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)

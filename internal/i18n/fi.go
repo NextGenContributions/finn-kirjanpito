@@ -122,6 +122,8 @@ var fiMessages = map[string]string{
 	"setup.vat_period_why":         "Miksi kysymme: Määrittää ALV-verokaudet ja OmaVeron eräpäivät (toisen kuukauden 12. päivä, vuosimenettelyssä helmikuun loppu).",
 	"setup.fy_start_month":         "Tilikauden alkamiskuukausi",
 	"setup.fy_start_why":           "Miksi kysymme: Useimmat yhtiöt alkavat tammikuusta (kalenterivuosi 1–12) yhtiöjärjestyksen mukaisesti.",
+	"setup.vat_start_date":         "ALV-velvollisuuden / kirjanpidon alkupäivä",
+	"setup.vat_start_why":          "Miksi kysymme: ALV-kaudet, jotka ovat päättyneet ennen tätä päivää, eivät näy ilmoituksina tai eräpäivinä. Jätä tyhjäksi, jos haluat nähdä edellisen ja kuluvan kalenterivuoden.",
 	"setup.bank_name":              "Pankkitilin nimi (tili 1910)",
 	"setup.bank_name_placeholder":  "esim. OP Yritystili",
 	"setup.iban":                   "Yrityksen IBAN (valinnainen)",

@@ -89,6 +89,12 @@
         </div>
 
         <div class="field">
+          <label for="vat-start-date">{{T .Lang "setup.vat_start_date"}}</label>
+          <input id="vat-start-date" name="vat_start_date" type="date" value="{{.VATStartDate}}">
+          <span class="field-hint">{{T .Lang "setup.vat_start_why"}}</span>
+        </div>
+
+        <div class="field">
           <label for="bank-name">{{T .Lang "setup.bank_name"}}</label>
           <input id="bank-name" name="bank_name" type="text" value="{{.BankName}}" placeholder="{{T .Lang "setup.bank_name_placeholder"}}">
         </div>

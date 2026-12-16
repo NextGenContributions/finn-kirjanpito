@@ -122,6 +122,8 @@ var enMessages = map[string]string{
 	"setup.vat_period_why":         "Why we ask: Sets your VAT return schedule and MyTax due dates (12th of the 2nd month, or end of Feb for annual).",
 	"setup.fy_start_month":         "Financial year start month",
 	"setup.fy_start_why":           "Why we ask: Most companies start in January (calendar year 1–12), per their articles of association.",
+	"setup.vat_start_date":         "VAT liability / bookkeeping start date",
+	"setup.vat_start_why":          "Why we ask: VAT periods that ended before this date are not shown as returns or deadlines. Leave empty to show the previous and current calendar year.",
 	"setup.bank_name":              "Bank account name (account 1910)",
 	"setup.bank_name_placeholder":  "e.g. OP Business Account",
 	"setup.iban":                   "Company IBAN (optional)",

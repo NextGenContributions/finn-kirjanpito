@@ -55,6 +55,22 @@ func ListPeriodsForYears(kind string, years []int) ([]Period, error) {
 	return out, nil
 }
 
+// FilterPeriodsSince drops periods that ended before the given date (the company's
+// VAT liability / bookkeeping start, "AlvAlkaa"). Empty since returns periods unchanged.
+func FilterPeriodsSince(periods []Period, since string) []Period {
+	since = strings.TrimSpace(since)
+	if since == "" {
+		return periods
+	}
+	out := make([]Period, 0, len(periods))
+	for _, period := range periods {
+		if period.EndDate >= since {
+			out = append(out, period)
+		}
+	}
+	return out
+}
+
 // ParsePeriod parses a period code ("YYYY-MM", "YYYY-Q1".."YYYY-Q4", or "YYYY").
 func ParsePeriod(code string) (Period, error) {
 	code = strings.TrimSpace(code)

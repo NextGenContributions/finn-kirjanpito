@@ -112,6 +112,11 @@
           <span class="field-hint">{{T .Lang "setup.fy_start_why"}}</span>
         </div>
         <div class="field">
+          <label for="c-vat-start">{{T .Lang "setup.vat_start_date"}}</label>
+          <input id="c-vat-start" name="vat_start_date" type="date" value="{{.Company.VATStartDate}}">
+          <span class="field-hint">{{T .Lang "setup.vat_start_why"}}</span>
+        </div>
+        <div class="field">
           <label for="c-bank">{{T .Lang "setup.bank_name"}}</label>
           <input id="c-bank" type="text" name="bank_name" value="{{.Company.BankName}}">
         </div>

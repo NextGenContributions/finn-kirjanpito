@@ -57,6 +57,19 @@ func FinancialYearBounds(fyStartYear, fyStartMonth int) (start, end time.Time) {
 	return start, end
 }
 
+// parseOptionalDate parses a YYYY-MM-DD setting; empty or invalid input means "not set".
+func parseOptionalDate(value string) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse("2006-01-02", value)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed, true
+}
+
 // Form6BDueDate returns the corporate tax return (6B) due date:
 // within 4 months after the end of the financial year's last calendar month,
 // shifted to the next business day if it falls on a weekend or Finnish holiday.
@@ -99,13 +112,17 @@ func CurrentFinancialYear(now time.Time, fyStartMonth int) int {
 
 // GenerateDeadlines computes all statutory Finnish compliance deadlines for the current and previous
 // calendar/financial years based on company settings and EU B2B sales months.
-func GenerateDeadlines(vatRegistered bool, vatPeriod string, fyStartMonth int, now time.Time, euSalesMonths []string) ([]Deadline, error) {
+func GenerateDeadlines(vatRegistered bool, vatPeriod string, fyStartMonth int, vatStartDate string, now time.Time, euSalesMonths []string) ([]Deadline, error) {
 	if fyStartMonth < 1 || fyStartMonth > 12 {
 		fyStartMonth = 1
 	}
 	if vatPeriod == "" {
 		vatPeriod = "monthly"
 	}
+	// VAT liability / bookkeeping start date (Kitsas "AlvAlkaa"): periods that ended
+	// before the company existed are neither returns nor deadlines. Empty keeps the
+	// historic two-year window for installs that never set it.
+	vatStart, hasVATStart := parseOptionalDate(vatStartDate)
 
 	var out []Deadline
 	if vatRegistered {
@@ -116,6 +133,9 @@ func GenerateDeadlines(vatRegistered bool, vatPeriod string, fyStartMonth int, n
 				for m := 1; m <= 12; m++ {
 					start := time.Date(y, time.Month(m), 1, 0, 0, 0, 0, time.UTC)
 					end := start.AddDate(0, 1, -1)
+					if hasVATStart && end.Before(vatStart) {
+						continue
+					}
 					due, err := VATPeriodDueDate("monthly", end)
 					if err != nil {
 						return nil, err
@@ -131,6 +151,9 @@ func GenerateDeadlines(vatRegistered bool, vatPeriod string, fyStartMonth int, n
 				for q := 1; q <= 4; q++ {
 					start := time.Date(y, time.Month((q-1)*3+1), 1, 0, 0, 0, 0, time.UTC)
 					end := start.AddDate(0, 3, -1)
+					if hasVATStart && end.Before(vatStart) {
+						continue
+					}
 					due, err := VATPeriodDueDate("quarterly", end)
 					if err != nil {
 						return nil, err
@@ -144,6 +167,9 @@ func GenerateDeadlines(vatRegistered bool, vatPeriod string, fyStartMonth int, n
 				}
 			case "annual":
 				end := time.Date(y, time.December, 31, 0, 0, 0, 0, time.UTC)
+				if hasVATStart && end.Before(vatStart) {
+					continue
+				}
 				due, err := VATPeriodDueDate("annual", end)
 				if err != nil {
 					return nil, err
@@ -163,6 +189,9 @@ func GenerateDeadlines(vatRegistered bool, vatPeriod string, fyStartMonth int, n
 	curFY := CurrentFinancialYear(now, fyStartMonth)
 	for _, fy := range []int{curFY - 1, curFY} {
 		_, fyEnd := FinancialYearBounds(fy, fyStartMonth)
+		if hasVATStart && fyEnd.Before(vatStart) {
+			continue
+		}
 		fyStr := fmt.Sprintf("%04d", fy)
 		out = append(out,
 			Deadline{
@@ -279,11 +308,11 @@ func PreviewDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadlin
 
 func generateCurrentDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadline, error) {
 	var vatRegInt, fyStartMonth int
-	var vatPeriod string
+	var vatPeriod, vatStartDate string
 	err := db.QueryRowContext(
 		ctx,
-		`SELECT vat_registered, vat_period, fy_start_month FROM company WHERE id = 1`,
-	).Scan(&vatRegInt, &vatPeriod, &fyStartMonth)
+		`SELECT vat_registered, vat_period, fy_start_month, COALESCE(vat_start_date, '') FROM company WHERE id = 1`,
+	).Scan(&vatRegInt, &vatPeriod, &fyStartMonth, &vatStartDate)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
@@ -296,7 +325,7 @@ func generateCurrentDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([
 		return nil, err
 	}
 
-	return GenerateDeadlines(vatRegInt == 1, vatPeriod, fyStartMonth, now, euMonths)
+	return GenerateDeadlines(vatRegInt == 1, vatPeriod, fyStartMonth, vatStartDate, now, euMonths)
 }
 
 func loadEUSalesMonths(ctx context.Context, db *sql.DB) ([]string, error) {

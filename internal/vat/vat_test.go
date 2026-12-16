@@ -234,3 +234,22 @@ func TestYearEndMonthLockDoesNotMarkVATFiledAndToggleIsRejected(t *testing.T) {
 		t.Fatalf("VAT deadline status = %q after rejected toggle, want open", status)
 	}
 }
+
+func TestFilterPeriodsSince(t *testing.T) {
+	periods, err := ListPeriodsForYears("monthly", []int{2026, 2025})
+	if err != nil {
+		t.Fatalf("ListPeriodsForYears: %v", err)
+	}
+	if got := FilterPeriodsSince(periods, ""); len(got) != len(periods) {
+		t.Fatalf("empty start filtered %d of %d periods", len(periods)-len(got), len(periods))
+	}
+	got := FilterPeriodsSince(periods, "2026-08-15")
+	if len(got) != 5 {
+		t.Fatalf("FilterPeriodsSince = %d periods, want 5: %+v", len(got), got)
+	}
+	for _, p := range got {
+		if p.EndDate < "2026-08-15" {
+			t.Fatalf("period %s ends before the start date", p.Code)
+		}
+	}
+}

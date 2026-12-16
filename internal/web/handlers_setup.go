@@ -22,6 +22,7 @@ type setupView struct {
 	VATNumber     string
 	VATPeriod     string
 	FYStartMonth  int
+	VATStartDate  string
 	BankName      string
 	IBAN          string
 	Address       string
@@ -50,6 +51,7 @@ func (s *Server) handleSetupGet(w http.ResponseWriter, r *http.Request) {
 		VATRegistered: true,
 		VATPeriod:     "monthly",
 		FYStartMonth:  1,
+		VATStartDate:  time.Now().Format("2006-01-02"),
 		Months:        defaultMonths(),
 	})
 }
@@ -84,6 +86,12 @@ func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 	if err != nil || fyStartMonth < 1 || fyStartMonth > 12 {
 		fyStartMonth = 1
 	}
+	vatStartDate := strings.TrimSpace(r.FormValue("vat_start_date"))
+	if vatStartDate != "" {
+		if _, parseErr := time.Parse("2006-01-02", vatStartDate); parseErr != nil {
+			vatStartDate = ""
+		}
+	}
 	bankName := strings.TrimSpace(r.FormValue("bank_name"))
 	iban := strings.TrimSpace(r.FormValue("iban"))
 	address := strings.TrimSpace(r.FormValue("address"))
@@ -99,6 +107,7 @@ func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 		VATNumber:     vatNumber,
 		VATPeriod:     vatPeriod,
 		FYStartMonth:  fyStartMonth,
+		VATStartDate:  vatStartDate,
 		BankName:      bankName,
 		IBAN:          iban,
 		Address:       address,
@@ -175,10 +184,10 @@ func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 		r.Context(),
 		`INSERT INTO company (
 			id, name, business_id, vat_number, vat_registered, vat_period,
-			fy_start_month, address, email, iban, bank_name, created_at, onboarded_at
-		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			fy_start_month, vat_start_date, address, email, iban, bank_name, created_at, onboarded_at
+		) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		companyName, businessID, vatNumber, vatRegInt, vatPeriod,
-		fyStartMonth, address, companyEmail, iban, bankName, now, now,
+		fyStartMonth, vatStartDate, address, companyEmail, iban, bankName, now, now,
 	); execErr != nil {
 		slog.Error("insert company", "error", execErr)
 		view.ErrorMsg = i18n.T(lang, "err.internal")

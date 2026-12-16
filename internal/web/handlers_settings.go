@@ -134,6 +134,7 @@ func (s *Server) handleSettingsCompanyPost(w http.ResponseWriter, r *http.Reques
 		VATNumber:     r.FormValue("vat_number"),
 		VATPeriod:     r.FormValue("vat_period"),
 		FYStartMonth:  fyStart,
+		VATStartDate:  strings.TrimSpace(r.FormValue("vat_start_date")),
 		BankName:      r.FormValue("bank_name"),
 		IBAN:          r.FormValue("iban"),
 		Email:         r.FormValue("company_email"),

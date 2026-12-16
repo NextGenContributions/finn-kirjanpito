@@ -370,3 +370,28 @@ func TestPurchaseInvoicesDomesticReverseChargeAndNonVAT(t *testing.T) {
 		}
 	})
 }
+
+func TestCompanyProfileVATStartDateRoundTrip(t *testing.T) {
+	database := setupCompanyDB(t, true)
+	ctx := context.Background()
+	profile, err := LoadCompanyProfile(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile.VATStartDate != "" {
+		t.Fatalf("default VAT start date = %q, want empty", profile.VATStartDate)
+	}
+	profile.VATStartDate = "2026-08-15"
+	profile.VATPeriod = "monthly"
+	if updateErr := UpdateCompanyProfile(ctx, database, profile, nil); updateErr != nil {
+		t.Fatal(updateErr)
+	}
+	reloaded, err := LoadCompanyProfile(ctx, database)
+	if err != nil || reloaded.VATStartDate != "2026-08-15" {
+		t.Fatalf("VAT start date not persisted: %+v %v", reloaded, err)
+	}
+	profile.VATStartDate = "not-a-date"
+	if updateErr := UpdateCompanyProfile(ctx, database, profile, nil); updateErr == nil {
+		t.Fatal("invalid VAT start date accepted")
+	}
+}

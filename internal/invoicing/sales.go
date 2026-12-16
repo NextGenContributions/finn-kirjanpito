@@ -101,6 +101,7 @@ type CompanyProfile struct {
 	VATRegistered bool   `json:"vat_registered"`
 	VATPeriod     string `json:"vat_period"`
 	FYStartMonth  int    `json:"fy_start_month"`
+	VATStartDate  string `json:"vat_start_date"`
 	Address       string `json:"address"`
 	Email         string `json:"email"`
 	IBAN          string `json:"iban"`
@@ -115,9 +116,10 @@ func LoadCompanyProfile(ctx context.Context, q ledger.Querier) (CompanyProfile, 
 	err := q.QueryRowContext(
 		ctx,
 		`SELECT name, business_id, vat_number, vat_registered, vat_period, fy_start_month,
-		        address, email, iban, bank_name, COALESCE(default_lang, 'en')
+		        address, email, iban, bank_name, COALESCE(default_lang, 'en'),
+		        COALESCE(vat_start_date, '')
 		 FROM company WHERE id = 1`,
-	).Scan(&c.Name, &c.BusinessID, &c.VATNumber, &vatReg, &c.VATPeriod, &c.FYStartMonth, &c.Address, &c.Email, &c.IBAN, &c.BankName, &c.DefaultLang)
+	).Scan(&c.Name, &c.BusinessID, &c.VATNumber, &vatReg, &c.VATPeriod, &c.FYStartMonth, &c.Address, &c.Email, &c.IBAN, &c.BankName, &c.DefaultLang, &c.VATStartDate)
 	if err != nil {
 		return CompanyProfile{}, fmt.Errorf("load company profile: %w", err)
 	}
@@ -144,6 +146,7 @@ func updateCompanyProfile(ctx context.Context, db *sql.DB, p CompanyProfile, exp
 	p.Email = strings.TrimSpace(p.Email)
 	p.IBAN = strings.TrimSpace(p.IBAN)
 	p.BankName = strings.TrimSpace(p.BankName)
+	p.VATStartDate = strings.TrimSpace(p.VATStartDate)
 
 	if p.Name == "" || p.BusinessID == "" {
 		return ErrInvalidSalesInvoice
@@ -153,6 +156,11 @@ func updateCompanyProfile(ctx context.Context, db *sql.DB, p CompanyProfile, exp
 	}
 	if p.FYStartMonth < 1 || p.FYStartMonth > 12 {
 		return ErrInvalidSalesInvoice
+	}
+	if p.VATStartDate != "" {
+		if _, err := time.Parse("2006-01-02", p.VATStartDate); err != nil {
+			return ErrInvalidSalesInvoice
+		}
 	}
 
 	vatRegInt := 0
@@ -168,11 +176,11 @@ func updateCompanyProfile(ctx context.Context, db *sql.DB, p CompanyProfile, exp
 
 	query := `UPDATE company
 		 SET name = ?, business_id = ?, vat_number = ?, vat_registered = ?, vat_period = ?,
-		     fy_start_month = ?, address = ?, email = ?, iban = ?, bank_name = ?
+		     fy_start_month = ?, address = ?, email = ?, iban = ?, bank_name = ?, vat_start_date = ?
 		 WHERE id = 1`
 	args := []any{
 		p.Name, p.BusinessID, p.VATNumber, vatRegInt, p.VATPeriod,
-		p.FYStartMonth, p.Address, p.Email, p.IBAN, p.BankName,
+		p.FYStartMonth, p.Address, p.Email, p.IBAN, p.BankName, p.VATStartDate,
 	}
 	if expected != nil {
 		query += ` AND name = ? AND business_id = ? AND vat_number = ? AND vat_registered = ?
@@ -208,7 +216,7 @@ func updateCompanyProfile(ctx context.Context, db *sql.DB, p CompanyProfile, exp
 		}
 	}
 
-	detail := fmt.Sprintf("%s (vat_reg=%d vat_period=%s fy_start=%d)", p.Name, vatRegInt, p.VATPeriod, p.FYStartMonth)
+	detail := fmt.Sprintf("%s (vat_reg=%d vat_period=%s fy_start=%d vat_start=%s)", p.Name, vatRegInt, p.VATPeriod, p.FYStartMonth, p.VATStartDate)
 	if err := ledger.WriteAudit(ctx, tx, userID, "company_updated", "company", nil, detail); err != nil {
 		return err
 	}

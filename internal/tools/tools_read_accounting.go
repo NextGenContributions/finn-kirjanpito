@@ -154,6 +154,7 @@ func vatPeriodsList(ctx context.Context, cc CallContext, raw json.RawMessage) To
 	if err != nil {
 		return domainError(err)
 	}
+	periods = vat.FilterPeriodsSince(periods, company.VATStartDate)
 	out := make([]map[string]any, 0, len(periods))
 	for _, period := range periods {
 		summary, err := vat.ComputeReturn(ctx, cc.DB, period, now)
