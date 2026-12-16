@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-16
+
+### Fixed
+- **Web scrape / Firecrawl**: Firecrawl retired `/v1/scrape` on 10 Dec 2026 (HTTP 410 `ENDPOINT_REMOVED`), which made every scrape and the Settings test fail even with a valid API key. Scrapes now use `/v2/scrape`, and provider errors (401 invalid key, 402 out of credits, 429 rate limit, 410 retired endpoint) show a clear hint in the Settings test result.
+
 ## [1.3.0] - 2026-12-16
 
 ### Added
