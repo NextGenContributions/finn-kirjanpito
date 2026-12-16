@@ -80,10 +80,17 @@ type VATPosting struct {
 	Managed        bool   `json:"managed"`
 }
 
-// IsManagedTaxSource reports whether entries of this source type write their own tax events.
+// IsManagedTaxSource reports whether the workflow owns its VAT postings.
 func IsManagedTaxSource(sourceType string) bool {
-	return sourceType == TaxSourceSalesInvoice || sourceType == TaxSourcePurchaseInvoice
+	return sourceType == TaxSourceSalesInvoice || sourceType == TaxSourcePurchaseInvoice ||
+		sourceType == SourceSalesCreditNote || sourceType == SourceVATTransfer
 }
+
+// ManagedTaxSourcesSQL lists IsManagedTaxSource values for SQL IN clauses.
+const ManagedTaxSourcesSQL = `'sales_invoice', 'purchase_invoice', 'sales_credit_note', 'vat_transfer'`
+
+// VATAccountsSQL includes the two control accounts even if an old chart lacks their VAT flags.
+const VATAccountsSQL = `(a.is_vat_account = 1 OR a.code IN ('1918', '2960'))`
 
 // vatClassEvent maps a classified posting to its tax event. The sign follows the
 // account side: credit on an output (liability) VAT account and debit on an input
@@ -217,10 +224,10 @@ func entryIsManaged(ctx context.Context, q Querier, e Entry) (bool, error) {
 
 const vatPostingSelect = `SELECT p.id, j.id, j.number, j.date, j.description, j.source_type, a.code,
 	p.debit_cents, p.credit_cents, COALESCE(c.classification, ''), COALESCE(c.rate_bp, 0), COALESCE(c.note, ''),
-	(j.source_type IN ('sales_invoice', 'purchase_invoice')
-	 OR (j.source_type = 'reversal' AND COALESCE(o.source_type, '') IN ('sales_invoice', 'purchase_invoice')))
+	(j.source_type IN (` + ManagedTaxSourcesSQL + `)
+	 OR (j.source_type = 'reversal' AND COALESCE(o.source_type, '') IN (` + ManagedTaxSourcesSQL + `)))
 	FROM postings p
-	JOIN accounts a ON a.id = p.account_id AND a.is_vat_account = 1
+	JOIN accounts a ON a.id = p.account_id AND ` + VATAccountsSQL + `
 	JOIN journal_entries j ON j.id = p.entry_id
 	LEFT JOIN journal_entries o ON o.id = j.reverses
 	LEFT JOIN journal_vat_classifications c ON c.posting_id = p.id`
@@ -256,8 +263,8 @@ func ListEntryVATPostings(ctx context.Context, q Querier, entryID int64) ([]VATP
 func ListUnclassifiedVATPostings(ctx context.Context, q Querier, from, to string) ([]VATPosting, error) {
 	rows, err := q.QueryContext(ctx, vatPostingSelect+`
 		WHERE j.date >= ? AND j.date <= ? AND c.posting_id IS NULL
-		  AND j.source_type NOT IN ('sales_invoice', 'purchase_invoice')
-		  AND NOT (j.source_type = 'reversal' AND COALESCE(o.source_type, '') IN ('sales_invoice', 'purchase_invoice'))
+		  AND j.source_type NOT IN (`+ManagedTaxSourcesSQL+`)
+		  AND NOT (j.source_type = 'reversal' AND COALESCE(o.source_type, '') IN (`+ManagedTaxSourcesSQL+`))
 		ORDER BY j.date, j.number, p.id`, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("list unclassified VAT postings: %w", err)

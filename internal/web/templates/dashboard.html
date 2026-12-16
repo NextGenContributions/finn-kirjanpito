@@ -41,7 +41,10 @@
       <h2 class="kpi-label">
         {{if .VATPeriodCode}}{{T .Lang "dashboard.kpi_vat" .VATPeriodCode}}{{else}}{{T .Lang "dashboard.kpi_vat_none"}}{{end}}
       </h2>
-      <p class="kpi-value">{{FormatEUR .VATCents .Lang}}</p>
+      <p class="kpi-value">{{if .VATPeriodCode}}<a href="/vat/{{.VATPeriodCode}}">{{FormatEUR .VATCents .Lang}}</a>{{else}}{{FormatEUR .VATCents .Lang}}{{end}}</p>
+      {{if .VATState}}
+      <p class="field-hint" data-vat-state="{{.VATState}}">{{T .Lang (printf "dashboard.kpi_vat_state_%s" .VATState)}}</p>
+      {{end}}
       {{if .VATDueDate}}
       <p class="field-hint">{{T .Lang "dashboard.kpi_vat_due_hint" .VATDueDate}}</p>
       {{end}}

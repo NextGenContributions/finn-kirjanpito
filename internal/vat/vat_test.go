@@ -182,8 +182,8 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 	}
 
 	// Mark Q2 filed -> locks 2026-04, 2026-05, 2026-06.
-	if err := MarkPeriodFiled(ctx, sqlDB, q2, nil); err != nil {
-		t.Fatalf("MarkPeriodFiled: %v", err)
+	if _, err := ConfirmReturn(ctx, sqlDB, q2, nil, sum.InputDigest); err != nil {
+		t.Fatalf("ConfirmReturn: %v", err)
 	}
 	sumAfter, _ := ComputeReturn(ctx, sqlDB, q2, time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
 	if !sumAfter.IsFiled {
@@ -271,10 +271,10 @@ func TestOrphanVATLockRequiresHistoryReview(t *testing.T) {
 		t.Fatal(lockErr)
 	}
 	summary, err := ComputeReturn(ctx, database, p, time.Now().UTC())
-	if err != nil || summary.IsFiled || !summary.HistoryConflict || summary.CanMarkFiled {
+	if err != nil || summary.IsFiled || !summary.HistoryConflict || summary.CanConfirm {
 		t.Fatalf("orphan VAT lock: %+v, %v", summary, err)
 	}
-	if markPeriodFiledErr := MarkPeriodFiled(ctx, database, p, nil); !errors.Is(markPeriodFiledErr, ErrFilingConflict) {
+	if _, markPeriodFiledErr := ConfirmReturn(ctx, database, p, nil, summary.InputDigest); !errors.Is(markPeriodFiledErr, ErrFilingConflict) {
 		t.Fatalf("accepted overlapping lock: %v", markPeriodFiledErr)
 	}
 	// Without a filing record the orphan reason is released by the generic admin unlock.
@@ -285,7 +285,7 @@ func TestOrphanVATLockRequiresHistoryReview(t *testing.T) {
 	if err := ledger.UnlockPeriod(ctx, database, "2025-08", &adminID, "orphan lock from old version"); err != nil {
 		t.Fatalf("unlock orphan VAT reason: %v", err)
 	}
-	if err := MarkPeriodFiled(ctx, database, p, &adminID); err != nil {
+	if _, err := ConfirmReturn(ctx, database, p, &adminID, mustReturn(t, database, p.Code).InputDigest); err != nil {
 		t.Fatalf("file after orphan unlock: %v", err)
 	}
 }
@@ -324,8 +324,9 @@ func TestVATFilingSurvivesScheduleChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	digest := mustReturn(t, db, jan.Code).InputDigest
 	for range 2 {
-		if fileErr := MarkPeriodFiled(ctx, db, jan, nil); fileErr != nil {
+		if _, fileErr := ConfirmReturn(ctx, db, jan, nil, digest); fileErr != nil {
 			t.Fatal(fileErr)
 		}
 	}
@@ -338,13 +339,13 @@ func TestVATFilingSurvivesScheduleChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fileErr := MarkPeriodFiled(ctx, db, q1, nil); fileErr == nil {
+	if _, fileErr := ConfirmReturn(ctx, db, q1, nil, digest); !errors.Is(fileErr, ErrFilingConflict) {
 		t.Fatal("accepted wrong frequency")
 	}
 	if _, err := db.Exec(`UPDATE company SET vat_period='quarterly'`); err != nil {
 		t.Fatal(err)
 	}
-	if err := MarkPeriodFiled(ctx, db, q1, nil); err == nil {
+	if _, err := ConfirmReturn(ctx, db, q1, nil, digest); !errors.Is(err, ErrFilingConflict) {
 		t.Fatal("accepted a quarter overlapping a filed month")
 	}
 	if _, err := db.Exec(`UPDATE company SET vat_start_date='2026-08-15'`); err != nil {

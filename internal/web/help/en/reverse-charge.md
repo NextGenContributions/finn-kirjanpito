@@ -21,6 +21,8 @@ Credit  2960 VAT payable (Alv-velka)        25.50 €
 
 Choose **EU acquisition of goods**, **EU purchase of services** or **Services from outside the EU**. Enter the Finnish rate at the tax point and the deductible share. The rest of the tax is added to the expense.
 
+On the VAT return, EU goods put the tax in field **305** and the net value in **313**; EU services use **306** and **314**. The tax on services from outside the EU is added to **301–303** by rate, and its net value is not reported. The deductible part goes to **307**.
+
 If you are not VAT-registered or the tax point is outside your VAT liability period, the app refuses reverse-charge purchases. Ask an accountant about your obligations. Do not switch to an exempt or out-of-scope purchase to bypass the warning.
 
 ## EU B2B sales invoices (0 % reverse charge)
@@ -29,11 +31,13 @@ When your VAT-registered Oy sells B2B services to a VAT-registered business in a
 
 - Charge **0 % VAT** and include the mandatory reverse-charge text on the invoice (*Käännetty verovelvollisuus / Reverse charge, Art. 196*).
 - Record **both** your VAT ID and the customer's valid **EU VAT number** (check it in VIES).
+- The net sale is reported in field **311** (goods) or **312** (services) of the VAT return.
 - Submit an **EU Sales List** (*yhteenvetoilmoitus*) in MyTax by the **20th of the following month** for every month in which you had EU B2B sales.
 
 ## Sources
 
 - [Value Added Tax Act 1501/1993 (Finlex)](https://www.finlex.fi/fi/laki/ajantasa/1993/19931501)
 - [Vero — When to file and pay VAT](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/when-to-file-and-pay/)
+- [Vero — Filling in the VAT return](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/when-to-file-and-pay/)
 - [Tilitoimisto N.M — Bookkeeping in Finland 2026](https://tilitoimistonm.fi/en/blogi/bookkeeping-finland-guide)
 - [vatcalc — Finland VAT guide 2026](https://www.vatcalc.com/finland/finland-vat-guide/)

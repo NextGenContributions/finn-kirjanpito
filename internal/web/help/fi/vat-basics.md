@@ -1,6 +1,6 @@
 # Arvonlisäveron (ALV) perusteet
 
-Arvonlisävero (**ALV**) on kulutusvero, jota yritys kerää myyntiensä yhteydessä Verohallinnolle ja vähentää liiketoimintaan liittyvistä ostoistaan. Myyntien ja ostojen verojen erotus maksetaan Verohallinnolle — tai palautetaan yritykselle, jos vähennettävä vero on suurempi kuin myynneistä suoritettava vero.
+Arvonlisävero (**ALV**) lisätään verollisiin myynteihin, ja liiketoiminnan ostojen ALV vähennetään. Erotus maksetaan Verohallinnolle tai palautetaan yritykselle.
 
 ## Suomen ALV-kannat
 
@@ -9,13 +9,13 @@ Arvonlisävero (**ALV**) on kulutusvero, jota yritys kerää myyntiensä yhteyde
 - **10 % (alennettu verokanta)**: Tilatut sanoma- ja aikakauslehdet (laskettiin 10 prosenttiin vuonna 2026) sekä tietyt erikseen säädetyt palvelut.
 - **0 %**: Tavaran vienti EU:n ulkopuolelle, EU-tavarakauppa sekä **käännetyn verovelvollisuuden EU-palvelumyynti** arvonlisäverovelvolliselle EU-yritykselle.
 
-Verokannan ratkaisee **veron suoritusperuste (toimituspäivä)**: yleinen verokanta oli 24 % 31.8.2024 asti ja on 25,5 % 1.9.2024 alkaen; 14 % kanta on voimassa 31.12.2025 asti ja 13,5 % 1.1.2026 alkaen. Lomakkeet ehdottavat kuluvan päivän kantoja, mutta jokainen rivi tarkistetaan suoritusperusteen mukaan, ja hyvityslasku käyttää aina alkuperäistä kantaa.
+Verokannan ratkaisee **veron suoritusperuste (toimituspäivä)**: 24 % 31.8.2024 asti, sitten 25,5 %; 14 % 31.12.2025 asti, sitten 13,5 %. Jokainen rivi tarkistetaan suoritusperusteen mukaan, ja hyvityslasku käyttää alkuperäistä kantaa.
 
-Rakentamis- ja romukaupan käännetty verovelvollisuus, tavaroiden maahantuonti, marginaaliverotus, maksuperusteinen ALV, ennakkolaskut ja matkatoimistojen marginaalijärjestelmä **eivät ole tuettuja**, ja ne torjutaan — hoida ne tilitoimiston kanssa. ALV-tileille (1918/2960) tehdyt muistiotositteen rivit on luokiteltava ennen kuin kausi voidaan merkitä ilmoitetuksi.
+Rakentamis- ja romukaupan käännetty verovelvollisuus, maahantuonti, marginaaliverotus, maksuperusteinen ALV, ennakkolaskut ja matkatoimistojen marginaalijärjestelmä **eivät ole tuettuja** — hoida ne tilitoimiston kanssa. Luokittele ALV-tilien (1918/2960) muistiotositerivit ennen ilmoituksen vahvistamista.
 
 ## Rekisteröintiraja (20 000 €)
 
-ALV-rekisteriin on ilmoittauduttava **viimeistään silloin**, kun kalenterivuoden liikevaihto ylittää **20 000 €** (ylittymispäivästä lukien). Huomaa, että alarajahuojennus päättyi **1.1.2025**, joten 20 000–30 000 euron välistä huojennusta ei enää ole. Yritys voi hakeutua rekisteriin myös vapaaehtoisesti ennen rajan täyttymistä, mikä on B2B-yrityksille usein järkevää ostojen ALV-vähennysten vuoksi. Jos yhtiö ei ole ALV-rekisterissä, laskuihin ei lisätä arvonlisäveroa eikä ostoista vähennetä ALV:tä.
+ALV-rekisteriin on ilmoittauduttava, kun kalenterivuoden liikevaihto ylittää **20 000 €**. Alarajahuojennus päättyi **1.1.2025**. Vapaaehtoinen rekisteröinti on B2B-yrityksille usein järkevää ostojen ALV-vähennysten vuoksi. Rekisteröimätön yhtiö ei lisää laskuihin ALV:tä eikä vähennä ostojen ALV:tä.
 
 Anna käyttöönotossa tai asetuksissa **kirjanpidon alkupäivä** erillään ALV-rekisteröinnistä. Jos toimiva yhtiö rekisteröityy 15.8., aiemmat 6B- ja PRH-muistutukset säilyvät. Kolmannelle vuosineljännekselle lasketaan tapahtumat 15.8. alkaen tai kirjanpidon alkupäivästä, jos se on myöhemmin. Jos velvollisuus päättyy, pidä rekisteröinti valittuna ja anna viimeinen voimassaolopäivä. Molemmat rajapäivät sisältyvät jaksoon. Sen ulkopuolella myyntilaskulla näkyy ALV 0 % perusteluineen eikä ostoista vähennetä ALV:tä. Liikevaihtovaroitukset perustuvat kalenterivuoden myyntiin, eivät tilikauden tulokseen.
 
@@ -29,10 +29,28 @@ Oletusverokausi on **kuukausi**. Kalenterivuoden liikevaihdon perusteella voit h
 
 Jos määräpäivä osuu viikonlopulle tai arkipyhälle, se siirtyy seuraavalle arkipäivälle. Myös hiljaiselta jaksolta on annettava **nollailmoitus** (*ei toimintaa*) ajoissa myöhästymismaksujen välttämiseksi.
 
+## Mitä ilmoituksen kohdat tarkoittavat
+
+ALV-sivu näyttää OmaVeron ilmoituksen kohdat virallisilla numeroilla. Syötä vain rivit, joilla on kohtanumero; muut rivit ovat selityksiä.
+
+- **301–303**: kotimaan myynnin vero verokannoittain (25,5 %, 13,5 %, 10 %; aiemmin 24 % ja 14 %) sekä EU:n ulkopuolelta ostettujen palvelujen itse ilmoitettava vero.
+- **305 / 306**: itse ilmoitettava vero EU-yrityksiltä ostetuista tavaroista / palveluista; **313 / 314** ovat niiden verottomat arvot.
+- **307**: vähennettävä vero. Vähennyskelvoton vero (esim. edustuskulut) jää kuluksi.
+- **308**: verot yhteensä (301–306) miinus 307; negatiivinen luku palautetaan.
+- **309**: 0-verokannan alainen myynti, kuten vienti. Verosta vapautettua myyntiä ei ilmoiteta.
+- **311 / 312**: EU-yrityksille verottomasti myydyt tavarat / palvelut; ilmoita ne myös yhteenvetoilmoituksella.
+- **056**: nollailmoitus ("ei toimintaa").
+
+Maahantuonnin, rakentamispalvelujen ja metalliromun kohdat (304, 310, 318–320) jäävät tyhjiksi.
+
+Hyvityslasku on negatiivinen rivi sillä kaudella, jolle sen oma veropäivä osuu. Ennen vahvistamista sovellus täsmäyttää ilmoituksen ALV-tileihin ja listaa jokaisen eron. Korjaa erot, anna ilmoitus OmaVerossa ja **vahvista** se: vahvistus tallentaa muuttumattoman kopion ja lukitsee kauden.
+
 ## Lähteet
 
 - [Arvonlisäverolaki 1501/1993 (Finlex)](https://www.finlex.fi/fi/laki/ajantasa/1993/19931501)
 - [Vero — ALV-rekisteröityminen](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/how-to-register-for-vat/)
 - [Vero — Milloin ALV ilmoitetaan ja maksetaan](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/when-to-file-and-pay/)
 - [Vero — Alarajahuojennus päättyi 1.1.2025](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/vat-relief-scheme/)
+- [Vero — Arvonlisäveron ilmoitus- ja maksuohjeet](https://www.vero.fi/yritykset-ja-yhteisot/verot-ja-maksut/arvonlisaverotus/ilmoitus-ja-maksuohjeet/)
+- [Vero — Tietuekuvaus VSRALVKV v1.10 (kohtien numerot)](https://www.vero.fi/contentassets/ef5905e0f5b74bcba89aa9ba9c34015d/verohallinto_tietuekuvaus_vsralvkv_290824.pdf)
 - [Karma Accounts — ALV-ilmoitusten määräpäivät](https://karmaaccounts.fi/articles/vat-return-deadlines-finland)

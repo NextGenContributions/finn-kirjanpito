@@ -7,25 +7,43 @@
         <span>{{.Summary.Period.StartDate}} – {{.Summary.Period.EndDate}}</span>
         <span aria-hidden="true">·</span>
         <span>{{T .Lang "vat.due_date"}}: {{.Summary.Period.DueDate}}</span>
+        <span aria-hidden="true">·</span>
+        <span class="badge {{if eq .Summary.Status "confirmed"}}badge-success{{else if eq .Summary.Status "ready"}}badge-warn{{else if eq .Summary.Status "in_progress"}}{{else}}badge-danger{{end}}" data-status="{{.Summary.Status}}">{{T .Lang (printf "vat.status_%s" .Summary.Status)}}</span>
       </p>
     </div>
     <div class="btn-group">
       <a class="btn btn-ghost btn-sm" href="/vat">{{T .Lang "common.back"}}</a>
       <a class="btn btn-ghost btn-sm" href="/vat/{{.Summary.Period.Code}}/csv">{{T .Lang "common.export_csv"}}</a>
-      {{if .Summary.CanMarkFiled}}
+      {{if .Summary.CanConfirm}}
       <form method="post" action="/vat/{{.Summary.Period.Code}}/file">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="input_digest" value="{{.Summary.InputDigest}}">
         <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "vat.mark_filed"}}</button>
       </form>
-      {{else if .Summary.IsFiled}}
-      <span class="badge badge-success">{{T .Lang "vat.status_filed"}}</span>
       {{end}}
     </div>
   </div>
 
+  <p class="why-box">{{T .Lang (printf "vat.status_%s_hint" .Summary.Status)}}</p>
+
   {{if .Summary.HistoryConflict}}
   <div class="alert alert-error">{{T .Lang "vat.filing_conflict"}}</div>
   {{end}}
+  {{range .Summary.Warnings}}
+  <div class="alert alert-warn" data-warning="{{.Code}}"><strong>{{T $.Lang "vat.warning_label"}}:</strong> {{.Text $.Lang}}</div>
+  {{end}}
+  {{if .Summary.Snapshot}}
+  <section class="card stack-sm" data-snapshot-revision="{{.Summary.Snapshot.Revision}}">
+    <h2 class="section-title">{{T .Lang "vat.snapshot_title"}}</h2>
+    {{if .Summary.Snapshot.IsNil}}
+    <p>{{T .Lang "vat.snapshot_nil" .Summary.Snapshot.Revision .Summary.Snapshot.ConfirmedAt}}</p>
+    {{else}}
+    <p>{{T .Lang "vat.snapshot_info" .Summary.Snapshot.Revision .Summary.Snapshot.ConfirmedAt (FormatEUR .Summary.Snapshot.NetPayableCents .Lang)}}</p>
+    {{end}}
+    <p class="field-hint">{{T .Lang "vat.snapshot_hint"}}</p>
+  </section>
+  {{end}}
+
   {{if and .Summary.IsFiled .IsAdmin}}
   <section class="card stack-sm">
     <h2 class="section-title">{{T .Lang "vat.reopen_title"}}</h2>
@@ -37,9 +55,6 @@
       <button type="submit" class="btn btn-danger btn-sm">{{T .Lang "vat.reopen_btn"}}</button>
     </form>
   </section>
-  {{end}}
-  {{if .Summary.IsNil}}
-  <div class="alert alert-warn">{{T .Lang "vat.nil_notice"}}</div>
   {{end}}
 
   {{if .Summary.HasUnclassifiedVAT}}
@@ -54,136 +69,150 @@
   </section>
   {{end}}
 
-  {{if .Summary.HasLedgerVariance}}
-  <div class="alert alert-error">{{T .Lang "vat.ledger_variance" (FormatEUR .Summary.LedgerVarianceCents .Lang)}}</div>
-  {{else}}
-  <div class="alert alert-success">
-    <strong>{{T .Lang "vat.ledger_check"}}:</strong> {{T .Lang "vat.ledger_ok"}}
-  </div>
-  {{end}}
-
   <section class="card stack-md">
     <h2 class="section-title">{{T .Lang "vat.guide_title"}}</h2>
-    <p class="why-box">{{T .Lang "vat.guide_intro"}}</p>
-
+    {{if .Summary.IsNil}}
+    <p class="why-box" data-field="{{.NilField}}">{{if .Summary.CanConfirm}}{{T .Lang "vat.nil_notice"}}{{else}}{{.NilField}} — {{T .Lang "vatbox.no_activity"}}{{end}}</p>
+    {{else}}
+    {{if .Summary.CanConfirm}}<p class="why-box">{{T .Lang "vat.guide_intro"}}</p>{{end}}
     <div class="table-wrap">
-      <table class="data-table">
+      <table class="data-table" id="vat-boxes">
+        <thead>
+          <tr>
+            <th>{{T .Lang "vat.field"}}</th>
+            <th>{{T .Lang "vat.line"}}</th>
+            <th class="num">{{T .Lang "vat.amount"}}</th>
+            {{if .Confirmed}}<th class="num">{{T .Lang "vat.confirmed_amount"}}</th>{{end}}
+          </tr>
+        </thead>
         <tbody>
-          <tr>
-            <td>{{T .Lang "vat.box_sales_255" (FormatEUR .Summary.SalesNet2550Cents .Lang)}}</td>
-            <td class="num"><strong>{{FormatEUR .Summary.SalesVAT2550Cents .Lang}}</strong></td>
-          </tr>
-          {{if or .Summary.SalesNet2400Cents .Summary.SalesVAT2400Cents}}
-          <tr>
-            <td>{{T .Lang "vat.box_sales_240" (FormatEUR .Summary.SalesNet2400Cents .Lang)}}</td>
-            <td class="num"><strong>{{FormatEUR .Summary.SalesVAT2400Cents .Lang}}</strong></td>
-          </tr>
-          {{end}}
-          <tr>
-            <td>{{T .Lang "vat.box_sales_135" (FormatEUR .Summary.SalesNet1350Cents .Lang)}}</td>
-            <td class="num"><strong>{{FormatEUR .Summary.SalesVAT1350Cents .Lang}}</strong></td>
-          </tr>
-          {{if or .Summary.SalesNet1400Cents .Summary.SalesVAT1400Cents}}
-          <tr>
-            <td>{{T .Lang "vat.box_sales_140" (FormatEUR .Summary.SalesNet1400Cents .Lang)}}</td>
-            <td class="num"><strong>{{FormatEUR .Summary.SalesVAT1400Cents .Lang}}</strong></td>
+          {{range .Reported}}
+          <tr data-field="{{.Field}}" data-code="{{.Code}}" data-cents="{{.Cents}}">
+            <td><strong>{{.Field}}</strong></td>
+            <td>
+              {{if eq .Code "tax_payable"}}<strong>{{T $.Lang .LabelKey}}</strong>{{else}}{{T $.Lang .LabelKey}}{{end}}
+              <div class="field-hint">{{T $.Lang .HintKey}}</div>
+              {{range .Rates}}<div class="field-hint">{{FormatVATRate .RateBP $.Lang}}: {{T $.Lang "vat.rate_part" (FormatEUR .BaseCents $.Lang) (FormatEUR .VATCents $.Lang)}}</div>{{end}}
+              {{if .EUSalesList}}<div class="field-hint"><a href="/deadlines">{{T $.Lang "vat.eu_sales_list_link"}}</a></div>{{end}}
+            </td>
+            <td class="num"><strong>{{FormatEUR .Cents $.Lang}}</strong></td>
+            {{if $.Confirmed}}<td class="num" data-confirmed-cents="{{index $.Confirmed .Field}}">{{FormatEUR (index $.Confirmed .Field) $.Lang}}</td>{{end}}
           </tr>
           {{end}}
-          <tr>
-            <td>{{T .Lang "vat.box_sales_100" (FormatEUR .Summary.SalesNet1000Cents .Lang)}}</td>
-            <td class="num"><strong>{{FormatEUR .Summary.SalesVAT1000Cents .Lang}}</strong></td>
-          </tr>
-          <tr>
-            <td>{{T .Lang "vat.box_sales_eu_b2b"}}</td>
-            <td class="num"><strong>{{FormatEUR .Summary.SalesNetEUB2BCents .Lang}}</strong></td>
-          </tr>
-          {{if or .Summary.SalesNetEUGoodsCents .Summary.SalesNetEUServicesCents}}
-          <tr>
-            <td>&nbsp;&nbsp;{{T .Lang "vat.box_sales_eu_goods"}}</td>
-            <td class="num">{{FormatEUR .Summary.SalesNetEUGoodsCents .Lang}}</td>
-          </tr>
-          <tr>
-            <td>&nbsp;&nbsp;{{T .Lang "vat.box_sales_eu_services"}}</td>
-            <td class="num">{{FormatEUR .Summary.SalesNetEUServicesCents .Lang}}</td>
-          </tr>
-          {{end}}
-          <tr>
-            <td>{{T .Lang "vat.box_sales_exempt"}}</td>
-            <td class="num"><strong>{{FormatEUR .Summary.SalesNetZeroCents .Lang}}</strong></td>
-          </tr>
-          {{if or .Summary.SalesNetZeroRatedCents .Summary.SalesNetExemptCents}}
-          <tr>
-            <td>&nbsp;&nbsp;{{T .Lang "vattreat.sales.zero_rated_export"}}</td>
-            <td class="num">{{FormatEUR .Summary.SalesNetZeroRatedCents .Lang}}</td>
-          </tr>
-          <tr>
-            <td>&nbsp;&nbsp;{{T .Lang "vatcode.exempt"}}</td>
-            <td class="num">{{FormatEUR .Summary.SalesNetExemptCents .Lang}}</td>
-          </tr>
-          {{end}}
-          {{if .Summary.SalesNetNonEUServicesCents}}
-          <tr>
-            <td>{{T .Lang "vat.box_sales_non_eu_services"}}</td>
-            <td class="num"><strong>{{FormatEUR .Summary.SalesNetNonEUServicesCents .Lang}}</strong></td>
-          </tr>
-          {{end}}
-          {{if .Summary.SalesNetOutOfScopeCents}}
-          <tr>
-            <td>{{T .Lang "vat.box_sales_out_of_scope"}}</td>
-            <td class="num">{{FormatEUR .Summary.SalesNetOutOfScopeCents .Lang}}</td>
-          </tr>
-          {{end}}
-          {{if .Summary.PurchasesOutOfScopeNetCents}}
-          <tr>
-            <td>{{T .Lang "vat.box_purchases_out_of_scope"}}</td>
-            <td class="num">{{FormatEUR .Summary.PurchasesOutOfScopeNetCents .Lang}}</td>
-          </tr>
-          {{end}}
-          <tr>
-            <td>{{T .Lang "vat.box_rc_purchases"}}</td>
-            <td class="num"><strong>{{FormatEUR .Summary.PurchasesReverseChargeNetCents .Lang}}</strong></td>
-          </tr>
-          {{if or .Summary.PurchasesEUGoodsNetCents .Summary.PurchasesEUServicesNetCents .Summary.PurchasesNonEUServicesNetCents}}
-          <tr>
-            <td>&nbsp;&nbsp;{{T .Lang "vat.box_rc_eu_goods" (FormatEUR .Summary.PurchasesEUGoodsNetCents .Lang)}}</td>
-            <td class="num">{{FormatEUR .Summary.PurchasesEUGoodsVATCents .Lang}}</td>
-          </tr>
-          <tr>
-            <td>&nbsp;&nbsp;{{T .Lang "vat.box_rc_eu_services" (FormatEUR .Summary.PurchasesEUServicesNetCents .Lang)}}</td>
-            <td class="num">{{FormatEUR .Summary.PurchasesEUServicesVATCents .Lang}}</td>
-          </tr>
-          <tr>
-            <td>&nbsp;&nbsp;{{T .Lang "vat.box_rc_non_eu_services" (FormatEUR .Summary.PurchasesNonEUServicesNetCents .Lang)}}</td>
-            <td class="num">{{FormatEUR .Summary.PurchasesNonEUServicesVATCents .Lang}}</td>
-          </tr>
-          {{end}}
-          <tr>
-            <td>{{T .Lang "vat.box_rc_vat"}}</td>
-            <td class="num"><strong>{{FormatEUR .Summary.PurchasesReverseChargeVATCents .Lang}}</strong></td>
-          </tr>
-          <tr>
-            <td>{{T .Lang "vat.box_deductible_vat"}}</td>
-            <td class="num"><strong>{{FormatEUR .Summary.TotalInputVATCents .Lang}}</strong></td>
-          </tr>
-          {{if .Summary.PurchasesNonDeductibleVATCents}}
-          <tr>
-            <td>{{T .Lang "vat.box_nondeductible"}}</td>
-            <td class="num">{{FormatEUR .Summary.PurchasesNonDeductibleVATCents .Lang}}</td>
-          </tr>
-          {{end}}
-          {{if or .Summary.ManualOutputVATCents .Summary.ManualInputVATCents}}
-          <tr>
-            <td>{{T .Lang "vat.box_manual"}}</td>
-            <td class="num">{{FormatEUR .Summary.ManualOutputVATCents .Lang}} / {{FormatEUR .Summary.ManualInputVATCents .Lang}}</td>
-          </tr>
-          {{end}}
-          <tr>
-            <td><strong>{{T .Lang "vat.box_net_payable"}}</strong></td>
-            <td class="num"><strong>{{FormatEUR .Summary.NetPayableCents .Lang}}</strong></td>
-          </tr>
         </tbody>
       </table>
     </div>
+    {{if .Info}}
+    <h3 class="section-title">{{T .Lang "vat.info_title"}}</h3>
+    <p class="field-hint">{{T .Lang "vat.info_hint"}}</p>
+    <div class="table-wrap">
+      <table class="data-table">
+        <tbody>
+          {{range .Info}}
+          <tr data-code="{{.Code}}" data-cents="{{.Cents}}">
+            <td>{{T $.Lang .LabelKey}}<div class="field-hint">{{T $.Lang .HintKey}}</div></td>
+            <td class="num">{{FormatEUR .Cents $.Lang}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{end}}
+    <p class="field-hint">{{T .Lang "vat.unsupported_fields"}}{{range $i, $b := .Unsupported}}{{if $i}}, {{end}}{{$b.Field}}{{end}}</p>
+    {{end}}
+  </section>
+
+  <section class="card stack-md" id="vat-reconciliation">
+    <h2 class="section-title">{{T .Lang "vat.ledger_check"}}</h2>
+    {{if .Summary.Variances}}
+    <div class="alert alert-error stack-sm">
+      <strong>{{T .Lang "vat.variance_title" (len .Summary.Variances)}}</strong>
+      <p>{{T .Lang "vat.variance_guide"}}</p>
+      <ul class="item-list">
+        {{range .Summary.Variances}}
+        <li data-variance="{{.Kind}}" data-diff-cents="{{.DiffCents}}">{{if .Box}}<strong>{{.Box}}</strong> — {{end}}{{.Text $.Lang}}{{if .Link}} <a href="{{.Link}}">{{T $.Lang "common.view"}}</a>{{end}}</li>
+        {{end}}
+      </ul>
+    </div>
+    {{else}}
+    <div class="alert alert-success">{{T .Lang "vat.ledger_ok"}}</div>
+    {{end}}
+    <p class="field-hint">{{T .Lang "vat.reconciliation_hint"}}</p>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr><th></th><th class="num">{{T .Lang "vat.side_events"}}</th><th class="num">{{T .Lang "vat.side_ledger"}}</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>{{T .Lang "vat.output_vat"}}</td><td class="num">{{FormatEUR .Summary.Reconciliation.EventOutput .Lang}}</td><td class="num">{{FormatEUR .Summary.Reconciliation.LedgerOutput .Lang}}</td></tr>
+          <tr><td>{{T .Lang "vat.input_vat"}}</td><td class="num">{{FormatEUR .Summary.Reconciliation.EventInput .Lang}}</td><td class="num">{{FormatEUR .Summary.Reconciliation.LedgerInput .Lang}}</td></tr>
+          <tr><td><strong>{{T .Lang "vat.net_payable"}}</strong></td><td class="num"><strong>{{FormatEUR .Summary.Reconciliation.EventNet .Lang}}</strong></td><td class="num"><strong>{{FormatEUR .Summary.Reconciliation.LedgerNet .Lang}}</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "vat.account"}}</th>
+            <th class="num">{{T .Lang "vat.opening"}}</th>
+            <th class="num">{{T .Lang "vat.settlement"}}</th>
+            <th class="num">{{T .Lang "vat.unclassified"}}</th>
+            <th class="num">{{T .Lang "vatbox.info_non_deductible_vat"}}</th>
+            <th class="num">{{T .Lang "vat.tax_movement"}}</th>
+            <th class="num">{{T .Lang "vat.closing"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Summary.Reconciliation.Accounts}}
+          <tr data-account="{{.Code}}" data-tax-cents="{{.Tax}}">
+            <td><a href="/journal?account={{.ID}}">{{.Code}} {{.Name $.Lang}}</a> <span class="field-hint">{{T $.Lang (printf "vat.side_%s" .Side)}}</span></td>
+            <td class="num">{{FormatEUR .Opening $.Lang}}</td>
+            <td class="num">{{FormatEUR .Settlement $.Lang}}</td>
+            <td class="num">{{FormatEUR .Unclassified $.Lang}}</td>
+            <td class="num">{{FormatEUR .NonDeductible $.Lang}}</td>
+            <td class="num"><strong>{{FormatEUR .Tax $.Lang}}</strong></td>
+            <td class="num">{{FormatEUR .Closing $.Lang}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card stack-md">
+    <details>
+      <summary>{{T .Lang "vat.events_title" (len .Summary.Events)}}</summary>
+      <p class="field-hint">{{T .Lang "vat.events_hint"}}</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>{{T .Lang "vat.tax_date"}}</th>
+              <th>{{T .Lang "vat.document"}}</th>
+              <th>{{T .Lang "vat.treatment"}}</th>
+              <th class="num">{{T .Lang "vat.base"}}</th>
+              <th class="num">{{T .Lang "common.vat"}}</th>
+              <th class="num">{{T .Lang "vat.deductible"}}</th>
+              <th>{{T .Lang "vat.fields"}}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .Summary.Events}}
+            <tr data-event="{{.ID}}">
+              <td>{{.TaxDate}}</td>
+              <td><a href="{{.Link}}">{{.SourceType}} {{.SourceID}}</a> · <a href="{{.EntryLink}}">#{{.EntryNumber}}</a></td>
+              <td>{{T $.Lang (printf "vat.role_%s" .Role)}} · {{.Treatment}} {{if .RateBP}}{{FormatVATRate .RateBP $.Lang}}{{end}}</td>
+              <td class="num">{{FormatEUR .BaseCents $.Lang}}</td>
+              <td class="num">{{FormatEUR .VATCents $.Lang}}</td>
+              <td class="num">{{FormatEUR .DeductibleCents $.Lang}}</td>
+              <td>{{range $i, $f := .Fields}}{{if $i}}, {{end}}{{$f}}{{end}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+    </details>
   </section>
 </section>
 {{end}}

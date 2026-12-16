@@ -234,7 +234,7 @@ func domainError(err error) ToolResult {
 	case errors.Is(err, invoicing.ErrInvalidStatusTransition):
 		result.ErrorCode, result.ErrorHint = "invalid_status_transition", "Only drafts can be edited; use a credit or reversal for posted invoices."
 	case errors.Is(err, tax.ErrVATDeadlineMustBeFiledFromReturn):
-		result.ErrorCode, result.ErrorHint = "vat_deadline_via_return", "File VAT deadlines using vat_period_mark_filed."
+		result.ErrorCode, result.ErrorHint = "vat_deadline_via_return", "Confirm the VAT return with vat_return_confirm; it closes the VAT deadline."
 	case errors.Is(err, reports.ErrAssetHasDepreciations):
 		result.ErrorCode, result.ErrorHint = "asset_has_depreciations", "Record a disposal date instead of deleting a depreciated asset."
 	case errors.Is(err, tax.ErrUnsupportedVATTreatment):
@@ -262,7 +262,15 @@ func domainError(err error) ToolResult {
 	case errors.Is(err, ledger.ErrVATClassification), errors.Is(err, ledger.ErrAlreadyClassified), errors.Is(err, ledger.ErrManagedVATPosting):
 		result.ErrorCode, result.ErrorHint = "invalid_vat_classification", "Classify only manual postings on VAT accounts: output classes on 2960, input classes on 1918; domestic output and all reverse charges need vat_rate_bp."
 	case errors.Is(err, vat.ErrUnclassifiedVAT):
-		result.ErrorCode, result.ErrorHint = "unclassified_vat_postings", "Classify the listed manual VAT postings with journal_vat_classify before filing."
+		result.ErrorCode, result.ErrorHint = "unclassified_vat_postings", "Classify the listed manual VAT postings with journal_vat_classify before confirming."
+	case errors.Is(err, vat.ErrReturnVariance):
+		result.ErrorCode, result.ErrorHint = "vat_return_variance", "Read variances from vat_return_get, correct the listed entries or postings until the list is empty, then confirm again."
+	case errors.Is(err, vat.ErrStaleReturn):
+		result.ErrorCode, result.ErrorHint = "vat_return_stale", "The return changed after review: call vat_return_get again, show the new fields to the user and pass its input_digest."
+	case errors.Is(err, vat.ErrPeriodNotEnded):
+		result.ErrorCode, result.ErrorHint = "vat_period_not_ended", "A VAT return can be confirmed only after its period has ended."
+	case errors.Is(err, vat.ErrFilingConflict):
+		result.ErrorCode, result.ErrorHint = "vat_filing_conflict", "Use a period of the company's VAT frequency; check earlier filing marks, month locks and the audit log on the VAT page."
 	case errors.Is(err, files.ErrFileTooLarge), errors.Is(err, files.ErrUnsupportedType):
 		result.ErrorCode, result.ErrorHint = "invalid_voucher_file", "Use a PDF, JPG or PNG up to 10 MB."
 	}

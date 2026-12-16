@@ -21,7 +21,8 @@ func (r *Registry) registerReadOnlyAccounting() {
 		{Name: "audit_log_list", Description: "Read paginated audit log", AdminOnly: true, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0}}}`), Handler: auditLogList},
 		{Name: "vat_periods_list", Description: "List VAT periods for configured schedule", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"years":{"type":"array","items":{"type":"integer","minimum":1990,"maximum":2200}}}}`), Handler: vatPeriodsList},
 		{Name: "vat_return_export_csv", Description: "Export MyTax VAT return period breakdown as UTF-8 CSV text", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7},"lang":{"type":"string","enum":["en","fi"]}}}`), Handler: vatReturnCSV},
-		{Name: "vat_period_mark_filed", Description: "Lock all months in VAT period and mark VAT deadline filed", Mode: ModeDestructive, DirtyKeys: []string{"vat", "deadlines", "dashboard", "settings", "yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7}}}`), Handler: vatPeriodMarkFiled},
+		{Name: "vat_return_confirm", Description: "Confirm the reviewed VAT return after filing it in MyTax. Requires summary.input_digest from vat_return_get. Refuses future, off-schedule, changed or unreconciled returns. Saves an immutable snapshot, locks the period months and closes the VAT deadline.", Mode: ModeDestructive, DirtyKeys: vatConfirmDirtyKeys, InputSchema: vatConfirmSchema, Handler: vatReturnConfirm},
+		{Name: "vat_period_mark_filed", Description: "Deprecated alias of vat_return_confirm", Mode: ModeDestructive, DirtyKeys: vatConfirmDirtyKeys, InputSchema: vatConfirmSchema, Handler: vatReturnConfirm},
 	}
 	for _, spec := range []struct {
 		name, description, fields string
@@ -70,23 +71,10 @@ func vatReturnCSV(ctx context.Context, cc CallContext, raw json.RawMessage) Tool
 	return ToolResult{Data: map[string]any{"filename": "vat-" + period.Code + ".csv", "csv_content": string(content)}, Summary: "Exported VAT return"}
 }
 
-func vatPeriodMarkFiled(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
-	var args struct {
-		Period string `json:"period"`
-	}
-	if err := json.Unmarshal(raw, &args); err != nil {
-		return toolError("invalid_arguments", err.Error())
-	}
-	period, err := vat.ParsePeriod(ctx, cc.DB, args.Period)
-	if err != nil {
-		return toolError("invalid_arguments", err.Error())
-	}
-	if err := vat.MarkPeriodFiled(ctx, cc.DB, period, &cc.User.ID); err != nil {
-		return domainError(err)
-	}
-	link := "/vat/" + period.Code
-	return ToolResult{Data: map[string]any{"period": period.Code, "locked_months": period.Months, "status": "filed", "link": link}, Summary: "Filed VAT period " + period.Code, Link: link}
-}
+var (
+	vatConfirmDirtyKeys = []string{"vat", "deadlines", "dashboard", "settings", "yearend"}
+	vatConfirmSchema    = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period","input_digest"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7},"input_digest":{"type":"string","minLength":64,"maxLength":64}}}`)
+)
 
 func companyGet(ctx context.Context, cc CallContext, _ json.RawMessage) ToolResult {
 	c, err := invoicing.LoadCompanyProfile(ctx, cc.DB)
@@ -151,19 +139,24 @@ func vatPeriodsList(ctx context.Context, cc CallContext, raw json.RawMessage) To
 	if len(args.Years) == 0 {
 		args.Years = []int{now.Year(), now.Year() - 1}
 	}
-	periods, err := company.Periods(args.Years, now)
+	summaries, err := vat.ListReturns(ctx, cc.DB, args.Years, now)
 	if err != nil {
 		return domainError(err)
 	}
-	out := make([]map[string]any, 0, len(periods))
-	for _, period := range periods {
-		summary, err := vat.ComputeReturn(ctx, cc.DB, period, now)
-		if err != nil {
-			return domainError(err)
+	out := make([]map[string]any, 0, len(summaries))
+	for _, s := range summaries {
+		period := s.Period
+		item := map[string]any{"code": period.Code, "start_date": period.StartDate, "end_date": period.EndDate, "due_date": period.DueDate,
+			"calc_start": s.CalcStart, "calc_end": s.CalcEnd, "status": s.Status, "can_confirm": s.CanConfirm, "variance_count": len(s.Variances),
+			"is_filed": s.IsFiled, "is_overdue": s.IsOverdue, "is_nil": s.IsNil, "net_payable_cents": s.NetPayableCents,
+			"output_vat_cents": s.TotalOutputVATCents, "deductible_vat_cents": s.TotalInputVATCents, "history_conflict": s.HistoryConflict,
+			"used_legacy_path": s.UsedLegacyPath, "link": "/vat/" + period.Code}
+		if s.Snapshot != nil {
+			item["confirmed_net_payable_cents"] = s.Snapshot.NetPayableCents
 		}
-		out = append(out, map[string]any{"code": period.Code, "start_date": period.StartDate, "end_date": period.EndDate, "due_date": period.DueDate, "is_filed": summary.IsFiled, "is_overdue": summary.IsOverdue, "is_nil": summary.IsNil, "net_payable_cents": summary.NetPayableCents, "history_conflict": summary.HistoryConflict})
+		out = append(out, item)
 	}
-	return ToolResult{Data: map[string]any{"vat_registered": company.VATRegistered, "vat_period": company.VATPeriod, "periods": out}, Summary: "Listed VAT periods"}
+	return ToolResult{Data: map[string]any{"vat_registered": company.VATRegistered, "vat_period": company.VATPeriod, "periods": out, "totals": vat.Totals(summaries)}, Summary: "Listed VAT periods"}
 }
 
 func reportHandler(name string) func(context.Context, CallContext, json.RawMessage) ToolResult {

@@ -94,7 +94,7 @@ func ListAccounts(ctx context.Context, q Querier, includeArchived bool) ([]Accou
 	}
 	query := fmt.Sprintf(`
 		SELECT a.id, a.code, a.name_fi, a.name_en, a.type, a.pma_group,
-		       a.is_vat_account, a.is_bank, a.is_system, a.archived,
+		       `+VATAccountsSQL+`, a.is_bank, a.is_system, a.archived,
 		       COALESCE(SUM(p.debit_cents), 0), COALESCE(SUM(p.credit_cents), 0)
 		FROM accounts a
 		LEFT JOIN postings p ON p.account_id = a.id
@@ -139,8 +139,8 @@ func GetAccountByCode(ctx context.Context, q Querier, code string) (Account, err
 	var isVAT, isBank, isSys, arch int
 	err := q.QueryRowContext(
 		ctx,
-		`SELECT id, code, name_fi, name_en, type, pma_group, is_vat_account, is_bank, is_system, archived
-		 FROM accounts WHERE code = ?`,
+		`SELECT id, code, name_fi, name_en, type, pma_group, `+VATAccountsSQL+`, is_bank, is_system, archived
+		 FROM accounts a WHERE code = ?`,
 		strings.TrimSpace(code),
 	).Scan(&a.ID, &a.Code, &a.NameFI, &a.NameEN, &a.Type, &a.PMAGroup, &isVAT, &isBank, &isSys, &arch)
 	if err != nil {
@@ -162,8 +162,8 @@ func GetAccountByID(ctx context.Context, q Querier, id int64) (Account, error) {
 	var isVAT, isBank, isSys, arch int
 	err := q.QueryRowContext(
 		ctx,
-		`SELECT id, code, name_fi, name_en, type, pma_group, is_vat_account, is_bank, is_system, archived
-		 FROM accounts WHERE id = ?`,
+		`SELECT id, code, name_fi, name_en, type, pma_group, `+VATAccountsSQL+`, is_bank, is_system, archived
+		 FROM accounts a WHERE id = ?`,
 		id,
 	).Scan(&a.ID, &a.Code, &a.NameFI, &a.NameEN, &a.Type, &a.PMAGroup, &isVAT, &isBank, &isSys, &arch)
 	if err != nil {

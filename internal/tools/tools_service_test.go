@@ -11,6 +11,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 )
 
 func TestAppendixARegistry(t *testing.T) {
@@ -23,13 +24,13 @@ func TestAppendixARegistry(t *testing.T) {
 	journal_entry_get journal_entry_create journal_entry_reverse journal_entry_attach_voucher journal_vat_classify bank_status_get
 	bank_import_preview bank_import_commit bank_transactions_list bank_transaction_match_invoice
 	bank_transaction_create_entry bank_transaction_ignore payment_undo vat_periods_list vat_return_get vat_return_export_csv
-	vat_period_mark_filed report_trial_balance report_income_statement report_balance_sheet report_monthly_pl
+	vat_return_confirm vat_period_mark_filed report_trial_balance report_income_statement report_balance_sheet report_monthly_pl
 	yearend_status_get yearend_assets_list yearend_asset_create yearend_asset_update yearend_asset_delete
 	yearend_post_depreciation yearend_post_closing yearend_notes_get yearend_notes_save yearend_lock_year
 	yearend_statements_pack_get deadlines_list deadline_set_status period_locks_list docs_search docs_read
 	glossary_get audit_log_list memory_read memory_update web_search web_scrape page_context_refresh`)
 	r := NewRegistry()
-	if len(names) != 76 || len(r.tools) != len(names) {
+	if len(names) != 77 || len(r.tools) != len(names) {
 		t.Fatalf("registered tools: expected %d, registered %d", len(names), len(r.tools))
 	}
 	for _, name := range names {
@@ -171,7 +172,8 @@ func TestServiceTools(t *testing.T) {
 	if vatData["net_payable_cents"] == nil || vatData["net_payable_eur"] == nil || vatData["mytax_boxes"] == nil {
 		t.Fatalf("VAT data: %+v", vatData)
 	}
-	if vatData["sales_vat_2550_cents"] != int64(2550) || vatData["mytax_boxes"].(map[string]int64)["sales_vat_2550_cents"] != 2550 {
+	if vatData["sales_vat_2550_cents"] != int64(2550) || vatData["mytax_boxes"].(map[string]int64)["301"] != 2550 ||
+		vatData["box_rule_version"] != vat.BoxRuleVersion || vatData["status"] != vat.StatusReady {
 		t.Fatalf("VAT sales amount: %+v", vatData)
 	}
 	if got := call("vat_return_get", `{"period":"2026-Q5"}`); got.ErrorCode != "invalid_arguments" {

@@ -17,12 +17,19 @@ type vatListView struct {
 	VATRegistered bool
 	VATPeriodKey  string
 	Summaries     []vat.ReturnSummary
+	Totals        []vat.StatusTotal
 }
 
 type vatDetailView struct {
 	baseView
 	Summary vat.ReturnSummary
 	IsAdmin bool
+	// Reported/Info/Unsupported split the box table for the template.
+	Reported    []vat.Box
+	Info        []vat.Box
+	Unsupported []vat.Box
+	Confirmed   map[string]int64
+	NilField    string
 }
 
 func (s *Server) handleVATList(w http.ResponseWriter, r *http.Request) {
@@ -33,31 +40,19 @@ func (s *Server) handleVATList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
 		return
 	}
-
 	now := time.Now().UTC()
-	periods, err := comp.Periods([]int{now.Year(), now.Year() - 1}, now)
+	summaries, err := vat.ListReturns(r.Context(), s.db, []int{now.Year(), now.Year() - 1}, now)
 	if err != nil {
 		slog.Error("list vat periods", "error", err)
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
 		return
 	}
-
-	summaries := make([]vat.ReturnSummary, 0, len(periods))
-	for _, p := range periods {
-		sum, cErr := vat.ComputeReturn(r.Context(), s.db, p, now)
-		if cErr != nil {
-			slog.Error("compute vat period", "period", p.Code, "error", cErr)
-			http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
-			return
-		}
-		summaries = append(summaries, sum)
-	}
-
 	s.render(w, r, http.StatusOK, "vat_list.html", vatListView{
 		baseView:      s.newBaseView(r, "vat.title", "vat"),
 		VATRegistered: comp.VATRegistered,
 		VATPeriodKey:  vatPeriodLabelKey(comp.VATPeriod),
 		Summaries:     summaries,
+		Totals:        vat.Totals(summaries),
 	})
 }
 
@@ -79,16 +74,29 @@ func (s *Server) renderVATDetail(w http.ResponseWriter, r *http.Request, status 
 		return
 	}
 	pageContext := s.newBaseView(r, "vat.detail_title", "vat")
-	setPageContextSummary(&pageContext, fmt.Sprintf("%s, net payable %d cents, filed=%t", sum.Period, sum.NetPayableCents, sum.IsFiled))
+	setPageContextSummary(&pageContext, fmt.Sprintf("%s, field 308 payable %d cents, status=%s, variances=%d, filed=%t",
+		sum.Period.Code, sum.NetPayableCents, sum.Status, len(sum.Variances), sum.IsFiled))
 	if errKey != "" {
 		pageContext.ErrorMsg = i18n.T(lang, errKey)
 	}
 	_, isAdmin := requireAdminUser(r)
-	s.render(w, r, status, "vat_detail.html", vatDetailView{
-		baseView: pageContext,
-		Summary:  sum,
-		IsAdmin:  isAdmin,
-	})
+	view := vatDetailView{baseView: pageContext, Summary: sum, IsAdmin: isAdmin, NilField: vat.NilField}
+	for _, b := range sum.Boxes {
+		switch {
+		case b.Field == "":
+			if b.Cents != 0 || b.BaseCents != 0 {
+				view.Info = append(view.Info, b)
+			}
+		case b.Supported:
+			view.Reported = append(view.Reported, b)
+		default:
+			view.Unsupported = append(view.Unsupported, b)
+		}
+	}
+	if sum.Snapshot != nil {
+		view.Confirmed = sum.Snapshot.FieldCents()
+	}
+	s.render(w, r, status, "vat_detail.html", view)
 }
 
 // handleVATReopen is the controlled reopen of a filed VAT return: admin only,
@@ -119,17 +127,25 @@ func (s *Server) handleVATFile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := vat.MarkPeriodFiled(r.Context(), s.db, period, currentUserID(r)); err != nil {
-		if errors.Is(err, vat.ErrFilingConflict) {
-			http.Error(w, i18n.T(i18n.DetectLang(r), "vat.filing_conflict"), http.StatusConflict)
+	if _, err := vat.ConfirmReturn(r.Context(), s.db, period, currentUserID(r), r.PostFormValue("input_digest")); err != nil {
+		errKey := ""
+		switch {
+		case errors.Is(err, vat.ErrStaleReturn):
+			errKey = "vat.err_stale"
+		case errors.Is(err, vat.ErrUnclassifiedVAT):
+			errKey = "vat.unclassified_notice"
+		case errors.Is(err, vat.ErrReturnVariance):
+			errKey = "vat.err_variance"
+		case errors.Is(err, vat.ErrPeriodNotEnded):
+			errKey = "vat.err_not_ended"
+		case errors.Is(err, vat.ErrFilingConflict):
+			errKey = "vat.filing_conflict"
+		default:
+			slog.Error("confirm vat return", "period", period.Code, "error", err)
+			http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
 			return
 		}
-		if errors.Is(err, vat.ErrUnclassifiedVAT) {
-			http.Error(w, i18n.T(i18n.DetectLang(r), "vat.unclassified_notice"), http.StatusConflict)
-			return
-		}
-		slog.Error("mark vat period filed", "period", period.Code, "error", err)
-		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+		s.renderVATDetail(w, r, http.StatusConflict, errKey)
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/vat/%s", period.Code), http.StatusSeeOther)

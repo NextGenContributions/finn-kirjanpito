@@ -569,7 +569,7 @@ func (h *Handler) call(ctx context.Context, w http.ResponseWriter, req request, 
 	result := h.registry.Execute(ctx, cc, name, args)
 	if result.ConfirmRequired != nil {
 		result.ConfirmRequired.Summary += ": " + string(args)
-		if name == "vat_period_mark_filed" {
+		if name == "vat_return_confirm" || name == "vat_period_mark_filed" {
 			var fields struct {
 				Period string `json:"period"`
 			}

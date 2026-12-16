@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -124,9 +125,13 @@ func TestPurchaseTaxPointAndRecoveryOnReturn(t *testing.T) {
 		if s.PurchasesOutOfScopeNetCents != sign*30_00 || s.PurchasesExemptNetCents != sign*20_00 ||
 			s.PurchasesEUGoodsVATCents != sign*14_00 || s.PurchasesEUServicesVATCents != sign*51_00 ||
 			s.TotalOutputVATCents != sign*65_00 || s.TotalInputVATCents != sign*32_50 ||
-			s.PurchasesNonDeductibleVATCents != sign*32_50 || s.NetPayableCents != sign*32_50 || s.HasLedgerVariance {
+			s.PurchasesNonDeductibleVATCents != sign*32_50 || s.NetPayableCents != sign*32_50 || len(s.Variances) != 0 {
 			t.Fatalf("%s: %+v", period, s)
 		}
+		sameFields(t, period, fields(s), map[string]int64{
+			"305": sign * 14_00, "306": sign * 51_00, "307": sign * 32_50, "308": sign * 32_50,
+			"313": sign * 100_00, "314": sign * 200_00,
+		})
 	}
 }
 
@@ -134,21 +139,28 @@ func TestLegacyDocumentsWithoutEventsKeepTotals(t *testing.T) {
 	events := setupVATDB(t, "quarterly")
 	seedQ2(t, events)
 	legacy := setupVATDB(t, "quarterly")
-	seedQ2(t, legacy)
-	// Strip the P0.3 facts so the rows look like documents booked before migration 0013.
-	for _, stmt := range []string{
-		`DROP TRIGGER tax_events_no_delete`,
-		`DROP TRIGGER sales_invoices_issued_immutable`,
-		`DROP TRIGGER sales_invoice_lines_issued_no_update`,
-		`DELETE FROM tax_events`,
-		`UPDATE sales_invoices SET vat_scenario = '', vat_date = ''`,
-		`UPDATE sales_invoice_lines SET vat_code = ''`,
-		`UPDATE purchase_invoices SET vat_scenario = '', vat_date = ''`,
-		`UPDATE purchase_invoice_lines SET vat_code = '', deductible_vat_cents = 0, nonrecoverable_vat_cents = 0`,
-	} {
-		if _, err := legacy.Exec(stmt); err != nil {
-			t.Fatalf("%s: %v", stmt, err)
-		}
+	// Seed only pre-0013 columns. Removing events from current documents
+	// would leave issued copies and purchase reviews, not legacy documents.
+	if _, err := legacy.Exec(`
+		INSERT INTO journal_entries (id,number,date,period,description,source_type,source_id,created_at) VALUES
+		 (1,1,'2026-04-10','2026-04','Sale','sales_invoice',1,'2026-04-10'),
+		 (2,2,'2026-04-15','2026-04','Desk','purchase_invoice',1,'2026-04-15'),
+		 (3,3,'2026-06-01','2026-06','Hosting','purchase_invoice',2,'2026-06-01');
+		INSERT INTO postings (entry_id,account_id,debit_cents,credit_cents)
+		 SELECT p.column1, a.id, p.column3, p.column4 FROM (VALUES
+		 (1,'1700',136850,0),(1,'4000',0,110000),(1,'2960',0,26850),
+		 (2,'6100',20000,0),(2,'1918',5100,0),(2,'2800',0,25100),
+		 (3,'6100',10000,0),(3,'1918',2550,0),(3,'2960',0,2550),(3,'2800',0,10000)
+		 ) AS p JOIN accounts a ON a.code=p.column2;
+		INSERT INTO sales_invoices (id,date,due_date,status,journal_entry_id,total_net_cents,total_vat_cents,total_gross_cents,created_at)
+		 VALUES (1,'2026-04-10','2026-04-20','draft',1,110000,26850,136850,'2026-04-10');
+		INSERT INTO sales_invoice_lines (invoice_id,description,qty_milli,unit_price_cents,vat_rate_bp,net_cents,vat_cents,gross_cents) VALUES
+		 (1,'Dev',1000,100000,2550,100000,25500,125500),(1,'Book',1000,10000,1350,10000,1350,11350);
+		UPDATE sales_invoices SET status='sent' WHERE id=1;
+		INSERT INTO purchase_invoices (id,supplier_name,date,due_date,vat_treatment,status,journal_entry_id,total_net_cents,total_vat_cents,total_gross_cents,created_at) VALUES
+		 (1,'Shop','2026-04-15','2026-04-29','domestic','unpaid',2,20000,5100,25100,'2026-04-15'),
+		 (2,'Host','2026-06-01','2026-06-15','reverse_charge','unpaid',3,10000,2550,10000,'2026-06-01')`); err != nil {
+		t.Fatal(err)
 	}
 	ev, old := mustReturn(t, events, "2026-Q2"), mustReturn(t, legacy, "2026-Q2")
 	if old.EventDocuments != 0 || old.LegacyDocuments != 3 || ev.LegacyDocuments != 0 {
@@ -162,11 +174,24 @@ func TestLegacyDocumentsWithoutEventsKeepTotals(t *testing.T) {
 			t.Errorf("%s Q2 = %+v", name, s)
 		}
 	}
+	// The compatibility path is labelled, and a generic reverse charge cannot be
+	// placed in 301/305/306 without guessing, so it blocks confirmation.
+	if !old.UsedLegacyPath || old.Warnings[0].Code != WarnLegacyPath || old.Warnings[0].Count != 3 || ev.UsedLegacyPath || len(ev.Warnings) != 0 {
+		t.Fatalf("legacy warnings: %+v / %+v", old.Warnings, ev.Warnings)
+	}
+	if got := kinds(old.Variances); !slices.Equal(got, []string{"legacy_review:301/305/306"}) || old.CanConfirm || !ev.CanConfirm ||
+		old.Box(InfoLegacyUnallocatedTaxes).Cents != 25_50 || old.Box(BoxDomesticStandard).Cents != 255_00 {
+		t.Fatalf("legacy review: %v can=%v", got, old.CanConfirm)
+	}
 }
 
 func TestManualVATPostingsMustBeClassified(t *testing.T) {
 	sqlDB := setupVATDB(t, "quarterly")
 	ctx := context.Background()
+	// A legacy chart missing the VAT flag must still allow classification of 1918.
+	if _, err := sqlDB.Exec(`UPDATE accounts SET is_vat_account = 0 WHERE code = '1918'`); err != nil {
+		t.Fatal(err)
+	}
 	in := ledger.EntryInput{SupportReference: "Taxi receipt #1", Date: "2025-05-10", Description: "Taxi receipt", SourceType: "manual", Lines: []ledger.PostingInput{
 		{AccountID: mustAccount(t, sqlDB, "6100"), DebitCents: 100_00},
 		{AccountID: mustAccount(t, sqlDB, "1918"), DebitCents: 25_50},
@@ -185,10 +210,10 @@ func TestManualVATPostingsMustBeClassified(t *testing.T) {
 	}
 
 	q2 := mustReturn(t, sqlDB, "2025-Q2")
-	if !q2.HasUnclassifiedVAT || len(q2.UnclassifiedVATPostings) != 1 || q2.CanMarkFiled || q2.TotalInputVATCents != 0 || q2.IsNil {
+	if !q2.HasUnclassifiedVAT || len(q2.UnclassifiedVATPostings) != 1 || q2.CanConfirm || q2.TotalInputVATCents != 0 || q2.IsNil {
 		t.Fatalf("unclassified Q2 = %+v", q2)
 	}
-	if err = MarkPeriodFiled(ctx, sqlDB, q2.Period, nil); !errors.Is(err, ErrUnclassifiedVAT) {
+	if _, err = ConfirmReturn(ctx, sqlDB, q2.Period, nil, q2.InputDigest); !errors.Is(err, ErrUnclassifiedVAT) {
 		t.Fatalf("filing with unclassified VAT: %v", err)
 	}
 
@@ -214,7 +239,7 @@ func TestManualVATPostingsMustBeClassified(t *testing.T) {
 		t.Fatalf("classify: %v", err)
 	}
 	q2 = mustReturn(t, sqlDB, "2025-Q2")
-	if q2.HasUnclassifiedVAT || !q2.CanMarkFiled || q2.ManualInputVATCents != 25_50 || q2.TotalInputVATCents != 25_50 || q2.HasLedgerVariance {
+	if q2.HasUnclassifiedVAT || !q2.CanConfirm || q2.ManualInputVATCents != 25_50 || q2.TotalInputVATCents != 25_50 || q2.HasLedgerVariance {
 		t.Fatalf("classified Q2 = %+v", q2)
 	}
 	events, err := ledger.ListTaxEventsByEntry(ctx, sqlDB, entryID)
@@ -224,7 +249,7 @@ func TestManualVATPostingsMustBeClassified(t *testing.T) {
 	if err = classify(ledger.PostingVAT{Class: ledger.VATClassNonDeductible}); err == nil {
 		t.Fatal("posting classified twice")
 	}
-	if err = MarkPeriodFiled(ctx, sqlDB, q2.Period, nil); err != nil {
+	if _, err = ConfirmReturn(ctx, sqlDB, q2.Period, nil, q2.InputDigest); err != nil {
 		t.Fatalf("filing after classification: %v", err)
 	}
 }

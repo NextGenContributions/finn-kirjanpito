@@ -255,11 +255,11 @@ func createMember(t *testing.T, sqlDB *sql.DB) *int64 {
 
 func fileVAT(t *testing.T, sqlDB *sql.DB, code string, userID *int64) {
 	t.Helper()
-	p, err := vat.ParsePeriod(context.Background(), sqlDB, code)
+	s, err := vat.ComputeReturn(t.Context(), sqlDB, vat.Period{Code: code}, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := vat.MarkPeriodFiled(context.Background(), sqlDB, p, userID); err != nil {
+	if _, err := vat.ConfirmReturn(t.Context(), sqlDB, s.Period, userID, s.InputDigest); err != nil {
 		t.Fatalf("file VAT %s: %v", code, err)
 	}
 }

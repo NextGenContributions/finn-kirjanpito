@@ -121,7 +121,7 @@ func entryOwner(ctx context.Context, q Querier, e Entry) (Entry, error) {
 func entryImpact(ctx context.Context, q Querier, entryID int64, ownerSource string) (Impact, error) {
 	var vatAccount, result, events bool
 	err := q.QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM postings p JOIN accounts a ON a.id = p.account_id WHERE p.entry_id = ? AND a.is_vat_account = 1),
+		EXISTS(SELECT 1 FROM postings p JOIN accounts a ON a.id = p.account_id WHERE p.entry_id = ? AND `+VATAccountsSQL+`),
 		EXISTS(SELECT 1 FROM postings p JOIN accounts a ON a.id = p.account_id
 		       WHERE p.entry_id = ? AND (a.type IN ('income', 'expense') OR a.code = ?)),
 		EXISTS(SELECT 1 FROM tax_events WHERE journal_entry_id = ?)`,

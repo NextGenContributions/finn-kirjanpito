@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -57,16 +56,15 @@ func contextGet(ctx context.Context, cc CallContext, _ json.RawMessage) ToolResu
 		return domainError(err)
 	}
 	kpis := map[string]any{"cash_cents": bankStatus.Ledger1910Cents, "revenue_cents": revenue, "expenses_cents": expenses, "profit_cents": revenue - expenses}
-	if company.Calendar().VATLiable(today) && today >= company.BookStartDate {
-		period, periodErr := tax.PeriodForDate(company.VATPeriod, now)
-		if periodErr != nil {
-			return domainError(periodErr)
-		}
-		summary, computeErr := vat.ComputeReturn(ctx, cc.DB, period, now)
+	if company.VATRegistered {
+		due, computeErr := vat.DueReturn(ctx, cc.DB, now)
 		if computeErr != nil {
 			return domainError(computeErr)
 		}
-		kpis["vat_cents"], kpis["vat_period"], kpis["vat_due_date"] = summary.NetPayableCents, period.Code, period.DueDate
+		if due != nil {
+			kpis["vat_cents"], kpis["vat_state"] = due.Cents, due.State
+			kpis["vat_period"], kpis["vat_due_date"] = due.Summary.Period.Code, due.Summary.Period.DueDate
+		}
 	}
 	sales, err := invoicing.ListSalesInvoices(ctx, cc.DB, "sent")
 	if err != nil {
@@ -161,23 +159,10 @@ func vatReturnGet(ctx context.Context, cc CallContext, raw json.RawMessage) Tool
 		"purchases_non_eu_services_net": s.PurchasesNonEUServicesNetCents, "purchases_non_eu_services_vat": s.PurchasesNonEUServicesVATCents,
 		"manual_output_vat": s.ManualOutputVATCents, "manual_input_vat": s.ManualInputVATCents,
 	}
-	summary := map[string]any{"period": s.Period, "vat_registered": s.VATRegistered, "has_ledger_variance": s.HasLedgerVariance, "is_nil": s.IsNil, "is_filed": s.IsFiled, "is_overdue": s.IsOverdue, "history_conflict": s.HistoryConflict,
-		"can_mark_filed": s.CanMarkFiled, "has_unclassified_vat": s.HasUnclassifiedVAT, "unclassified_vat_postings": s.UnclassifiedVATPostings,
-		"event_documents": s.EventDocuments, "legacy_documents": s.LegacyDocuments}
-	if s.HasUnclassifiedVAT {
-		summary["error"] = fmt.Sprintf("%d manual VAT posting(s) are unclassified and excluded from every figure; classify them with journal_vat_classify before filing.", len(s.UnclassifiedVATPostings))
-	}
+	summary := vatReturnPayload(s, cc.Lang)
 	for name, cents := range amounts {
 		summary[name+"_cents"] = cents
 		summary[name+"_eur"] = money.FormatEUR(cents, cc.Lang)
-	}
-	summary["mytax_boxes"] = map[string]int64{
-		"sales_vat_2550_cents": s.SalesVAT2550Cents, "sales_vat_2400_cents": s.SalesVAT2400Cents,
-		"sales_vat_1350_cents": s.SalesVAT1350Cents, "sales_vat_1400_cents": s.SalesVAT1400Cents,
-		"sales_vat_1000_cents": s.SalesVAT1000Cents, "sales_net_eu_b2b_cents": s.SalesNetEUB2BCents,
-		"sales_net_zero_cents": s.SalesNetZeroCents, "sales_net_zero_rated_cents": s.SalesNetZeroRatedCents,
-		"purchases_reverse_charge_net_cents": s.PurchasesReverseChargeNetCents, "purchases_reverse_charge_vat_cents": s.PurchasesReverseChargeVATCents,
-		"total_input_vat_cents": s.TotalInputVATCents, "net_payable_cents": s.NetPayableCents,
 	}
 	return ToolResult{Data: map[string]any{"summary": summary}, Summary: "Computed VAT return"}
 }

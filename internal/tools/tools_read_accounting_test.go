@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -145,7 +146,12 @@ func TestAccountingReadToolsAndVATFiling(t *testing.T) {
 		t.Fatalf("write scope: %+v", result)
 	}
 	cc.Scope = "write"
-	if result := call("vat_period_mark_filed", `{"period":"2026-Q1"}`); result.ConfirmRequired == nil {
+	review := call("vat_return_get", `{"period":"2026-Q1"}`).Data.(map[string]any)["summary"].(map[string]any)
+	if review["no_activity_056"] != true || len(review["mytax_boxes"].(map[string]int64)) != 0 {
+		t.Fatalf("nil return must report only 056: %+v", review)
+	}
+	args := fmt.Sprintf(`{"period":"2026-Q1","input_digest":%q}`, review["input_digest"])
+	if result := call("vat_return_confirm", args); result.ConfirmRequired == nil {
 		t.Fatalf("confirmation: %+v", result)
 	}
 	locks, err := ledger.ListPeriodLocks(context.Background(), database)
@@ -153,7 +159,17 @@ func TestAccountingReadToolsAndVATFiling(t *testing.T) {
 		t.Fatalf("unconfirmed locks: %+v %v", locks, err)
 	}
 	cc.Confirmed = true
-	result := call("vat_period_mark_filed", `{"period":"2026-Q1"}`)
+	for _, tool := range []string{"vat_return_confirm", "vat_period_mark_filed"} {
+		for _, invalid := range []string{`{"period":"2026-Q1"}`, `{"period":"2026-Q1","input_digest":""}`} {
+			if got := call(tool, invalid); got.ErrorCode != "invalid_arguments" {
+				t.Fatalf("%s accepted missing review: %+v", tool, got)
+			}
+		}
+	}
+	if got := call("vat_return_confirm", fmt.Sprintf(`{"period":"2026-Q1","input_digest":%q}`, strings.Repeat("0", 64))); got.ErrorCode != "vat_return_stale" {
+		t.Fatalf("stale review: %+v", got)
+	}
+	result := call("vat_return_confirm", args)
 	if result.IsError || !reflect.DeepEqual(result.DirtyKeys, []string{"vat", "deadlines", "dashboard", "settings", "yearend"}) {
 		t.Fatalf("file: %+v", result)
 	}
@@ -165,7 +181,7 @@ func TestAccountingReadToolsAndVATFiling(t *testing.T) {
 	if err := database.QueryRow(`SELECT actor_source, conversation_id FROM audit_log WHERE action = 'vat_period_filed'`).Scan(&source, &conversation); err != nil || source != "mcp" || conversation != "test" {
 		t.Fatalf("audit: %s %s %v", source, conversation, err)
 	}
-	if repeat := call("vat_period_mark_filed", `{"period":"2026-Q1"}`); repeat.IsError {
+	if repeat := call("vat_period_mark_filed", args); repeat.IsError {
 		t.Fatalf("MCP re-confirmation: %+v", repeat)
 	}
 }

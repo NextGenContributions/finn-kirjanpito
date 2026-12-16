@@ -17,6 +17,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/agent/llm"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tools"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 )
 
 type fakeReply struct {
@@ -317,10 +318,20 @@ func TestAgentCancellationPersistsPartialStreamAndToolPairs(t *testing.T) {
 	})
 }
 
+func vatConfirmationAgent(t *testing.T) (*Agent, string, *[]map[string]json.RawMessage) {
+	t.Helper()
+	replies := []fakeReply{{name: "vat_return_confirm"}, {text: "Filed."}}
+	a, conversation, requests := testAgent(t, llm.ChatCompletions, replies)
+	s, err := vat.ComputeReturn(t.Context(), a.Store.DB, vat.Period{Code: "2026-Q1"}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	replies[0].args = fmt.Sprintf(`{"period":"2026-Q1","input_digest":%q}`, s.InputDigest)
+	return a, conversation, requests
+}
+
 func TestAgentConfirmation(t *testing.T) {
-	a, conversation, requests := testAgent(t, llm.ChatCompletions, []fakeReply{
-		{name: "vat_period_mark_filed", args: `{"period":"2026-Q1"}`}, {text: "Filed."},
-	})
+	a, conversation, requests := vatConfirmationAgent(t)
 	var events []Event
 	emit := func(e Event) { events = append(events, e) }
 	if err := a.Turn(context.Background(), 1, conversation, "File VAT", nil, emit); err != nil {
@@ -395,7 +406,7 @@ func TestAgentConfirmsSensitiveWrite(t *testing.T) {
 func TestAgentInvalidConfirmations(t *testing.T) {
 	for _, kind := range []string{"expired", "mismatched", "wrong_tool"} {
 		t.Run(kind, func(t *testing.T) {
-			a, conversation, _ := testAgent(t, llm.ChatCompletions, []fakeReply{{name: "vat_period_mark_filed", args: `{"period":"2026-Q1"}`}})
+			a, conversation, _ := vatConfirmationAgent(t)
 			var token string
 			if err := a.Turn(context.Background(), 1, conversation, "File", nil, func(e Event) {
 				if e.Type == "confirm_required" {

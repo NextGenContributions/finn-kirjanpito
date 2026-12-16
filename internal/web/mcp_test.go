@@ -129,9 +129,27 @@ func TestMCPRoundTripAndTokenUI(t *testing.T) {
 	if err = database.QueryRow(`SELECT actor_source,token_id FROM audit_log WHERE action='contact_created'`).Scan(&source, &tokenID); err != nil || source != "mcp" {
 		t.Fatalf("audit %q %d %v", source, tokenID, err)
 	}
-	if body = call(writeToken, session, "vat_period_mark_filed", `{"period":"2026-Q1"}`); !strings.Contains(body, "confirmation_required") || !strings.Contains(body, "2026-03") {
+	if body = call(writeToken, session, "vat_return_confirm", `{"period":"2026-Q1"}`); !strings.Contains(body, "invalid_arguments") {
+		t.Fatalf("missing VAT review: %s", body)
+	}
+	var review struct {
+		Result struct {
+			Data struct {
+				Summary struct {
+					Digest string `json:"input_digest"`
+				} `json:"summary"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	body = call(writeToken, session, "vat_return_get", `{"period":"2026-Q1"}`)
+	if err = json.Unmarshal([]byte(body), &review); err != nil || review.Result.Data.Summary.Digest == "" {
+		t.Fatalf("VAT review: %s", body)
+	}
+	vatArgs := fmt.Sprintf(`{"period":"2026-Q1","input_digest":%q}`, review.Result.Data.Summary.Digest)
+	if body = call(writeToken, session, "vat_return_confirm", vatArgs); !strings.Contains(body, "confirmation_required") || !strings.Contains(body, "2026-03") {
 		t.Fatal(body)
 	}
+	vatChallenge := body
 	if body = call(writeToken, session, "yearend_asset_delete", `{"asset_id":999999,"confirm":true}`); !strings.Contains(body, "confirmation_required") {
 		t.Fatalf("boolean bypassed confirmation: %s", body)
 	}
@@ -180,6 +198,16 @@ func TestMCPRoundTripAndTokenUI(t *testing.T) {
 	}
 	if body = call(writeToken, session, "journal_entry_reverse", reverseArgs); !strings.Contains(body, "invalid_confirmation") {
 		t.Fatalf("replayed confirmation: %s", body)
+	}
+	if err = json.Unmarshal([]byte(vatChallenge), &challenge); err != nil || len(challenge.Result.Content) != 1 {
+		t.Fatalf("VAT challenge: %s", vatChallenge)
+	}
+	if err = json.Unmarshal([]byte(challenge.Result.Content[0].Text), &token); err != nil || token.ConfirmationToken == "" {
+		t.Fatalf("VAT confirmation token: %s", vatChallenge)
+	}
+	vatArgs = fmt.Sprintf(`{"period":"2026-Q1","input_digest":%q,"confirmation_token":%q}`, review.Result.Data.Summary.Digest, token.ConfirmationToken)
+	if body = call(writeToken, session, "vat_return_confirm", vatArgs); !strings.Contains(body, `"status":"confirmed"`) || !strings.Contains(body, `"snapshot_id":`) {
+		t.Fatalf("VAT confirmation: %s", body)
 	}
 	if status, _, body = request("POST", writeToken, session, `{"jsonrpc":"2.0","id":4,"method":"resources/read","params":{"uri":"finn://docs/maintenance-compliance.md"}}`); status != 200 || !strings.Contains(body, "Finnish compliance") {
 		t.Fatalf("resource %d %s", status, body)

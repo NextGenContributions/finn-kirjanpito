@@ -53,6 +53,7 @@ type dashboardView struct {
 	VATCents      int64
 	VATPeriodCode string
 	VATDueDate    string
+	VATState      string
 	Deadlines     []dashboardDeadline
 	Attention     []attentionItem
 	Guides        []helpArticleMeta
@@ -118,14 +119,18 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	view.ProfitCents = view.RevenueCents - view.ExpensesCents
 
-	// Current VAT period KPI (skipped if not VAT-registered).
-	if view.VATRegistered && todayStr >= cal.BookStartDate {
-		if curPeriod, pErr := tax.PeriodForDate(cal.VATPeriod, now); pErr == nil {
-			if sum, cErr := vat.ComputeReturn(ctx, s.db, curPeriod, now); cErr == nil {
-				view.VATCents = sum.NetPayableCents
-				view.VATPeriodCode = curPeriod.Code
-				view.VATDueDate = curPeriod.DueDate
-			}
+	// VAT due KPI: the oldest ended return not yet confirmed (live figure),
+	// else the latest confirmed return still to be paid (confirmed figure),
+	// else the current period's running estimate.
+	if cal.VATRegistered {
+		due, dueErr := vat.DueReturn(ctx, s.db, now)
+		if dueErr != nil {
+			slog.Error("compute dashboard vat due", "error", dueErr)
+		} else if due != nil {
+			view.VATCents = due.Cents
+			view.VATPeriodCode = due.Summary.Period.Code
+			view.VATDueDate = due.Summary.Period.DueDate
+			view.VATState = due.State
 		}
 	}
 

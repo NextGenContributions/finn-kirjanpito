@@ -9,6 +9,21 @@
   <div class="alert alert-warn">{{T .Lang "vat.non_vat_notice"}}</div>
   {{end}}
 
+  {{if .Totals}}
+  <section class="card stack-sm" id="vat-status-totals">
+    <h2 class="section-title">{{T .Lang "vat.totals_title"}}</h2>
+    <div class="totals-bar">
+      {{range .Totals}}
+      <div class="totals-item" data-status="{{.Status}}" data-count="{{.Count}}" data-cents="{{.NetPayableCents}}">
+        <span class="totals-label">{{T $.Lang (printf "vat.status_%s" .Status)}} ({{.Count}})</span>
+        <span class="totals-val">{{FormatEUR .NetPayableCents $.Lang}}</span>
+      </div>
+      {{end}}
+    </div>
+    <p class="field-hint">{{T .Lang "vat.totals_hint"}}</p>
+  </section>
+  {{end}}
+
   <section class="card">
     <div class="table-wrap">
       <table class="data-table">
@@ -33,11 +48,12 @@
             <td class="num">{{FormatEUR .TotalOutputVATCents $.Lang}}</td>
             <td class="num">{{FormatEUR .TotalInputVATCents $.Lang}}</td>
             <td class="num"><strong>{{FormatEUR .NetPayableCents $.Lang}}</strong></td>
-            <td>
-              {{if .IsFiled}}<span class="badge badge-success">{{T $.Lang "vat.status_filed"}}</span>
-              {{else if .IsOverdue}}<span class="badge badge-danger">{{T $.Lang "vat.status_overdue"}}</span>
-              {{else if .IsNil}}<span class="badge badge-warn">{{T $.Lang "vat.status_nil_due"}}</span>
-              {{else}}<span class="badge">{{T $.Lang "vat.status_open"}}</span>{{end}}
+            <td data-status="{{.Status}}">
+              <span class="badge {{if eq .Status "confirmed"}}badge-success{{else if eq .Status "ready"}}badge-warn{{else if eq .Status "in_progress"}}{{else}}badge-danger{{end}}">{{T $.Lang (printf "vat.status_%s" .Status)}}</span>
+              {{if and .IsOverdue (not .IsFiled)}}<span class="badge badge-danger">{{T $.Lang "vat.status_overdue"}}</span>{{end}}
+              {{if and .IsNil .CanConfirm}}<span class="badge">{{T $.Lang "vat.status_nil_due"}}</span>{{end}}
+              {{if .UsedLegacyPath}}<span class="field-hint">{{T $.Lang "vat.warn_legacy_path" .LegacyDocuments}}</span>{{end}}
+              {{if .Variances}}<span class="field-hint">{{T $.Lang "vat.variance_count" (len .Variances)}}</span>{{end}}
             </td>
             <td class="btn-group">
               <a class="btn btn-ghost btn-sm" href="/vat/{{.Period.Code}}">{{T $.Lang "common.view"}}</a>

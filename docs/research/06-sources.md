@@ -30,6 +30,9 @@ All sources were retrieved on **2026-12-15** while researching this repository.
 | Vero — VAT registration | https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/how-to-register-for-vat/ |
 | Vero — Limited company income tax (20 %) | https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/limited-companies-and-cooperatives/income-tax/ |
 | Vero — VAT relief scheme (ended 1 Jan 2025) | https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/vat-relief-scheme/ |
+| Vero — VAT return record description VSRALVKV v1.10 (field numbers 056, 301–320) | https://www.vero.fi/contentassets/ef5905e0f5b74bcba89aa9ba9c34015d/verohallinto_tietuekuvaus_vsralvkv_290824.pdf |
+| Vero — VAT return form 4001 (2026) | https://www.vero.fi/contentassets/48f889722c1e43f1a4a0589f817e9d95/4001v25-2_ws.pdf |
+| Vero — Arvonlisäveron ilmoitus- ja maksuohjeet (filling instructions) | https://www.vero.fi/yritykset-ja-yhteisot/verot-ja-maksut/arvonlisaverotus/ilmoitus-ja-maksuohjeet/ |
 | Suomi.fi — Setting up a limited liability company | https://www.suomi.fi/company/starting-a-business/forms-of-enterprise/guide/limited-liability-company/setting-up-limited-liability-company |
 | Elo — Social insurance contributions 2026 (PDF) | https://www.elo.fi/-/media/files/vakuuttaminen-esitteet/social_insurance_contributions_2026.pdf |
 | Bank of Finland / korkotutka — penalty interest rates | https://korkotutka.fi/viivastyskorko/ |

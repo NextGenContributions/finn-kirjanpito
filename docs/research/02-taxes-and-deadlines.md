@@ -49,6 +49,40 @@ Default is **monthly**. You may apply for:
 - **EU sales list (yhteenvetoilmoitus)** for EU B2B sales: monthly, by the **20th** of the
   following month ([vatcalc](https://www.vatcalc.com/finland/finland-vat-guide/)).
 
+### VAT return fields
+
+Field numbers are the record codes ("tunnus") of Vero's record description **VSRALVKV v1.10**
+(27 Feb 2026, A86/200/2016), which match the 2026 paper form **4001** and the MyTax return.
+The app keeps them in one table (`internal/vat/boxes.go`, rule version
+`FI-VSRALVKV-1.10/finn-2026-12`); confirmed snapshots record that version.
+
+| Field | Finnish label | English label (Vero) | App use |
+|---|---|---|---|
+| 056 | Ei toimintaa verokaudella | No activities during the tax period | Nil return; never with 301–320 |
+| 301 | Vero kotimaan myynnistä: 25,5 %:n (24 %:n) vero | Tax on domestic sales by tax rate | Sales at 25.5/24 %; tax on non-EU service purchases at that rate |
+| 302 | 13,5 %:n (14 %:n) vero | (as above) | Sales at 13.5/14 % |
+| 303 | 10 %:n vero | (as above) | Sales at 10 % |
+| 304 | Vero tavaroiden maahantuonneista EU:n ulkopuolelta | Tax on imports of goods from outside the EU | Unsupported (always 0) |
+| 305 | Vero tavaraostoista muista EU-maista | Tax on goods purchased from other EU Member States | EU goods reverse charge |
+| 306 | Vero palveluostoista muista EU-maista | Tax on services purchased from other EU Member States | EU services reverse charge |
+| 307 | Verokauden vähennettävä vero | Tax deductible for the tax period | Deductible part only |
+| 308 | Maksettava vero / Palautukseen oikeuttava vero (−) | Tax payable or tax that qualifies for refund | 301+302+303+304+305+306+318−307 |
+| 309 | 0-verokannan alainen liikevaihto | Turnover taxable at zero VAT rate | Exports; general-rule services sold outside the EU |
+| 310 | Tavaroiden maahantuonnit EU:n ulkopuolelta | Imports of goods from outside the EU | Unsupported |
+| 311 | Tavaroiden myynnit muihin EU-maihin | Sales of goods to other EU Member States | Also on the EU sales list |
+| 312 | Palvelujen myynnit muihin EU-maihin | Sales of services to other EU Member States | Also on the EU sales list |
+| 313 | Tavaraostot muista EU-maista | Purchases of goods from other EU Member States | Net of 305 |
+| 314 | Palveluostot muista EU-maista | Purchases of services from other EU Member States | Net of 306 |
+| 315–317 | Alarajahuojennus | Lower-limit relief | Periods ≤ 12/2024 only; not computed, warned |
+| 318–320 | Rakentamispalvelut ja metalliromu | Construction services and scrap metal | Unsupported |
+
+Placement rules from Vero's filling instructions: tax on services bought from outside the EU
+goes to 301–303 by rate and its base is not reported; general-rule services sold outside the EU
+belong to 309; VAT-exempt sales without a deduction right are not reported (not in 309); the
+deductible share of reverse-charge tax is included in 307.
+([VSRALVKV v1.10](https://www.vero.fi/contentassets/ef5905e0f5b74bcba89aa9ba9c34015d/verohallinto_tietuekuvaus_vsralvkv_290824.pdf), [form 4001 (2026)](https://www.vero.fi/contentassets/48f889722c1e43f1a4a0589f817e9d95/4001v25-2_ws.pdf),
+[Vero — ilmoitus- ja maksuohjeet](https://www.vero.fi/yritykset-ja-yhteisot/verot-ja-maksut/arvonlisaverotus/ilmoitus-ja-maksuohjeet/), [Vero — when to file and pay](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/when-to-file-and-pay/))
+
 ### Reverse charge — the #1 startup trap
 
 Purchases of services from suppliers abroad without a Finnish VAT number (AWS, Google,
