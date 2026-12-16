@@ -154,6 +154,7 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("POST /journal", s.requireAuth(s.handleJournalCreate))
 	mux.HandleFunc("GET /journal/{id}", s.requireAuth(s.handleJournalDetail))
 	mux.HandleFunc("POST /journal/{id}/reverse", s.requireAuth(s.handleJournalReverse))
+	mux.HandleFunc("POST /journal/{id}/undo-payment", s.requireAuth(s.handleJournalUndoPayment))
 	mux.HandleFunc("POST /journal/{id}/vouchers", s.requireAuth(s.handleJournalVoucher))
 	mux.HandleFunc("POST /journal/{id}/vat-classify", s.requireAuth(s.handleJournalVATClassify))
 
@@ -161,6 +162,7 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("GET /vat", s.requireAuth(s.handleVATList))
 	mux.HandleFunc("GET /vat/{period}", s.requireAuth(s.handleVATDetail))
 	mux.HandleFunc("POST /vat/{period}/file", s.requireAuth(s.handleVATFile))
+	mux.HandleFunc("POST /vat/{period}/reopen", s.requireAuth(s.handleVATReopen))
 	mux.HandleFunc("GET /vat/{period}/csv", s.requireAuth(s.handleVATCSV))
 
 	// Bank import & reconciliation
@@ -188,6 +190,9 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("POST /year-end/{year}/close", s.requireAuth(s.handleYearEndClose))
 	mux.HandleFunc("POST /year-end/{year}/notes", s.requireAuth(s.handleYearEndNotes))
 	mux.HandleFunc("POST /year-end/{year}/lock", s.requireAuth(s.handleYearEndLock))
+	mux.HandleFunc("POST /year-end/{year}/reopen", s.requireAuth(s.handleYearEndReopen))
+	mux.HandleFunc("POST /year-end/{year}/close/reopen", s.requireAuth(s.handleYearEndReopenClosing))
+	mux.HandleFunc("POST /year-end/{year}/depreciation/{entry}/reverse", s.requireAuth(s.handleYearEndDepreciationReverse))
 	mux.HandleFunc("GET /year-end/{year}/pack", s.requireAuth(s.handleYearEndPack))
 
 	// Deadlines
@@ -242,6 +247,7 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("POST /settings/users", s.requireAuth(s.handleSettingsUsersPost))
 	mux.HandleFunc("POST /settings/password", s.requireAuth(s.handleSettingsPasswordPost))
 	mux.HandleFunc("GET /settings/locks", s.requireAuth(s.handleSettingsLocksGet))
+	mux.HandleFunc("POST /settings/locks/manual", s.requireAuth(s.handleSettingsLockManual))
 	mux.HandleFunc("POST /settings/locks/{period}/unlock", s.requireAuth(s.handleSettingsLockUnlock))
 	mux.HandleFunc("GET /settings/retention", s.requireAuth(s.handleSettingsRetentionGet))
 	mux.HandleFunc("GET /settings/backup", s.requireAuth(s.handleSettingsBackupGet))

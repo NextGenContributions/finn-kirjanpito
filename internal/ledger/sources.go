@@ -1,0 +1,142 @@
+package ledger
+
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+// Journal source types. Entries from managed sources carry status rows
+// elsewhere (invoices, payments, bank matches, asset depreciation, closings)
+// and are corrected only through their own workflow.
+const (
+	SourceManual          = "manual"
+	SourceReversal        = "reversal"
+	SourceSalesInvoice    = "sales_invoice"
+	SourceSalesPayment    = "sales_payment"
+	SourcePurchaseInvoice = "purchase_invoice"
+	SourcePurchasePayment = "purchase_payment"
+	SourceBankEntry       = "bank_entry"
+	SourceDepreciation    = "depreciation"
+	SourceYearClosing     = "year_closing"
+	SourceVATTransfer     = "vat_transfer"
+)
+
+// Correction workflows that own the reversal of managed entries.
+const (
+	WorkflowCreditNote           = "credit_note"
+	WorkflowPurchaseReversal     = "purchase_reversal"
+	WorkflowPaymentUndo          = "payment_undo"
+	WorkflowDepreciationReversal = "depreciation_reversal"
+	WorkflowClosingReopen        = "closing_reopen"
+	WorkflowVATReopen            = "vat_reopen"
+)
+
+// ErrManagedSource indicates a generic reversal of an entry owned by a source workflow.
+var ErrManagedSource = errors.New("journal entry is owned by a source workflow")
+
+// ManagedWorkflow returns the correction workflow that owns entries of
+// sourceType, or "" when the generic reversal applies.
+func ManagedWorkflow(sourceType string) string {
+	switch sourceType {
+	case SourceSalesInvoice:
+		return WorkflowCreditNote
+	case SourcePurchaseInvoice:
+		return WorkflowPurchaseReversal
+	case SourceSalesPayment, SourcePurchasePayment, SourceBankEntry:
+		return WorkflowPaymentUndo
+	case SourceDepreciation:
+		return WorkflowDepreciationReversal
+	case SourceYearClosing:
+		return WorkflowClosingReopen
+	case SourceVATTransfer:
+		return WorkflowVATReopen
+	}
+	return ""
+}
+
+// WorkflowDescription names the correction path in English for tool and log messages.
+func WorkflowDescription(workflow string) string {
+	switch workflow {
+	case WorkflowCreditNote:
+		return "a credit note on the sales invoice (sales invoice page, tool sales_invoice_credit)"
+	case WorkflowPurchaseReversal:
+		return "the purchase invoice reversal (purchase invoice page, tool purchase_invoice_reverse)"
+	case WorkflowPaymentUndo:
+		return "the payment undo / bank unmatch (Undo payment on the journal entry, tool payment_undo)"
+	case WorkflowDepreciationReversal:
+		return "the year-end depreciation reversal (year-end page; reopen a posted closing first)"
+	case WorkflowClosingReopen:
+		return "a controlled reopen of the year-end closing (administrator with a reason, year-end page)"
+	case WorkflowVATReopen:
+		return "a controlled reopen of the filed VAT return (administrator with a reason, VAT return page)"
+	}
+	return workflow
+}
+
+// ManagedSourceError names the workflow that must correct a managed entry.
+type ManagedSourceError struct {
+	EntryID    int64
+	Number     int64
+	SourceType string
+	SourceID   *int64
+	Workflow   string
+}
+
+func (e *ManagedSourceError) Error() string {
+	return fmt.Sprintf("%s: entry #%d was created by %s; correct it with %s",
+		ErrManagedSource, e.Number, e.SourceType, WorkflowDescription(e.Workflow))
+}
+
+// Unwrap lets errors.Is(err, ErrManagedSource) match.
+func (e *ManagedSourceError) Unwrap() error { return ErrManagedSource }
+
+func isInvoiceSource(sourceType string) bool {
+	return sourceType == SourceSalesInvoice || sourceType == SourcePurchaseInvoice
+}
+
+// entryOwner follows reversal links to the entry whose source governs corrections.
+func entryOwner(ctx context.Context, q Querier, e Entry) (Entry, error) {
+	for range 16 {
+		if e.SourceType != SourceReversal || e.Reverses == nil {
+			return e, nil
+		}
+		orig, err := getEntryRow(ctx, q, *e.Reverses)
+		if err != nil {
+			return Entry{}, err
+		}
+		e = orig
+	}
+	return e, nil
+}
+
+// entryImpact reports what reversing entryID would change.
+func entryImpact(ctx context.Context, q Querier, entryID int64, ownerSource string) (Impact, error) {
+	var vatAccount, result, events bool
+	err := q.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM postings p JOIN accounts a ON a.id = p.account_id WHERE p.entry_id = ? AND a.is_vat_account = 1),
+		EXISTS(SELECT 1 FROM postings p JOIN accounts a ON a.id = p.account_id
+		       WHERE p.entry_id = ? AND (a.type IN ('income', 'expense') OR a.code = ?)),
+		EXISTS(SELECT 1 FROM tax_events WHERE journal_entry_id = ?)`,
+		entryID, entryID, CurrentYearResultAccount, entryID).Scan(&vatAccount, &result, &events)
+	if err != nil {
+		return Impact{}, fmt.Errorf("load entry impact %d: %w", entryID, err)
+	}
+	return Impact{VAT: vatAccount || events || isInvoiceSource(ownerSource), Result: result}, nil
+}
+
+// CheckGenericReversal returns a ManagedSourceError when a source workflow owns entryID.
+func CheckGenericReversal(ctx context.Context, q Querier, entryID int64) error {
+	e, err := getEntryRow(ctx, q, entryID)
+	if err != nil {
+		return err
+	}
+	owner, err := entryOwner(ctx, q, e)
+	if err != nil {
+		return err
+	}
+	if workflow := ManagedWorkflow(owner.SourceType); workflow != "" {
+		return &ManagedSourceError{EntryID: e.ID, Number: e.Number, SourceType: owner.SourceType, SourceID: owner.SourceID, Workflow: workflow}
+	}
+	return nil
+}

@@ -162,6 +162,24 @@ func TestRound3aEndToEndBankReportsAndYearEnd(t *testing.T) {
 	}
 	_ = readBody(t, resp)
 
+	// A bank entry is corrected by the payment undo, not by the generic reversal.
+	var ownerEntryID int64
+	if scanErr := sqlDB.QueryRow(`SELECT journal_entry_id FROM bank_transactions WHERE id = ?`, ownerTxnID).Scan(&ownerEntryID); scanErr != nil {
+		t.Fatalf("owner entry: %v", scanErr)
+	}
+	resp, err = client.PostForm(ts.URL+fmt.Sprintf("/journal/%d/reverse", ownerEntryID), url.Values{
+		"csrf_token":   {csrf},
+		"reverse_date": {"2026-12-31"},
+		"reason":       {"generic"},
+	})
+	if err != nil {
+		t.Fatalf("POST generic reverse of bank entry: %v", err)
+	}
+	managedHTML := readBody(t, resp)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(managedHTML, "Use Undo payment") || !strings.Contains(managedHTML, fmt.Sprintf(`/journal/%d/undo-payment`, ownerEntryID)) {
+		t.Fatalf("generic reversal of bank entry status = %d, want 422 with undo-payment workflow", resp.StatusCode)
+	}
+
 	// Ignore without reason returns 422; with reason succeeds.
 	resp, err = client.PostForm(ts.URL+fmt.Sprintf("/bank/%d/ignore", ignoreTxnID), url.Values{
 		"csrf_token": {csrf},
@@ -290,6 +308,17 @@ func TestRound3aEndToEndBankReportsAndYearEnd(t *testing.T) {
 		t.Fatalf("POST lock: %v", err)
 	}
 	_ = readBody(t, resp)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("seal year status = %d, want 303", resp.StatusCode)
+	}
+	resp, err = client.PostForm(ts.URL+"/year-end/2026/reopen", url.Values{"csrf_token": {csrf}, "reason": {"  "}})
+	if err != nil {
+		t.Fatalf("POST reopen without reason: %v", err)
+	}
+	reopenHTML := readBody(t, resp)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(reopenHTML, "Please give a reason") {
+		t.Fatalf("reopen without reason status = %d, want 422", resp.StatusCode)
+	}
 
 	acc1910, _ := ledger.GetAccountByCode(context.Background(), sqlDB, "1910")
 	acc6100, _ := ledger.GetAccountByCode(context.Background(), sqlDB, "6100")
@@ -304,9 +333,9 @@ func TestRound3aEndToEndBankReportsAndYearEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("POST locked journal: %v", err)
 	}
-	_ = readBody(t, resp)
-	if resp.StatusCode != http.StatusUnprocessableEntity {
-		t.Fatalf("locked year journal status = %d, want 422", resp.StatusCode)
+	lockedHTML := readBody(t, resp)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(lockedHTML, "financial year is sealed") {
+		t.Fatalf("locked year journal status = %d, want 422 naming the year seal", resp.StatusCode)
 	}
 
 	// 6. Switch to Finnish and check all Round 3a routes render cleanly.

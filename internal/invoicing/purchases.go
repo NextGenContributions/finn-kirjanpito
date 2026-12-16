@@ -391,7 +391,7 @@ func ReversePurchaseInvoice(ctx context.Context, db *sql.DB, id int64, reverseDa
 	if strings.TrimSpace(reason) == "" {
 		reason = fmt.Sprintf("Reverse purchase — %s", detail.SupplierName)
 	}
-	revID, err := tax.ReverseEntry(ctx, tx, *detail.JournalEntryID, reverseDate, userID, reason)
+	revID, err := tax.ReverseManagedEntry(ctx, tx, *detail.JournalEntryID, reverseDate, userID, reason, ledger.SourcePurchaseInvoice)
 	if err != nil {
 		return 0, err
 	}

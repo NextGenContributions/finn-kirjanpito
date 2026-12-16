@@ -29,8 +29,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 14 {
-		t.Fatalf("schema_migrations count = %d, want 14", migCount)
+	if migCount != 15 {
+		t.Fatalf("schema_migrations count = %d, want 15", migCount)
 	}
 
 	var accCount int
@@ -111,6 +111,51 @@ func TestTaxFactsMigrationPreservesPostedAmountsWithoutBackfill(t *testing.T) {
 	s, err := vat.ComputeReturn(t.Context(), database, vat.Period{Code: "2025-12"}, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	if err != nil || s.LegacyDocuments != 2 || s.TotalOutputVATCents != 1400 || s.TotalInputVATCents != 510 || s.NetPayableCents != 890 {
 		t.Fatalf("migrated return: %+v, %v", s, err)
+	}
+}
+
+func TestLockReasonsMigrationKeepsEveryLegacyReason(t *testing.T) {
+	database := databaseBeforeMigration(t, "0014_lock_reasons.sql")
+	// Q4 2025 was filed while October and November were open, but December had
+	// already been year-locked, so the legacy single row lost its VAT kind.
+	if _, err := database.Exec(`INSERT INTO company (id,name,business_id,vat_registered,vat_period,fy_start_month,created_at)
+		VALUES (1,'Existing Oy','1234567-8',1,'quarterly',1,'2024-01-01');
+		INSERT INTO deadlines (kind,period,due_date,status,done_at) VALUES ('vat','2025-Q4','2026-02-12','done','2026-01-20');
+		INSERT INTO audit_log (at,action,entity,detail) VALUES ('2026-01-20T10:00:00Z','vat_period_filed','period_locks','2025-Q4');
+		INSERT INTO period_locks (period,kind,locked_at) VALUES
+			('2025-10','vat','2026-01-20'),('2025-11','vat','2026-01-20'),('2025-12','yearend','2026-01-10'),
+			('2025-01','yearend','2026-01-10'),('2026-03','manual','2026-04-01'),('2026-05','vat','2026-06-01');
+		INSERT INTO year_locks (year,locked_at) VALUES (2025,'2026-01-10')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	reasons := func(period string) string {
+		var got string
+		if err := database.QueryRow(`SELECT COALESCE(group_concat(reason || ':' || ref, ','), '') FROM
+			(SELECT reason, ref FROM period_lock_reasons WHERE period = ? AND released_at IS NULL ORDER BY reason)`, period).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for period, want := range map[string]string{
+		"2025-12": "vat_filing:2025-Q4,year_close:2025", "2025-10": "vat_filing:2025-Q4,year_close:2025",
+		"2025-06": "year_close:2025", "2026-03": "manual:", "2026-05": "vat_filing:",
+	} {
+		if got := reasons(period); got != want {
+			t.Errorf("%s reasons = %q, want %q", period, got, want)
+		}
+	}
+	var seals int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM fiscal_year_seals WHERE year = 2025 AND reopened_at IS NULL`).Scan(&seals); err != nil || seals != 1 {
+		t.Fatalf("seals = %d, %v", seals, err)
+	}
+	if _, err := database.Exec(`SELECT 1 FROM period_locks`); err == nil {
+		t.Fatal("legacy period_locks table still exists")
+	}
+	if _, err := database.Exec(`DELETE FROM audit_log`); err == nil {
+		t.Fatal("audit_log accepted a delete after migration")
 	}
 }
 

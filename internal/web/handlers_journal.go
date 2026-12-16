@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/bank"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/csvsafe"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
@@ -65,6 +66,14 @@ type journalDetailView struct {
 	VATPostings []ledger.VATPosting
 	VATClasses  []string
 	Rates       []tax.VATRateOption
+	// ManagedKey explains which source workflow corrects this entry.
+	ManagedKey string
+	// ManagedLink opens that workflow's page, when it has one.
+	ManagedLink string
+	// CanUndoPayment shows the payment undo form on payment and bank entries.
+	CanUndoPayment bool
+	// ReverseBlockKey names the lock that refuses a generic reversal.
+	ReverseBlockKey string
 }
 
 // RateSelect returns the rate options valid on the entry date.
@@ -291,8 +300,8 @@ func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
 			renderErr(k)
 			return
 		}
-		if errors.Is(err, ledger.ErrPeriodLocked) {
-			renderErr("journal.err_locked")
+		if k := lockErrKey(err); k != "" {
+			renderErr(k)
 			return
 		}
 		renderErr("journal.err_unbalanced")
@@ -343,8 +352,8 @@ func (s *Server) handleJournalReverse(w http.ResponseWriter, r *http.Request) {
 		errKey := "journal.err_unbalanced"
 		if k := taxErrKey(err); k != "" {
 			errKey = k
-		} else if errors.Is(err, ledger.ErrPeriodLocked) {
-			errKey = "journal.err_locked"
+		} else if k := controlErrKey(err); k != "" {
+			errKey = k
 		} else if errors.Is(err, ledger.ErrAlreadyReversed) {
 			errKey = "sales.err_transition"
 		}
@@ -352,6 +361,72 @@ func (s *Server) handleJournalReverse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/journal/%d", revID), http.StatusSeeOther)
+}
+
+// handleJournalUndoPayment is the source-aware correction for payment and bank
+// entries: it reverses the entry, reopens the invoice and unmatches the bank row.
+func (s *Server) handleJournalUndoPayment(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	date := strings.TrimSpace(r.FormValue("date"))
+	reason := strings.TrimSpace(r.FormValue("reason"))
+	revID, err := bank.UndoPayment(r.Context(), s.db, id, date, currentUserID(r), reason)
+	if err != nil {
+		if errors.Is(err, ledger.ErrEntryNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		errKey := "journal.err_undo_payment"
+		if k := taxErrKey(err); k != "" {
+			errKey = k
+		} else if k := controlErrKey(err); k != "" {
+			errKey = k
+		} else if errors.Is(err, ledger.ErrAlreadyReversed) {
+			errKey = "sales.err_transition"
+		}
+		s.renderJournalDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/journal/%d", revID), http.StatusSeeOther)
+}
+
+// managedCorrection fills the workflow hint, link and forms for managed entries.
+func (s *Server) managedCorrection(r *http.Request, view *journalDetailView) {
+	d := view.Detail
+	if d.Workflow == "" || d.ReversedBy != nil {
+		if d.ReverseBlock != nil {
+			view.ReverseBlockKey = lockErrKey(d.ReverseBlock)
+		}
+		return
+	}
+	view.ManagedKey = workflowErrKey(d.Workflow)
+	own := d.SourceType == d.OwnerSource
+	switch d.Workflow {
+	case ledger.WorkflowCreditNote:
+		if d.OwnerSourceID != nil {
+			view.ManagedLink = fmt.Sprintf("/sales/%d", *d.OwnerSourceID)
+		}
+	case ledger.WorkflowPurchaseReversal:
+		if d.OwnerSourceID != nil {
+			view.ManagedLink = fmt.Sprintf("/purchases/%d", *d.OwnerSourceID)
+		}
+	case ledger.WorkflowPaymentUndo:
+		view.CanUndoPayment = own
+	case ledger.WorkflowDepreciationReversal:
+		var year int
+		if err := s.db.QueryRowContext(r.Context(), `SELECT fy_year FROM asset_depreciations WHERE journal_entry_id = ?`, d.ID).Scan(&year); err == nil {
+			view.ManagedLink = fmt.Sprintf("/year-end/%d", year)
+		} else {
+			view.ManagedLink = "/year-end"
+		}
+	case ledger.WorkflowClosingReopen:
+		if d.OwnerSourceID != nil {
+			view.ManagedLink = fmt.Sprintf("/year-end/%d", *d.OwnerSourceID)
+		}
+	}
 }
 
 func (s *Server) handleJournalVoucher(w http.ResponseWriter, r *http.Request) {
@@ -417,6 +492,7 @@ func (s *Server) renderJournalDetail(w http.ResponseWriter, r *http.Request, sta
 		VATClasses:  ledger.VATClasses(),
 		Rates:       tax.AllVATRates(),
 	}
+	s.managedCorrection(r, &view)
 	setPageContextSummary(&view.baseView, fmt.Sprintf("%s, %s", detail.Date, detail.Description))
 	if errKey != "" {
 		view.ErrorMsg = i18n.T(lang, errKey)
@@ -512,8 +588,8 @@ func (s *Server) handleJournalVATClassify(w http.ResponseWriter, r *http.Request
 		// Release the single SQLite connection before rendering reads.
 		_ = tx.Rollback()
 		errKey := taxErrKey(err)
-		if errors.Is(err, ledger.ErrPeriodLocked) {
-			errKey = "journal.err_locked"
+		if k := lockErrKey(err); k != "" {
+			errKey = k
 		} else if errKey == "" {
 			errKey = "vat.err_classification"
 		}

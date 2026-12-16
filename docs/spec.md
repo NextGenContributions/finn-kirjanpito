@@ -102,12 +102,20 @@ comma or semicolon delimiter, amounts with `,` or `.` decimal, negative = outgoi
 `assets(id, name, acquired_date, cost_cents, useful_life_years, salvage_cents, account_id,
 depreciation_account_id, disposed_date)` — straight-line planned depreciation for year end.
 
-`period_locks(period PRIMARY KEY, locked_at, locked_by)` — VAT "mark as filed" and year-end
-lock. Posting into a locked period is refused.
+`period_lock_reasons(period, reason vat_filing|year_close|manual, ref, note, locked_*, released_*,
+release_reason)` — independent, append-only lock reasons per month; releasing one never releases
+another. A year seal or manual lock refuses every posting; a filed VAT return refuses only
+VAT-affecting postings (VAT accounts, tax events, invoice sources), so VAT-neutral year-end
+adjustments still post until the year is sealed. A posted closing (`year_closings` with its FY
+bounds) refuses result-affecting postings in its year. `fiscal_year_seals(year, start/end,
+closing_entry_id | dormant_attestation, sealed_*, reopened_*, reopen_reason)` records seals.
+The generic admin unlock releases only manual locks (with a reason); filed VAT returns and sealed
+years are reopened only by their admin-and-reason workflow on the VAT return or year-end page.
 
 `deadlines(id, kind, period, due_date, status open|done, done_at)` — generated deterministically.
 
-`filing_status` can be folded into period_locks.
+`filing_status` is derived from the done VAT deadline, its filed/reopened audit rows and the
+active `vat_filing` reasons.
 
 ## 5. Core flows (all must work end to end in the browser)
 
@@ -151,7 +159,10 @@ List entries by date desc with filters (period, account, text). Entry detail sho
 source, attachments, and a plain-language explanation ("Debit 1910 Bank, credit 4000 Sales —
 this records..."). Manual entry form: date, description, ≥ 2 lines choosing account + debit or
 credit; client-side live balance; server refuses unbalanced; attaching a voucher optional but
-warned. "Reverse" button on any unlocked entry creates the mirror entry linked to it.
+warned. "Reverse" button on an unlocked manual entry creates the mirror entry linked to it, once.
+Entries from sales/purchase invoices, payments, bank rows, depreciation and closings refuse the
+generic reversal and point to their own workflow (credit note, purchase reversal, payment undo,
+depreciation reversal, closing reopen) so status rows stay consistent.
 Classify VAT-account lines on entry or in the journal detail (tool: `journal_vat_classify`).
 Unclassified lines are shown on the return and block marking it filed. Payment, refund or
 transfer lines marked `settlement` do not create tax events.
@@ -185,7 +196,9 @@ CSV and printable.
 reconciled, (3) VAT filed for all periods, (4) accrual entries if any, (5) depreciation — list
 assets and post straight-line entries (create the asset register here), (6) closing entry —
 zero P&L to 2080/2090 with retained earnings carried from the prior year, (7) preview the
-statements + notes, (8) "lock the year". After lock, all periods up to 12/YYYY refuse postings.
+statements + notes, (8) "seal the year" — requires the posted closing (repeating the close is a
+no-op) or, for a year with nothing to close, a dormant-year attestation. After the seal, all 12
+months refuse postings. Admins can reopen the seal or the closing separately, with a reason.
 A printable/PDF-via-print statements pack page with the notes list from `docs/research/05`,
 the mandatory sentence "This is general information, not tax advice", and a "what happens
 next" box: 6B + statements to Vero by <date> (4 months after FY end), PRH by <date>

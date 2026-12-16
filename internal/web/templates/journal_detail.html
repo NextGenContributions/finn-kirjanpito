@@ -10,6 +10,7 @@
         <span aria-hidden="true">·</span>
         <span>{{.Detail.SourceType}}</span>
         {{if .Detail.PeriodLocked}}<span class="badge badge-danger">{{T .Lang "journal.locked_period"}}</span>{{end}}
+        {{range .Detail.Locks}}<span class="badge badge-muted">{{T $.Lang (printf "settings.lock_reason_%s" .Reason)}}{{if .Ref}} {{.Ref}}{{end}}</span>{{end}}
         {{if .Detail.ReversedBy}}<span class="badge badge-danger">{{T .Lang "journal.reversed_by" (DerefInt64 .Detail.ReversedBy)}}</span>{{end}}
         {{if .Detail.Reverses}}<span class="badge">{{T .Lang "journal.reverses" (DerefInt64 .Detail.Reverses)}}</span>{{end}}
       </p>
@@ -130,7 +131,7 @@
       </form>
     </section>
 
-    {{if and (not .Detail.ReversedBy) (not .Detail.PeriodLocked)}}
+    {{if .Detail.Reversible}}
     <section class="card">
       <h2 class="section-title">{{T .Lang "journal.reverse_btn"}}</h2>
       <form method="post" action="/journal/{{.Detail.ID}}/reverse" class="stack-md">
@@ -147,6 +148,33 @@
           <button type="submit" class="btn btn-danger">{{T .Lang "journal.reverse_btn"}}</button>
         </div>
       </form>
+    </section>
+    {{else if .ManagedKey}}
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "journal.correction_title"}}</h2>
+      <p class="why-box">{{T .Lang .ManagedKey}}</p>
+      {{if .ManagedLink}}<a class="btn btn-primary btn-sm" href="{{.ManagedLink}}">{{T .Lang "journal.open_source_workflow"}}</a>{{end}}
+      {{if .CanUndoPayment}}
+      <form method="post" action="/journal/{{.Detail.ID}}/undo-payment" class="stack-md">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="field">
+          <label for="ju-date">{{T .Lang "journal.reverse_date"}}</label>
+          <input id="ju-date" type="date" name="date" value="{{.Detail.Date}}" required>
+        </div>
+        <div class="field">
+          <label for="ju-reason">{{T .Lang "journal.reverse_reason"}}</label>
+          <input id="ju-reason" type="text" name="reason" required>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-danger">{{T .Lang "journal.undo_payment_btn"}}</button>
+        </div>
+      </form>
+      {{end}}
+    </section>
+    {{else if .ReverseBlockKey}}
+    <section class="card">
+      <h2 class="section-title">{{T .Lang "journal.reverse_btn"}}</h2>
+      <p class="alert alert-warn">{{T .Lang .ReverseBlockKey}}</p>
     </section>
     {{end}}
   </div>

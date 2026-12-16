@@ -25,6 +25,7 @@ type yearEndView struct {
 	Notes         reports.YearEndNotes
 	Years         []int
 	Today         string
+	IsAdmin       bool
 }
 
 type yearEndPackView struct {
@@ -105,6 +106,7 @@ func (s *Server) renderYearEnd(w http.ResponseWriter, r *http.Request, status in
 		Years:         selectableYears(year),
 		Today:         todayISO(),
 	}
+	_, view.IsAdmin = requireAdminUser(r)
 	if errKey != "" {
 		view.ErrorMsg = i18n.T(lang, errKey)
 	}
@@ -194,8 +196,8 @@ func (s *Server) handleYearEndDepreciate(w http.ResponseWriter, r *http.Request)
 	}
 	if _, err := reports.PostYearEndDepreciation(r.Context(), s.db, year, currentUserID(r)); err != nil {
 		errKey := "err.internal"
-		if errors.Is(err, ledger.ErrPeriodLocked) {
-			errKey = "journal.err_locked"
+		if k := controlErrKey(err); k != "" {
+			errKey = k
 		}
 		s.renderYearEnd(w, r, http.StatusUnprocessableEntity, year, errKey)
 		return
@@ -211,13 +213,8 @@ func (s *Server) handleYearEndClose(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := reports.PostYearEndClosing(r.Context(), s.db, year, currentUserID(r)); err != nil {
 		errKey := "err.internal"
-		switch {
-		case errors.Is(err, reports.ErrAlreadyClosed):
-			errKey = "yearend.err_already_closed"
-		case errors.Is(err, reports.ErrNothingToClose):
-			errKey = "yearend.err_nothing_to_close"
-		case errors.Is(err, ledger.ErrPeriodLocked):
-			errKey = "journal.err_locked"
+		if k := controlErrKey(err); k != "" {
+			errKey = k
 		}
 		s.renderYearEnd(w, r, http.StatusUnprocessableEntity, year, errKey)
 		return
@@ -257,9 +254,79 @@ func (s *Server) handleYearEndLock(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if err := reports.LockYear(r.Context(), s.db, year, currentUserID(r)); err != nil {
+	in := reports.SealInput{Note: r.FormValue("note"), DormantAttestation: r.FormValue("dormant_attestation")}
+	if err := reports.LockYear(r.Context(), s.db, year, currentUserID(r), in); err != nil {
+		if k := controlErrKey(err); k != "" {
+			s.renderYearEnd(w, r, http.StatusUnprocessableEntity, year, k)
+			return
+		}
 		slog.Error("lock year", "year", year, "error", err)
 		s.renderYearEnd(w, r, http.StatusInternalServerError, year, "err.internal")
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/year-end/%d", year), http.StatusSeeOther)
+}
+
+// handleYearEndReopen is the controlled reopen of a sealed year (admin, reason, audit).
+func (s *Server) handleYearEndReopen(w http.ResponseWriter, r *http.Request) {
+	s.yearEndControlled(w, r, func(year int, reason string) error {
+		return reports.ReopenYear(r.Context(), s.db, year, currentUserID(r), reason)
+	})
+}
+
+// handleYearEndReopenClosing is the controlled reopen of a posted closing (admin, reason, audit).
+func (s *Server) handleYearEndReopenClosing(w http.ResponseWriter, r *http.Request) {
+	s.yearEndControlled(w, r, func(year int, reason string) error {
+		_, err := reports.ReopenYearClosing(r.Context(), s.db, year, currentUserID(r), reason)
+		return err
+	})
+}
+
+// handleYearEndDepreciationReverse reverses one posted depreciation entry.
+func (s *Server) handleYearEndDepreciationReverse(w http.ResponseWriter, r *http.Request) {
+	entryID, err := parsePathID(r, "entry")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	year, err := parseYearParam(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := reports.ReverseDepreciation(r.Context(), s.db, entryID, currentUserID(r), r.FormValue("reason")); err != nil {
+		errKey := "err.internal"
+		if k := controlErrKey(err); k != "" {
+			errKey = k
+		} else if errors.Is(err, reports.ErrDepreciationNotFound) {
+			http.NotFound(w, r)
+			return
+		} else {
+			slog.Error("reverse depreciation", "entry", entryID, "error", err)
+		}
+		s.renderYearEnd(w, r, http.StatusUnprocessableEntity, year, errKey)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/year-end/%d", year), http.StatusSeeOther)
+}
+
+func (s *Server) yearEndControlled(w http.ResponseWriter, r *http.Request, action func(year int, reason string) error) {
+	year, err := parseYearParam(r)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if _, ok := requireAdminUser(r); !ok {
+		s.renderForbidden(w, r)
+		return
+	}
+	if err := action(year, strings.TrimSpace(r.FormValue("reason"))); err != nil {
+		errKey := controlErrKey(err)
+		if errKey == "" {
+			slog.Error("year-end controlled reopen", "year", year, "error", err)
+			errKey = "err.internal"
+		}
+		s.renderYearEnd(w, r, http.StatusUnprocessableEntity, year, errKey)
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/year-end/%d", year), http.StatusSeeOther)

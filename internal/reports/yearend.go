@@ -21,11 +21,39 @@ var (
 	ErrAssetNotFound = errors.New("asset not found")
 	// ErrAssetHasDepreciations indicates an asset has posted depreciation history and cannot be deleted or structurally altered.
 	ErrAssetHasDepreciations = errors.New("asset already has posted depreciations")
-	// ErrAlreadyClosed indicates the financial year's closing entry has already been posted.
-	ErrAlreadyClosed = errors.New("financial year closing entry already posted")
 	// ErrNothingToClose indicates there are no P&L balances or prior 2090 balance to close.
 	ErrNothingToClose = errors.New("no P&L or prior profit balances to close")
+	// ErrClosingRequired indicates a year with balances to close cannot be sealed before its closing entry is posted.
+	ErrClosingRequired = errors.New("post the year-end closing entry before sealing the financial year")
+	// ErrClosingStale indicates the posted closing no longer zeroes the year's P&L and must be reopened and posted again.
+	ErrClosingStale = errors.New("the posted closing entry no longer zeroes the year's P&L; reopen the closing and close again")
+	// ErrDormantAttestationRequired indicates a year with nothing to close needs a written dormant-year attestation to be sealed.
+	ErrDormantAttestationRequired = errors.New("a dormant-year attestation is required to seal a year with nothing to close")
+	// ErrNotClosed indicates the financial year has no posted closing entry.
+	ErrNotClosed = errors.New("financial year has no posted closing entry")
+	// ErrYearNotSealed indicates the financial year is not sealed.
+	ErrYearNotSealed = errors.New("financial year is not sealed")
+	// ErrLaterYearClosed indicates a later financial year's closing depends on this year's result.
+	ErrLaterYearClosed = errors.New("a later financial year is already closed; reopen it first")
+	// ErrDepreciationNotFound indicates the entry is not a recorded asset depreciation.
+	ErrDepreciationNotFound = errors.New("journal entry is not a recorded asset depreciation")
 )
+
+// SealInput documents a financial-year seal. DormantAttestation is required,
+// and only accepted, when the year has nothing to close.
+type SealInput struct {
+	Note               string
+	DormantAttestation string
+}
+
+// YearSeal is the active seal of a financial year.
+type YearSeal struct {
+	SealedAt           string `json:"sealed_at"`
+	SealedBy           string `json:"sealed_by"`
+	Note               string `json:"note"`
+	DormantAttestation string `json:"dormant_attestation"`
+	ClosingEntryID     *int64 `json:"closing_entry_id"`
+}
 
 // Asset represents a fixed asset row in the assets register.
 type Asset struct {
@@ -53,6 +81,7 @@ type AssetView struct {
 	PlannedYearCents   int64  `json:"planned_year_cents"`
 	NetBookValueCents  int64  `json:"net_book_value_cents"`
 	DepreciatedForYear bool   `json:"depreciated_for_year"`
+	YearDepEntryID     *int64 `json:"year_dep_entry_id"`
 }
 
 // AccountName returns the asset account name in lang.
@@ -89,21 +118,24 @@ type YearEndNotes struct {
 
 // YearEndStatus captures the real-state ordered year-end checklist and deadlines for a financial year.
 type YearEndStatus struct {
-	Year                     int      `json:"year"`
-	FYStartDate              string   `json:"fy_start_date"`
-	FYEndDate                string   `json:"fy_end_date"`
-	Due6B                    string   `json:"due_6b"`
-	DuePRH                   string   `json:"due_prh"`
-	MissingReceiptsCount     int      `json:"missing_receipts_count"`
-	UnmatchedBankCount       int      `json:"unmatched_bank_count"`
-	UnfiledVATCount          int      `json:"unfiled_vat_count"`
-	ManualAccrualsCount      int      `json:"manual_accruals_count"`
-	UndepreciatedAssetsCount int      `json:"undepreciated_assets_count"`
-	ClosingDone              bool     `json:"closing_done"`
-	ClosingEntryID           *int64   `json:"closing_entry_id"`
-	NotesSaved               bool     `json:"notes_saved"`
-	YearLocked               bool     `json:"year_locked"`
-	Months                   []string `json:"months"`
+	Year                     int       `json:"year"`
+	FYStartDate              string    `json:"fy_start_date"`
+	FYEndDate                string    `json:"fy_end_date"`
+	Due6B                    string    `json:"due_6b"`
+	DuePRH                   string    `json:"due_prh"`
+	MissingReceiptsCount     int       `json:"missing_receipts_count"`
+	UnmatchedBankCount       int       `json:"unmatched_bank_count"`
+	UnfiledVATCount          int       `json:"unfiled_vat_count"`
+	ManualAccrualsCount      int       `json:"manual_accruals_count"`
+	UndepreciatedAssetsCount int       `json:"undepreciated_assets_count"`
+	ClosingDone              bool      `json:"closing_done"`
+	ClosingEntryID           *int64    `json:"closing_entry_id"`
+	ClosingStale             bool      `json:"closing_stale"`
+	NothingToClose           bool      `json:"nothing_to_close"`
+	NotesSaved               bool      `json:"notes_saved"`
+	YearLocked               bool      `json:"year_locked"`
+	Seal                     *YearSeal `json:"seal"`
+	Months                   []string  `json:"months"`
 }
 
 // CreateAsset inserts a new fixed asset into the asset register.
@@ -247,12 +279,13 @@ func ListAssets(ctx context.Context, q ledger.Querier, fyYear int, fyStart, fyEn
 		        acc.code, acc.name_fi, acc.name_en, dacc.code,
 		        COALESCE((SELECT SUM(ad.amount_cents) FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year < ?), 0),
 		        COALESCE((SELECT ad.amount_cents FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year = ?), 0),
-		        EXISTS (SELECT 1 FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year = ?)
+		        EXISTS (SELECT 1 FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year = ?),
+		        (SELECT ad.journal_entry_id FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year = ?)
 		 FROM assets a
 		 JOIN accounts acc ON acc.id = a.account_id
 		 JOIN accounts dacc ON dacc.id = a.depreciation_account_id
 		 ORDER BY a.acquired_date ASC, a.id ASC`,
-		fyYear, fyYear, fyYear,
+		fyYear, fyYear, fyYear, fyYear,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list assets: %w", err)
@@ -267,7 +300,7 @@ func ListAssets(ctx context.Context, q ledger.Querier, fyYear int, fyStart, fyEn
 			&av.ID, &av.Name, &av.AcquiredDate, &av.CostCents, &av.UsefulLifeYears, &av.SalvageCents,
 			&av.AccountID, &av.DepreciationAccountID, &av.DisposedDate, &av.CreatedAt,
 			&av.AccountCode, &av.AccountFI, &av.AccountEN, &av.DepAccountCode,
-			&av.PriorDepCents, &av.YearDepCents, &depDone,
+			&av.PriorDepCents, &av.YearDepCents, &depDone, &av.YearDepEntryID,
 		); scanErr != nil {
 			return nil, fmt.Errorf("scan asset: %w", scanErr)
 		}
@@ -380,12 +413,8 @@ func PostYearEndDepreciation(ctx context.Context, db *sql.DB, fyYear int, userID
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	locked, err := IsYearLocked(ctx, tx, fyYear)
-	if err != nil {
-		return 0, err
-	}
-	if locked {
-		return 0, fmt.Errorf("%w: year %d", ledger.ErrPeriodLocked, fyYear)
+	if ensureYearNotSealedErr := ensureYearNotSealed(ctx, tx, fyYear); ensureYearNotSealedErr != nil {
+		return 0, ensureYearNotSealedErr
 	}
 
 	comp, err := invoicing.LoadCompanyProfile(ctx, tx)
@@ -414,7 +443,7 @@ func PostYearEndDepreciation(ctx context.Context, db *sql.DB, fyYear int, userID
 		entryID, postErr := ledger.PostEntry(ctx, tx, ledger.EntryInput{
 			Date:        fyEndStr,
 			Description: fmt.Sprintf("Depreciation %d — %s", fyYear, a.Name),
-			SourceType:  "depreciation",
+			SourceType:  ledger.SourceDepreciation,
 			SourceID:    &srcID,
 			CreatedBy:   userID,
 			Lines: []ledger.PostingInput{
@@ -446,57 +475,49 @@ func PostYearEndDepreciation(ctx context.Context, db *sql.DB, fyYear int, userID
 	return postedCount, nil
 }
 
-// PostYearEndClosing posts the year-end closing entry for fyYear:
-//  1. Transfers any prior-year balance in 2090 (Tilikauden voitto) to 2080 (Edellisten tilikausien voitto).
-//  2. Zeroes all P&L accounts (4xxx-9xxx / income & expense) for the FY into 2090.
+// sealedLockError reports the year seal that refuses a year-end action.
+func sealedLockError(fyYear int, date string) error {
+	period := date
+	if len(date) >= 7 {
+		period = date[:7]
+	}
+	return &ledger.LockError{Date: date, Period: period, Reasons: []ledger.ActiveLock{
+		{Period: period, Reason: ledger.LockYearClose, Ref: fmt.Sprint(fyYear)},
+	}}
+}
+
+// ensureYearNotSealed returns a year_close LockError when fyYear is sealed.
+func ensureYearNotSealed(ctx context.Context, q ledger.Querier, fyYear int) error {
+	var end string
+	err := q.QueryRowContext(ctx,
+		`SELECT end_date FROM fiscal_year_seals WHERE year = ? AND reopened_at IS NULL`, fyYear).Scan(&end)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check year seal %d: %w", fyYear, err)
+	}
+	return sealedLockError(fyYear, end)
+}
+
+// closingLines computes the closing entry for [fyStartStr, fyEndStr]:
+//  1. any 2090 balance up to the year end moves to 2080 retained earnings;
+//  2. every income and expense account is zeroed into 2090.
 //
-// Protected by year_closings(year) so it can only run once per financial year.
-func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int64) (int64, error) {
-	tx, err := db.BeginTx(ctx, nil)
+// Fewer than two lines means the year has nothing to close.
+func closingLines(ctx context.Context, q ledger.Querier, fyYear int, fyStartStr, fyEndStr string) ([]ledger.PostingInput, error) {
+	acc2080, err := ledger.GetAccountByCode(ctx, q, "2080")
 	if err != nil {
-		return 0, fmt.Errorf("begin year closing: %w", err)
+		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	var existingID int64
-	err = tx.QueryRowContext(ctx, `SELECT journal_entry_id FROM year_closings WHERE year = ?`, fyYear).Scan(&existingID)
-	if err == nil {
-		return 0, ErrAlreadyClosed
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, fmt.Errorf("check year_closings %d: %w", fyYear, err)
-	}
-
-	locked, err := IsYearLocked(ctx, tx, fyYear)
+	acc2090, err := ledger.GetAccountByCode(ctx, q, ledger.CurrentYearResultAccount)
 	if err != nil {
-		return 0, err
-	}
-	if locked {
-		return 0, fmt.Errorf("%w: year %d", ledger.ErrPeriodLocked, fyYear)
-	}
-
-	comp, err := invoicing.LoadCompanyProfile(ctx, tx)
-	if err != nil {
-		return 0, err
-	}
-	fyStart, fyEnd := tax.FinancialYearBounds(fyYear, comp.FYStartMonth)
-	fyStartStr := fyStart.Format("2006-01-02")
-	fyEndStr := fyEnd.Format("2006-01-02")
-
-	acc2080, err := ledger.GetAccountByCode(ctx, tx, "2080")
-	if err != nil {
-		return 0, err
-	}
-	acc2090, err := ledger.GetAccountByCode(ctx, tx, "2090")
-	if err != nil {
-		return 0, err
+		return nil, err
 	}
 
 	var lines []ledger.PostingInput
-
-	// 1. Move prior-year 2090 balance to 2080 retained earnings.
 	var prior2090 int64
-	if scanErr := tx.QueryRowContext(
+	if scanErr := q.QueryRowContext(
 		ctx,
 		`SELECT COALESCE(SUM(p.credit_cents - p.debit_cents), 0)
 		 FROM postings p
@@ -504,7 +525,7 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 		 WHERE p.account_id = ? AND j.date <= ?`,
 		acc2090.ID, fyEndStr,
 	).Scan(&prior2090); scanErr != nil {
-		return 0, fmt.Errorf("query prior 2090 balance: %w", scanErr)
+		return nil, fmt.Errorf("query prior 2090 balance: %w", scanErr)
 	}
 	if prior2090 > 0 {
 		lines = append(lines,
@@ -519,8 +540,7 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 		)
 	}
 
-	// 2. Zero all P&L accounts (4xxx-9xxx) in [fyStartStr, fyEndStr] into 2090.
-	rows, err := tx.QueryContext(
+	rows, err := q.QueryContext(
 		ctx,
 		`SELECT a.id, a.code,
 		        COALESCE(SUM(p.debit_cents), 0) AS debit_cents,
@@ -536,7 +556,7 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 		fyStartStr, fyEndStr,
 	)
 	if err != nil {
-		return 0, fmt.Errorf("query P&L balances for closing: %w", err)
+		return nil, fmt.Errorf("query P&L balances for closing: %w", err)
 	}
 	defer rows.Close()
 
@@ -545,7 +565,7 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 		var accID, debit, credit int64
 		var code string
 		if scanErr := rows.Scan(&accID, &code, &debit, &credit); scanErr != nil {
-			return 0, fmt.Errorf("scan P&L closing row: %w", scanErr)
+			return nil, fmt.Errorf("scan P&L closing row: %w", scanErr)
 		}
 		if credit > debit {
 			diff := credit - debit
@@ -566,7 +586,7 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 		}
 	}
 	if rowErr := rows.Err(); rowErr != nil {
-		return 0, fmt.Errorf("iterate P&L closing rows: %w", rowErr)
+		return nil, fmt.Errorf("iterate P&L closing rows: %w", rowErr)
 	}
 
 	if currentProfit > 0 {
@@ -582,7 +602,83 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 			Description: fmt.Sprintf("Loss for FY %d", fyYear),
 		})
 	}
+	return lines, nil
+}
 
+// pnlOpen reports whether any income or expense account still has a balance in
+// [start, end]; after a valid closing every one of them nets to zero.
+func pnlOpen(ctx context.Context, q ledger.Querier, start, end string) (bool, error) {
+	var open bool
+	err := q.QueryRowContext(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM postings p
+			JOIN accounts a ON a.id = p.account_id
+			JOIN journal_entries j ON j.id = p.entry_id
+			WHERE a.type IN ('income', 'expense') AND j.date >= ? AND j.date <= ?
+			GROUP BY a.id HAVING SUM(p.debit_cents) != SUM(p.credit_cents))`,
+		start, end).Scan(&open)
+	if err != nil {
+		return false, fmt.Errorf("check P&L balances: %w", err)
+	}
+	return open, nil
+}
+
+// currentClosing returns the posted closing entry of fyYear, if any.
+func currentClosing(ctx context.Context, q ledger.Querier, fyYear int) (int64, bool, error) {
+	var id int64
+	err := q.QueryRowContext(ctx, `SELECT journal_entry_id FROM year_closings WHERE year = ?`, fyYear).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("check year_closings %d: %w", fyYear, err)
+	}
+	return id, true, nil
+}
+
+// PostYearEndClosing posts the year-end closing entry for fyYear (see
+// closingLines). It is idempotent: when a valid closing exists its entry ID is
+// returned unchanged. A closing is VAT-neutral, so a filed VAT return for the
+// last month does not block it; a sealed year does. Once posted, the closing
+// guard refuses result-affecting postings in the year until an administrator
+// reopens the closing (ReopenYearClosing); closing again is the explicit reclose.
+func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int64) (int64, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin year closing: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	comp, err := invoicing.LoadCompanyProfile(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	fyStart, fyEnd := tax.FinancialYearBounds(fyYear, comp.FYStartMonth)
+	fyStartStr := fyStart.Format("2006-01-02")
+	fyEndStr := fyEnd.Format("2006-01-02")
+
+	existingID, closed, err := currentClosing(ctx, tx, fyYear)
+	if err != nil {
+		return 0, err
+	}
+	if closed {
+		open, openErr := pnlOpen(ctx, tx, fyStartStr, fyEndStr)
+		if openErr != nil {
+			return 0, openErr
+		}
+		if open {
+			return 0, ErrClosingStale
+		}
+		return existingID, nil
+	}
+	if ensureYearNotSealedErr := ensureYearNotSealed(ctx, tx, fyYear); ensureYearNotSealedErr != nil {
+		return 0, ensureYearNotSealedErr
+	}
+
+	lines, err := closingLines(ctx, tx, fyYear, fyStartStr, fyEndStr)
+	if err != nil {
+		return 0, err
+	}
 	if len(lines) < 2 {
 		return 0, ErrNothingToClose
 	}
@@ -591,7 +687,7 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 	entryID, err := ledger.PostEntry(ctx, tx, ledger.EntryInput{
 		Date:        fyEndStr,
 		Description: fmt.Sprintf("Year-end closing entry %d", fyYear),
-		SourceType:  "year_closing",
+		SourceType:  ledger.SourceYearClosing,
 		SourceID:    &fyYear64,
 		CreatedBy:   userID,
 		Lines:       lines,
@@ -603,8 +699,8 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(
 		ctx,
-		`INSERT INTO year_closings (year, journal_entry_id, closed_at, closed_by) VALUES (?, ?, ?, ?)`,
-		fyYear, entryID, now, userID,
+		`INSERT INTO year_closings (year, journal_entry_id, closed_at, closed_by, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?)`,
+		fyYear, entryID, now, userID, fyStartStr, fyEndStr,
 	); err != nil {
 		return 0, fmt.Errorf("insert year_closings: %w", err)
 	}
@@ -617,47 +713,154 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 	return entryID, nil
 }
 
-// LockYear locks all 12 calendar months of financial year fyYear, records a year_locks row,
-// and marks all journal entries within the FY as locked=1.
-func LockYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64) error {
+// ReopenYearClosing is the controlled reopen of a posted closing: an
+// administrator with a written reason reverses the closing entry on its own
+// date, which lifts the closing guard so P&L corrections can be booked before
+// closing again. A sealed year must be reopened first, and a later closed
+// year (whose 2090 transfer depends on this result) blocks it.
+func ReopenYearClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int64, reason string) (int64, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return 0, ledger.ErrReasonRequired
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin reopen closing: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if requireAdminErr := ledger.RequireAdmin(ctx, tx, userID); requireAdminErr != nil {
+		return 0, requireAdminErr
+	}
+	if ensureYearNotSealedErr := ensureYearNotSealed(ctx, tx, fyYear); ensureYearNotSealedErr != nil {
+		return 0, ensureYearNotSealedErr
+	}
+	closingID, closed, err := currentClosing(ctx, tx, fyYear)
+	if err != nil {
+		return 0, err
+	}
+	if !closed {
+		return 0, ErrNotClosed
+	}
+	var later bool
+	if scanErr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM year_closings WHERE year > ?)`, fyYear).Scan(&later); scanErr != nil {
+		return 0, fmt.Errorf("check later closings: %w", scanErr)
+	}
+	if later {
+		return 0, ErrLaterYearClosed
+	}
+	var date string
+	if scanErr := tx.QueryRowContext(ctx, `SELECT date FROM journal_entries WHERE id = ?`, closingID).Scan(&date); scanErr != nil {
+		return 0, fmt.Errorf("load closing entry: %w", scanErr)
+	}
+	if _, execErr := tx.ExecContext(ctx, `DELETE FROM year_closings WHERE year = ?`, fyYear); execErr != nil {
+		return 0, fmt.Errorf("remove year closing %d: %w", fyYear, execErr)
+	}
+	revID, err := tax.ReverseManagedEntry(ctx, tx, closingID, date, userID, reason, ledger.SourceYearClosing)
+	if err != nil {
+		return 0, err
+	}
+	fyYear64 := int64(fyYear)
+	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_closing_reopened", "year_closings", &fyYear64,
+		fmt.Sprintf("FY %d entry #%d reversed by #%d — %s", fyYear, closingID, revID, reason)); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit reopen closing: %w", err)
+	}
+	return revID, nil
+}
+
+// LockYear seals financial year fyYear: it records a fiscal_year_seals row,
+// adds a year_close lock reason to all 12 months (keeping any VAT filing or
+// manual reasons) and marks the year's entries locked. The year must have a
+// valid posted closing, or nothing to close and a dormant-year attestation.
+// Sealing an already sealed year is a no-op.
+func LockYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64, in SealInput) error {
+	in.Note = strings.TrimSpace(in.Note)
+	in.DormantAttestation = strings.TrimSpace(in.DormantAttestation)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin lock year: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	sealed, err := IsYearLocked(ctx, tx, fyYear)
+	if err != nil {
+		return err
+	}
+	if sealed {
+		return tx.Commit()
+	}
+
 	comp, err := invoicing.LoadCompanyProfile(ctx, tx)
 	if err != nil {
 		return err
 	}
 	fyStart, fyEnd := tax.FinancialYearBounds(fyYear, comp.FYStartMonth)
+	fyStartStr := fyStart.Format("2006-01-02")
+	fyEndStr := fyEnd.Format("2006-01-02")
 
-	for i := 0; i < 12; i++ {
-		period := fyStart.AddDate(0, i, 0).Format("2006-01")
-		if lockErr := ledger.LockPeriod(ctx, tx, period, "yearend", userID); lockErr != nil {
-			return lockErr
+	closingID, closed, err := currentClosing(ctx, tx, fyYear)
+	if err != nil {
+		return err
+	}
+	var closingRef *int64
+	detail := fmt.Sprintf("FY %d sealed", fyYear)
+	if closed {
+		open, openErr := pnlOpen(ctx, tx, fyStartStr, fyEndStr)
+		if openErr != nil {
+			return openErr
 		}
+		if open {
+			return ErrClosingStale
+		}
+		closingRef = &closingID
+		in.DormantAttestation = ""
+		detail += fmt.Sprintf(" (closing entry %d)", closingID)
+	} else {
+		lines, linesErr := closingLines(ctx, tx, fyYear, fyStartStr, fyEndStr)
+		if linesErr != nil {
+			return linesErr
+		}
+		if len(lines) >= 2 {
+			return ErrClosingRequired
+		}
+		if in.DormantAttestation == "" {
+			return ErrDormantAttestationRequired
+		}
+		detail += " (dormant year: " + in.DormantAttestation + ")"
+	}
+	if in.Note != "" {
+		detail += " — " + in.Note
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := tx.ExecContext(
-		ctx,
-		`INSERT OR IGNORE INTO year_locks (year, locked_at, locked_by) VALUES (?, ?, ?)`,
-		fyYear, now, userID,
-	); err != nil {
-		return fmt.Errorf("insert year_locks: %w", err)
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO fiscal_year_seals (year, start_date, end_date, closing_entry_id, dormant_attestation, note, sealed_at, sealed_by)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		fyYear, fyStartStr, fyEndStr, closingRef, in.DormantAttestation, in.Note, now, userID)
+	if err != nil {
+		return fmt.Errorf("insert fiscal_year_seals: %w", err)
+	}
+	sealID, _ := res.LastInsertId()
+
+	ref := fmt.Sprint(fyYear)
+	for i := 0; i < 12; i++ {
+		period := fyStart.AddDate(0, i, 0).Format("2006-01")
+		if lockErr := ledger.LockPeriod(ctx, tx, period, ledger.LockYearClose, ref, in.Note, userID); lockErr != nil {
+			return lockErr
+		}
 	}
 
 	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE journal_entries SET locked = 1 WHERE date >= ? AND date <= ?`,
-		fyStart.Format("2006-01-02"), fyEnd.Format("2006-01-02"),
+		fyStartStr, fyEndStr,
 	); err != nil {
 		return fmt.Errorf("lock journal entries for FY %d: %w", fyYear, err)
 	}
 
-	fyYear64 := int64(fyYear)
-	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_locked", "year_locks", &fyYear64, fmt.Sprintf("FY %d locked", fyYear)); err != nil {
+	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_locked", "fiscal_year_seals", &sealID, detail); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -666,17 +869,127 @@ func LockYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64) error 
 	return nil
 }
 
-// IsYearLocked reports whether year_locks contains fyYear.
-func IsYearLocked(ctx context.Context, q ledger.Querier, fyYear int) (bool, error) {
-	var exists int
-	err := q.QueryRowContext(ctx, `SELECT 1 FROM year_locks WHERE year = ? LIMIT 1`, fyYear).Scan(&exists)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		return false, fmt.Errorf("check year_locks %d: %w", fyYear, err)
+// ReopenYear is the controlled reopen of a sealed financial year: an
+// administrator with a written reason releases only the year_close reasons.
+// VAT filing and manual locks on the same months stay, and the posted closing
+// keeps guarding the result until ReopenYearClosing.
+func ReopenYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return ledger.ErrReasonRequired
 	}
-	return true, nil
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin reopen year: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if requireAdminErr := ledger.RequireAdmin(ctx, tx, userID); requireAdminErr != nil {
+		return requireAdminErr
+	}
+	var sealID int64
+	var start, end string
+	err = tx.QueryRowContext(ctx,
+		`SELECT id, start_date, end_date FROM fiscal_year_seals WHERE year = ? AND reopened_at IS NULL`, fyYear).
+		Scan(&sealID, &start, &end)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrYearNotSealed
+	}
+	if err != nil {
+		return fmt.Errorf("load year seal %d: %w", fyYear, err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE fiscal_year_seals SET reopened_at = ?, reopened_by = ?, reopen_reason = ? WHERE id = ?`,
+		now, userID, reason, sealID); err != nil {
+		return fmt.Errorf("reopen year seal %d: %w", fyYear, err)
+	}
+	if _, err := ledger.ReleaseLocks(ctx, tx, ledger.LockYearClose, fmt.Sprint(fyYear), userID, reason); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE journal_entries SET locked = 0 WHERE date >= ? AND date <= ?`, start, end); err != nil {
+		return fmt.Errorf("unlock journal entries for FY %d: %w", fyYear, err)
+	}
+	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_reopened", "fiscal_year_seals", &sealID,
+		fmt.Sprintf("FY %d — %s", fyYear, reason)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit reopen year: %w", err)
+	}
+	return nil
+}
+
+// ReverseDepreciation is the source-aware correction for a depreciation entry:
+// it reverses the entry on its own date and removes the asset_depreciations row
+// so the year can be depreciated again. The closing guard and seal apply.
+func ReverseDepreciation(ctx context.Context, db *sql.DB, entryID int64, userID *int64, reason string) (int64, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return 0, ledger.ErrReasonRequired
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin reverse depreciation: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var assetID int64
+	var fyYear int
+	var date string
+	err = tx.QueryRowContext(ctx,
+		`SELECT ad.asset_id, ad.fy_year, j.date FROM asset_depreciations ad
+		 JOIN journal_entries j ON j.id = ad.journal_entry_id WHERE ad.journal_entry_id = ?`, entryID).
+		Scan(&assetID, &fyYear, &date)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrDepreciationNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("load depreciation: %w", err)
+	}
+	revID, err := tax.ReverseManagedEntry(ctx, tx, entryID, date, userID, reason, ledger.SourceDepreciation)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM asset_depreciations WHERE asset_id = ? AND fy_year = ?`, assetID, fyYear); err != nil {
+		return 0, fmt.Errorf("remove asset depreciation: %w", err)
+	}
+	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_depreciation_reversed", "assets", &assetID,
+		fmt.Sprintf("FY %d entry %d reversed by %d — %s", fyYear, entryID, revID, reason)); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit reverse depreciation: %w", err)
+	}
+	return revID, nil
+}
+
+// IsYearLocked reports whether fyYear has an active seal.
+func IsYearLocked(ctx context.Context, q ledger.Querier, fyYear int) (bool, error) {
+	var exists bool
+	err := q.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM fiscal_year_seals WHERE year = ? AND reopened_at IS NULL)`, fyYear).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("check year seal %d: %w", fyYear, err)
+	}
+	return exists, nil
+}
+
+// GetYearSeal returns the active seal of fyYear, or nil.
+func GetYearSeal(ctx context.Context, q ledger.Querier, fyYear int) (*YearSeal, error) {
+	var seal YearSeal
+	err := q.QueryRowContext(ctx,
+		`SELECT s.sealed_at, COALESCE(u.name, ''), s.note, s.dormant_attestation, s.closing_entry_id
+		 FROM fiscal_year_seals s LEFT JOIN users u ON u.id = s.sealed_by
+		 WHERE s.year = ? AND s.reopened_at IS NULL`, fyYear).
+		Scan(&seal.SealedAt, &seal.SealedBy, &seal.Note, &seal.DormantAttestation, &seal.ClosingEntryID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load year seal %d: %w", fyYear, err)
+	}
+	return &seal, nil
 }
 
 // GetYearEndNotes returns stored PMA notes for fyYear, or defaults if not yet saved.
@@ -835,10 +1148,22 @@ func GetYearEndStatus(ctx context.Context, q ledger.Querier, fyYear int) (YearEn
 		}
 	}
 
-	var closingJEID int64
-	if scanErr := q.QueryRowContext(ctx, `SELECT journal_entry_id FROM year_closings WHERE year = ?`, fyYear).Scan(&closingJEID); scanErr == nil {
+	closingJEID, closed, err := currentClosing(ctx, q, fyYear)
+	if err != nil {
+		return YearEndStatus{}, err
+	}
+	if closed {
 		st.ClosingDone = true
 		st.ClosingEntryID = &closingJEID
+		if st.ClosingStale, err = pnlOpen(ctx, q, fyStartStr, fyEndStr); err != nil {
+			return YearEndStatus{}, err
+		}
+	} else {
+		lines, linesErr := closingLines(ctx, q, fyYear, fyStartStr, fyEndStr)
+		if linesErr != nil {
+			return YearEndStatus{}, linesErr
+		}
+		st.NothingToClose = len(lines) < 2
 	}
 
 	var notesExists int
@@ -846,10 +1171,11 @@ func GetYearEndStatus(ctx context.Context, q ledger.Querier, fyYear int) (YearEn
 		st.NotesSaved = true
 	}
 
-	st.YearLocked, err = IsYearLocked(ctx, q, fyYear)
+	st.Seal, err = GetYearSeal(ctx, q, fyYear)
 	if err != nil {
 		return YearEndStatus{}, err
 	}
+	st.YearLocked = st.Seal != nil
 	return st, nil
 }
 

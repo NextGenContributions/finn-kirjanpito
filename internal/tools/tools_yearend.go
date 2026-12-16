@@ -26,7 +26,7 @@ func (r *Registry) registerYearEnd() {
 		{Name: "yearend_asset_delete", Description: "Delete a fixed asset", Mode: ModeDestructive, DirtyKeys: []string{"yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["asset_id"],"properties":{"asset_id":{"type":"integer","minimum":1}}}`), Handler: yearendAssetDelete},
 		{Name: "yearend_post_depreciation", Description: "Post year-end depreciation", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "journal", "reports", "dashboard"}, InputSchema: json.RawMessage(yearSchema), Handler: yearendWrite("depreciation")},
 		{Name: "yearend_post_closing", Description: "Post year-end closing", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "journal", "reports", "dashboard"}, InputSchema: json.RawMessage(yearSchema), Handler: yearendWrite("closing")},
-		{Name: "yearend_lock_year", Description: "Lock financial year", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "settings", "dashboard"}, InputSchema: json.RawMessage(yearSchema), Handler: yearendWrite("lock")},
+		{Name: "yearend_lock_year", Description: "Seal a financial year after its closing entry is posted (or, for a year with nothing to close, with a dormant_attestation)", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "settings", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["year"],"properties":{"year":{"type":"integer","minimum":1990,"maximum":2200},"note":{"type":"string","maxLength":500},"dormant_attestation":{"type":"string","maxLength":1000}}}`), Handler: yearendWrite("lock")},
 		{Name: "yearend_notes_save", Description: "Save year-end notes", Mode: ModeWrite, DirtyKeys: []string{"yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["year"],"properties":{"year":{"type":"integer","minimum":1990,"maximum":2200},"accounting_principles":{"type":"string"},"commitments":{"type":"string"},"related_party_notes":{"type":"string"},"auditor_note":{"type":"string"},"employee_avg":{"type":"integer","minimum":0}}}`), Handler: yearendNotesSave},
 	}
 	for _, tool := range tools {
@@ -170,7 +170,9 @@ func yearendAssetDelete(ctx context.Context, cc CallContext, raw json.RawMessage
 func yearendWrite(kind string) func(context.Context, CallContext, json.RawMessage) ToolResult {
 	return func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
 		var a struct {
-			Year int `json:"year"`
+			Year               int    `json:"year"`
+			Note               string `json:"note"`
+			DormantAttestation string `json:"dormant_attestation"`
 		}
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return toolError("invalid_arguments", err.Error())
@@ -195,7 +197,7 @@ func yearendWrite(kind string) func(context.Context, CallContext, json.RawMessag
 			if err != nil {
 				return domainError(err)
 			}
-			if err = reports.LockYear(ctx, cc.DB, a.Year, &cc.User.ID); err != nil {
+			if err = reports.LockYear(ctx, cc.DB, a.Year, &cc.User.ID, reports.SealInput{Note: a.Note, DormantAttestation: a.DormantAttestation}); err != nil {
 				return domainError(err)
 			}
 			data["locked_months"] = status.Months

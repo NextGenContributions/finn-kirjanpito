@@ -20,6 +20,7 @@ func bankTools() []Tool {
 		{Name: "bank_transaction_match_invoice", Description: "Match a bank transaction to an invoice", Mode: ModeWrite, DirtyKeys: []string{"bank", "sales", "purchases", "journal", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["txn_id","kind","invoice_id"],"properties":{` + txnID + `,"kind":{"type":"string","enum":["sales_invoice","purchase_invoice"]},` + invoiceIDProperty + `}}`), Handler: bankMatch},
 		{Name: "bank_transaction_create_entry", Description: "Create a journal entry for a bank transaction", Mode: ModeWrite, DirtyKeys: []string{"bank", "journal", "accounts", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["txn_id"],"properties":{` + txnID + `,` + accountChoice + `,"description":{"type":"string"}}}`), Handler: bankCreateEntry},
 		{Name: "bank_transaction_ignore", Description: "Ignore a bank transaction", Mode: ModeWrite, DirtyKeys: []string{"bank", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["txn_id","reason"],"properties":{` + txnID + `,"reason":{"type":"string","minLength":1}}}`), Handler: bankIgnore},
+		{Name: "payment_undo", Description: "Undo a sales/purchase payment or bank entry: reverses the journal entry, reopens the invoice and returns the bank row to the unmatched queue", Mode: ModeDestructive, DirtyKeys: []string{"bank", "sales", "purchases", "journal", "accounts", "reports", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["entry_id","reason"],"properties":{` + entryID + `,"date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"reason":{"type":"string","minLength":1,"maxLength":500}}}`), Handler: paymentUndo},
 	}
 }
 
@@ -193,4 +194,27 @@ func bankIgnore(ctx context.Context, cc CallContext, raw json.RawMessage) ToolRe
 		return domainError(err)
 	}
 	return ToolResult{Data: map[string]any{"txn_id": a.ID, "status": "ignored"}, Summary: "Ignored bank transaction"}
+}
+
+func paymentUndo(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a struct {
+		ID     int64  `json:"entry_id"`
+		Date   string `json:"date"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	date := a.Date
+	if date == "" {
+		if err := cc.DB.QueryRowContext(ctx, `SELECT date FROM journal_entries WHERE id = ?`, a.ID).Scan(&date); err != nil {
+			return domainError(err)
+		}
+	}
+	revID, err := bank.UndoPayment(ctx, cc.DB, a.ID, date, &cc.User.ID, a.Reason)
+	if err != nil {
+		return domainError(err)
+	}
+	link := fmt.Sprintf("/journal/%d", revID)
+	return ToolResult{Data: map[string]any{"entry_id": a.ID, "reversal_entry_id": revID, "date": date, "link": link}, Summary: "Undid payment", Link: link}
 }

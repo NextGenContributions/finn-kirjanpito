@@ -108,6 +108,17 @@ type EntryDetail struct {
 	Postings     []PostingDetail
 	TotalCents   int64
 	PeriodLocked bool
+	// Locks lists the reasons that currently lock the entry's month.
+	Locks []ActiveLock
+	// OwnerSource is the source type that governs corrections (following reversal links).
+	OwnerSource   string
+	OwnerSourceID *int64
+	// Workflow is the managed correction workflow, or "" for the generic reversal.
+	Workflow string
+	// Reversible reports whether the generic reversal is available today.
+	Reversible bool
+	// ReverseBlock is the lock that refuses a generic reversal, if any.
+	ReverseBlock *LockError
 }
 
 // EntryFilter narrows journal entry list queries.
@@ -167,27 +178,39 @@ func CreateEntry(ctx context.Context, db *sql.DB, input EntryInput) (int64, erro
 }
 
 // PostEntry validates and inserts a balanced journal entry inside an active transaction.
+// The shared lock check runs after the lines are known, so that a VAT-neutral
+// adjustment can pass a filed VAT period before the financial year is sealed.
 func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error) {
 	desc := strings.TrimSpace(input.Description)
 	if desc == "" {
 		return 0, ErrInvalidDescription
 	}
-	period, err := EnsureDateUnlocked(ctx, tx, strings.TrimSpace(input.Date))
-	if err != nil {
-		return 0, err
+	date := strings.TrimSpace(input.Date)
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return 0, ErrInvalidDate
 	}
 	if len(input.Lines) < 2 {
 		return 0, ErrTooFewLines
 	}
-	// A different tax point must not bypass a filed period's lock.
-	checkedDates := map[string]bool{input.Date: true}
-	for _, ev := range input.TaxEvents {
-		if !checkedDates[ev.TaxDate] {
-			if _, lockErr := EnsureDateUnlocked(ctx, tx, ev.TaxDate); lockErr != nil {
-				return 0, lockErr
-			}
-			checkedDates[ev.TaxDate] = true
+	sourceType := strings.TrimSpace(input.SourceType)
+	if sourceType == "" {
+		sourceType = SourceManual
+	}
+	impact := Impact{VAT: isInvoiceSource(sourceType) || len(input.TaxEvents) > 0}
+	if input.Reverses != nil {
+		orig, err := getEntryRow(ctx, tx, *input.Reverses)
+		if err != nil {
+			return 0, err
 		}
+		owner, err := entryOwner(ctx, tx, orig)
+		if err != nil {
+			return 0, err
+		}
+		origImpact, err := entryImpact(ctx, tx, orig.ID, owner.SourceType)
+		if err != nil {
+			return 0, err
+		}
+		impact.VAT = impact.VAT || origImpact.VAT
 	}
 
 	var sumDebit, sumCredit int64
@@ -209,6 +232,8 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 				return 0, vatErr
 			}
 		}
+		impact.VAT = impact.VAT || acc.IsVATAccount || line.VAT != nil
+		impact.Result = impact.Result || acc.Type == "income" || acc.Type == "expense" || acc.Code == CurrentYearResultAccount
 		accounts[i] = acc
 		if line.DebitCents > math.MaxInt64-sumDebit || line.CreditCents > math.MaxInt64-sumCredit {
 			return 0, ErrAmountOverflow
@@ -220,15 +245,26 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 		return 0, ErrUnbalanced
 	}
 
+	period, waived, err := checkPostingDate(ctx, tx, date, impact)
+	if err != nil {
+		return 0, err
+	}
+	// A different tax point must not bypass a filed period's lock.
+	checkedDates := map[string]bool{date: true}
+	for _, ev := range input.TaxEvents {
+		if !checkedDates[ev.TaxDate] {
+			if _, lockErr := CheckPostingDate(ctx, tx, ev.TaxDate, Impact{VAT: true}); lockErr != nil {
+				return 0, lockErr
+			}
+			checkedDates[ev.TaxDate] = true
+		}
+	}
+
 	num, err := nextSequence(ctx, tx, "journal_number", "SELECT COALESCE(MAX(number), 0) FROM journal_entries")
 	if err != nil {
 		return 0, fmt.Errorf("allocate journal number: %w", err)
 	}
 
-	sourceType := strings.TrimSpace(input.SourceType)
-	if sourceType == "" {
-		sourceType = "manual"
-	}
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	res, err := tx.ExecContext(
@@ -237,7 +273,7 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 			number, date, period, description, memo, source_type, source_id,
 			created_by, created_at, reversed_by, reverses, locked
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0)`,
-		num, strings.TrimSpace(input.Date), period, desc, strings.TrimSpace(input.Memo),
+		num, date, period, desc, strings.TrimSpace(input.Memo),
 		sourceType, input.SourceID, input.CreatedBy, now, input.Reverses,
 	)
 	if err != nil {
@@ -265,7 +301,7 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 		if err != nil {
 			return 0, fmt.Errorf("posting last insert id: %w", err)
 		}
-		if err := writeVATClassification(ctx, tx, entryID, strings.TrimSpace(input.Date), postingID, accounts[i], line.DebitCents, line.CreditCents, *line.VAT, input.CreatedBy); err != nil {
+		if err := writeVATClassification(ctx, tx, entryID, date, postingID, accounts[i], line.DebitCents, line.CreditCents, *line.VAT, input.CreatedBy); err != nil {
 			return 0, err
 		}
 	}
@@ -279,9 +315,19 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 	if input.Reverses != nil {
 		auditAction = "entry_reversed"
 	}
-	detail := fmt.Sprintf("#%d %s (%s)", num, desc, input.Date)
+	detail := fmt.Sprintf("#%d %s (%s)", num, desc, date)
 	if err := WriteAudit(ctx, tx, input.CreatedBy, auditAction, "journal_entries", &entryID, detail); err != nil {
 		return 0, err
+	}
+	if len(waived) > 0 {
+		refs := make([]string, len(waived))
+		for i, l := range waived {
+			refs[i] = l.String()
+		}
+		adj := fmt.Sprintf("#%d %s (%s) — VAT-neutral adjustment in %s", num, desc, date, strings.Join(refs, ", "))
+		if err := WriteAudit(ctx, tx, input.CreatedBy, "vat_neutral_adjustment", "journal_entries", &entryID, adj); err != nil {
+			return 0, err
+		}
 	}
 	return entryID, nil
 }
@@ -304,9 +350,25 @@ func ReverseEntryDB(ctx context.Context, db *sql.DB, entryID int64, reverseDate 
 	return revID, nil
 }
 
-// ReverseEntry creates a mirror entry swapping debit and credit for entryID, marks original.reversed_by,
-// and writes an audit log entry. Both original period and reverseDate period must be unlocked.
+// ReverseEntry is the generic reversal: it creates a mirror entry swapping
+// debit and credit for entryID, marks original.reversed_by and audits it. It
+// refuses entries owned by a source workflow (invoices, payments, bank entries,
+// depreciation, closings, VAT transfers) so that their status rows stay
+// consistent. The original date and reverseDate must both pass the lock check.
 func ReverseEntry(ctx context.Context, tx *sql.Tx, entryID int64, reverseDate string, userID *int64, reason string) (int64, error) {
+	return reverseEntry(ctx, tx, entryID, reverseDate, userID, reason, "")
+}
+
+// ReverseManagedEntry reverses an entry for the workflow that owns sourceType.
+// Only that workflow calls it, after updating its own status rows in tx.
+func ReverseManagedEntry(ctx context.Context, tx *sql.Tx, entryID int64, reverseDate string, userID *int64, reason, sourceType string) (int64, error) {
+	if ManagedWorkflow(sourceType) == "" {
+		return 0, fmt.Errorf("source %q has no managed reversal", sourceType)
+	}
+	return reverseEntry(ctx, tx, entryID, reverseDate, userID, reason, sourceType)
+}
+
+func reverseEntry(ctx context.Context, tx *sql.Tx, entryID int64, reverseDate string, userID *int64, reason, managedSource string) (int64, error) {
 	orig, err := getEntryRow(ctx, tx, entryID)
 	if err != nil {
 		return 0, err
@@ -314,14 +376,27 @@ func ReverseEntry(ctx context.Context, tx *sql.Tx, entryID int64, reverseDate st
 	if orig.ReversedBy != nil {
 		return 0, ErrAlreadyReversed
 	}
-	if _, lockErr := EnsureDateUnlocked(ctx, tx, orig.Date); lockErr != nil {
+	owner, err := entryOwner(ctx, tx, orig)
+	if err != nil {
+		return 0, err
+	}
+	switch workflow := ManagedWorkflow(owner.SourceType); {
+	case managedSource == "" && workflow != "":
+		return 0, &ManagedSourceError{EntryID: orig.ID, Number: orig.Number, SourceType: owner.SourceType, SourceID: owner.SourceID, Workflow: workflow}
+	case managedSource != "" && owner.SourceType != managedSource:
+		return 0, fmt.Errorf("entry #%d is not a %s entry", orig.Number, managedSource)
+	}
+	impact, err := entryImpact(ctx, tx, entryID, owner.SourceType)
+	if err != nil {
+		return 0, err
+	}
+	// The original's lock reasons still apply; its closing does not, because
+	// the reversal is booked on reverseDate.
+	if _, lockErr := CheckPostingDate(ctx, tx, orig.Date, Impact{VAT: impact.VAT}); lockErr != nil {
 		return 0, lockErr
 	}
 	if reverseDate == "" {
 		reverseDate = orig.Date
-	}
-	if _, lockErr := EnsureDateUnlocked(ctx, tx, reverseDate); lockErr != nil {
-		return 0, lockErr
 	}
 
 	postings, err := listPostingsForEntry(ctx, tx, entryID)
@@ -351,7 +426,7 @@ func ReverseEntry(ctx context.Context, tx *sql.Tx, entryID int64, reverseDate st
 		Date:        reverseDate,
 		Description: desc,
 		Memo:        fmt.Sprintf("Reverses entry #%d", orig.Number),
-		SourceType:  "reversal",
+		SourceType:  SourceReversal,
 		SourceID:    &entryID,
 		CreatedBy:   userID,
 		Reverses:    &entryID,
@@ -399,16 +474,38 @@ func GetEntry(ctx context.Context, q Querier, id int64) (EntryDetail, error) {
 	for _, p := range postings {
 		total += p.DebitCents
 	}
-	locked, err := IsPeriodLocked(ctx, q, e.Period)
+	locks, err := ActiveLocks(ctx, q, e.Period)
 	if err != nil {
 		return EntryDetail{}, err
 	}
-	return EntryDetail{
-		Entry:        e,
-		Postings:     postings,
-		TotalCents:   total,
-		PeriodLocked: locked,
-	}, nil
+	owner, err := entryOwner(ctx, q, e)
+	if err != nil {
+		return EntryDetail{}, err
+	}
+	d := EntryDetail{
+		Entry:         e,
+		Postings:      postings,
+		TotalCents:    total,
+		PeriodLocked:  len(locks) > 0,
+		Locks:         locks,
+		OwnerSource:   owner.SourceType,
+		OwnerSourceID: owner.SourceID,
+		Workflow:      ManagedWorkflow(owner.SourceType),
+	}
+	if e.ReversedBy == nil && d.Workflow == "" {
+		impact, impactErr := entryImpact(ctx, q, e.ID, owner.SourceType)
+		if impactErr != nil {
+			return EntryDetail{}, impactErr
+		}
+		_, lockErr := CheckPostingDate(ctx, q, e.Date, Impact{VAT: impact.VAT})
+		if le, ok := AsLockError(lockErr); ok {
+			d.ReverseBlock = le
+		} else if lockErr != nil {
+			return EntryDetail{}, lockErr
+		}
+		d.Reversible = lockErr == nil
+	}
+	return d, nil
 }
 
 // ListEntries returns journal entries ordered newest-first matching filter.

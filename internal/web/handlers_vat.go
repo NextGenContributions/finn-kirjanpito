@@ -22,6 +22,7 @@ type vatListView struct {
 type vatDetailView struct {
 	baseView
 	Summary vat.ReturnSummary
+	IsAdmin bool
 }
 
 func (s *Server) handleVATList(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +62,10 @@ func (s *Server) handleVATList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVATDetail(w http.ResponseWriter, r *http.Request) {
+	s.renderVATDetail(w, r, http.StatusOK, "")
+}
+
+func (s *Server) renderVATDetail(w http.ResponseWriter, r *http.Request, status int, errKey string) {
 	lang := i18n.DetectLang(r)
 	period, err := vat.ParsePeriod(r.Context(), s.db, r.PathValue("period"))
 	if err != nil {
@@ -75,10 +80,37 @@ func (s *Server) handleVATDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	pageContext := s.newBaseView(r, "vat.detail_title", "vat")
 	setPageContextSummary(&pageContext, fmt.Sprintf("%s, net payable %d cents, filed=%t", sum.Period, sum.NetPayableCents, sum.IsFiled))
-	s.render(w, r, http.StatusOK, "vat_detail.html", vatDetailView{
+	if errKey != "" {
+		pageContext.ErrorMsg = i18n.T(lang, errKey)
+	}
+	_, isAdmin := requireAdminUser(r)
+	s.render(w, r, status, "vat_detail.html", vatDetailView{
 		baseView: pageContext,
 		Summary:  sum,
+		IsAdmin:  isAdmin,
 	})
+}
+
+// handleVATReopen is the controlled reopen of a filed VAT return: admin only,
+// with a reason; it releases only this return's VAT filing locks.
+func (s *Server) handleVATReopen(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAdminUser(r); !ok {
+		s.renderForbidden(w, r)
+		return
+	}
+	code := r.PathValue("period")
+	if err := vat.ReopenFiledPeriod(r.Context(), s.db, code, currentUserID(r), r.FormValue("reason")); err != nil {
+		errKey := controlErrKey(err)
+		if errors.Is(err, vat.ErrNotFiled) {
+			errKey = "vat.err_not_filed"
+		} else if errKey == "" {
+			slog.Error("reopen vat period", "period", code, "error", err)
+			errKey = "err.internal"
+		}
+		s.renderVATDetail(w, r, http.StatusUnprocessableEntity, errKey)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/vat/%s", code), http.StatusSeeOther)
 }
 
 func (s *Server) handleVATFile(w http.ResponseWriter, r *http.Request) {

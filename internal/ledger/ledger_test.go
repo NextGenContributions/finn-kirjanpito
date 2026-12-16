@@ -129,7 +129,7 @@ func TestLedgerValidationReversalLocksAndTrialBalance(t *testing.T) {
 	}
 
 	// Period lock blocks posting and reversing into locked period.
-	if lockErr := LockPeriod(ctx, sqlDB, "2026-02", "vat", nil); lockErr != nil {
+	if lockErr := LockPeriod(ctx, sqlDB, "2026-02", LockManual, "", "test lock", nil); lockErr != nil {
 		t.Fatalf("LockPeriod: %v", lockErr)
 	}
 	_, err = CreateEntry(ctx, sqlDB, EntryInput{

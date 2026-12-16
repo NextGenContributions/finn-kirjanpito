@@ -187,7 +187,8 @@ func ClassifyVATPosting(ctx context.Context, tx *sql.Tx, postingID int64, v Post
 	if managed {
 		return ErrManagedVATPosting
 	}
-	if _, lockErr := EnsureDateUnlocked(ctx, tx, entry.Date); lockErr != nil {
+	// Classifying a posting changes the VAT return, never the result.
+	if _, lockErr := CheckPostingDate(ctx, tx, entry.Date, Impact{VAT: true}); lockErr != nil {
 		return lockErr
 	}
 	acc, err := GetAccountByID(ctx, tx, accountID)

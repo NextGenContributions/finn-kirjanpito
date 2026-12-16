@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/bank"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
@@ -173,7 +174,25 @@ func domainError(err error) ToolResult {
 	case errors.Is(err, ledger.ErrUnbalanced):
 		result.ErrorCode, result.ErrorHint = "unbalanced_entry", "Ensure debits equal credits and both totals are positive."
 	case errors.Is(err, ledger.ErrPeriodLocked):
-		result.ErrorCode, result.ErrorHint = "period_locked", "Post a correction in an open period or have an admin unlock the period."
+		result.ErrorCode, result.ErrorHint = lockErrorCode(err)
+	case errors.Is(err, ledger.ErrManagedSource):
+		result.ErrorCode, result.ErrorHint = "managed_source_entry", managedSourceHint(err)
+	case errors.Is(err, ledger.ErrControlledReopenRequired):
+		result.ErrorCode, result.ErrorHint = "controlled_reopen_required", "Filed VAT returns and sealed years are not unlocked generically; an admin must use the reopen action on the VAT return or year-end page, with a reason."
+	case errors.Is(err, ledger.ErrReasonRequired):
+		result.ErrorCode, result.ErrorHint = "reason_required", "Give a written reason; it is stored in the audit log."
+	case errors.Is(err, ledger.ErrAdminRequired):
+		result.ErrorCode, result.ErrorHint = "admin_required", "Only an administrator can do this, in the web app."
+	case errors.Is(err, reports.ErrClosingRequired):
+		result.ErrorCode, result.ErrorHint = "closing_required", "Post the closing entry with yearend_post_closing before sealing the year."
+	case errors.Is(err, reports.ErrClosingStale):
+		result.ErrorCode, result.ErrorHint = "closing_stale", "The year's P&L changed after closing; an admin must reopen the closing on the year-end page and close again."
+	case errors.Is(err, reports.ErrDormantAttestationRequired):
+		result.ErrorCode, result.ErrorHint = "dormant_attestation_required", "The year has nothing to close; pass dormant_attestation confirming the company had no business activity, if true."
+	case errors.Is(err, reports.ErrNothingToClose):
+		result.ErrorCode, result.ErrorHint = "nothing_to_close", "No P&L or prior result to close; seal a dormant year with yearend_lock_year and dormant_attestation."
+	case errors.Is(err, bank.ErrNotPaymentEntry), errors.Is(err, invoicing.ErrPaymentNotFound):
+		result.ErrorCode, result.ErrorHint = "not_a_payment", "payment_undo applies to sales/purchase payment entries and bank entries only."
 	case errors.Is(err, ledger.ErrAlreadyReversed):
 		result.ErrorCode, result.ErrorHint = "already_reversed", "The entry has already been reversed."
 	case errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired):
@@ -214,4 +233,33 @@ func domainError(err error) ToolResult {
 		result.ErrorCode, result.ErrorHint = "invalid_voucher_file", "Use a PDF, JPG or PNG up to 10 MB."
 	}
 	return result
+}
+
+// lockErrorCode explains the lock reason that blocks a date: a filed VAT
+// return, a sealed year, a manual lock or a posted closing.
+func lockErrorCode(err error) (string, string) {
+	le, ok := ledger.AsLockError(err)
+	if !ok {
+		return "period_locked", "Post a correction in an open period."
+	}
+	primary := le.Primary()
+	switch primary.Reason {
+	case ledger.LockYearClose:
+		return "period_locked", fmt.Sprintf("Financial year %s is sealed; nothing can be posted in %s. Post the correction in an open year or have an admin reopen the year with a reason.", primary.Ref, le.Period)
+	case ledger.LockManual:
+		return "period_locked", fmt.Sprintf("An admin locked %s manually; post in an open period or ask an admin to unlock it with a reason.", le.Period)
+	case ledger.LockClosingEntry:
+		return "year_closed", fmt.Sprintf("Financial year %s has a posted closing entry, so P&L postings in it are refused; post in the next year or have an admin reopen the closing.", primary.Ref)
+	case ledger.LockVATFiling:
+		return "period_locked", fmt.Sprintf("VAT return %s is filed: postings that change VAT are refused in %s. VAT-neutral adjustments are allowed until the year is sealed; otherwise correct in an open VAT period or have an admin reopen the return.", primary.Ref, le.Period)
+	}
+	return "period_locked", "Post a correction in an open period."
+}
+
+func managedSourceHint(err error) string {
+	var mse *ledger.ManagedSourceError
+	if errors.As(err, &mse) {
+		return "Use " + ledger.WorkflowDescription(mse.Workflow) + " instead of journal_entry_reverse."
+	}
+	return "Correct this entry through its source workflow instead of journal_entry_reverse."
 }

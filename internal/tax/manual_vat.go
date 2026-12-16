@@ -95,12 +95,33 @@ func ClassifyVATPosting(ctx context.Context, tx *sql.Tx, postingID int64, v ledg
 	return ledger.ClassifyVATPosting(ctx, tx, postingID, v, userID)
 }
 
-// ReverseEntry checks the adjustment date, not the rate: the ledger mirrors
-// the original rates even when the adjustment is in a later rate period.
+// ReverseEntry is the generic (manual) reversal used by the journal page and
+// tool. It checks the adjustment date, not the rate: the ledger mirrors the
+// original rates even when the adjustment is in a later rate period. Entries
+// owned by a source workflow are refused by the ledger.
 func ReverseEntry(ctx context.Context, tx *sql.Tx, entryID int64, date string, userID *int64, reason string) (int64, error) {
+	if err := ledger.CheckGenericReversal(ctx, tx, entryID); err != nil {
+		return 0, err
+	}
+	if err := checkReversalTaxDate(ctx, tx, entryID, date); err != nil {
+		return 0, err
+	}
+	return ledger.ReverseEntry(ctx, tx, entryID, date, userID, reason)
+}
+
+// ReverseManagedEntry is ReverseEntry for the workflow that owns sourceType
+// (credit note, purchase reversal, payment undo, depreciation reversal, closing reopen).
+func ReverseManagedEntry(ctx context.Context, tx *sql.Tx, entryID int64, date string, userID *int64, reason, sourceType string) (int64, error) {
+	if err := checkReversalTaxDate(ctx, tx, entryID, date); err != nil {
+		return 0, err
+	}
+	return ledger.ReverseManagedEntry(ctx, tx, entryID, date, userID, reason, sourceType)
+}
+
+func checkReversalTaxDate(ctx context.Context, tx *sql.Tx, entryID int64, date string) error {
 	events, err := ledger.ListTaxEventsByEntry(ctx, tx, entryID)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	var needsLiability bool
 	for _, ev := range events {
@@ -115,7 +136,7 @@ func ReverseEntry(ctx context.Context, tx *sql.Tx, entryID int64, date string, u
 		// settlement notes and legacy invoices which have no tax events.
 		postings, postErr := ledger.ListEntryVATPostings(ctx, tx, entryID)
 		if postErr != nil {
-			return 0, postErr
+			return postErr
 		}
 		for _, p := range postings {
 			if !p.Managed && p.Classification == "" {
@@ -126,16 +147,16 @@ func ReverseEntry(ctx context.Context, tx *sql.Tx, entryID int64, date string, u
 	if needsLiability || len(events) > 0 {
 		if date == "" {
 			if err := tx.QueryRowContext(ctx, `SELECT date FROM journal_entries WHERE id = ?`, entryID).Scan(&date); err != nil {
-				return 0, fmt.Errorf("load reversal date: %w", err)
+				return fmt.Errorf("load reversal date: %w", err)
 			}
 		}
 		cal, calErr := LoadCalendar(ctx, tx)
 		if calErr != nil {
-			return 0, calErr
+			return calErr
 		}
 		if dateErr := cal.CheckTaxDate(date, needsLiability); dateErr != nil {
-			return 0, dateErr
+			return dateErr
 		}
 	}
-	return ledger.ReverseEntry(ctx, tx, entryID, date, userID, reason)
+	return nil
 }

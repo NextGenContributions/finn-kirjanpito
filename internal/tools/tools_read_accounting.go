@@ -17,7 +17,7 @@ func (r *Registry) registerReadOnlyAccounting() {
 	empty := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`)
 	tools := []Tool{
 		{Name: "company_get", Description: "Read singleton company profile", InputSchema: empty, Handler: companyGet},
-		{Name: "period_locks_list", Description: "List all locked accounting periods", InputSchema: empty, Handler: periodLocksList},
+		{Name: "period_locks_list", Description: "List active period lock reasons (vat_filing, year_close, manual); a month locked for two reasons is listed twice", InputSchema: empty, Handler: periodLocksList},
 		{Name: "audit_log_list", Description: "Read paginated audit log", AdminOnly: true, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0}}}`), Handler: auditLogList},
 		{Name: "vat_periods_list", Description: "List VAT periods for configured schedule", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"years":{"type":"array","items":{"type":"integer","minimum":1990,"maximum":2200}}}}`), Handler: vatPeriodsList},
 		{Name: "vat_return_export_csv", Description: "Export MyTax VAT return period breakdown as UTF-8 CSV text", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7},"lang":{"type":"string","enum":["en","fi"]}}}`), Handler: vatReturnCSV},
@@ -108,7 +108,7 @@ func periodLocksList(ctx context.Context, cc CallContext, _ json.RawMessage) Too
 	}
 	out := make([]map[string]any, 0, len(locks))
 	for _, lock := range locks {
-		out = append(out, map[string]any{"period": lock.Period, "kind": lock.Kind, "locked_at": lock.LockedAt, "locked_by": lock.LockedBy, "locked_by_name": lock.LockedByName})
+		out = append(out, map[string]any{"period": lock.Period, "reason": lock.Reason, "ref": lock.Ref, "note": lock.Note, "locked_at": lock.LockedAt, "locked_by": lock.LockedBy, "locked_by_name": lock.LockedByName})
 	}
 	return ToolResult{Data: map[string]any{"locks": out}, Summary: "Listed period locks"}
 }

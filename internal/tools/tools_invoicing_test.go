@@ -35,7 +35,7 @@ func TestInvoiceTools(t *testing.T) {
 	cc := CallContext{DB: database, DataDir: dir, FileStore: files.NewStore(dir), Scope: "write", User: auth.User{ID: userID, Role: "admin"}, Actor: ledger.AuditActor{Source: "mcp", ConversationID: "invoice-test"}, Confirmed: true}
 	r := NewRegistry()
 	// Five Appendix A.1 agent-only tools are deferred until Phase 6.
-	if n := len(r.List(cc)); n != 62 {
+	if n := len(r.List(cc)); n != 63 {
 		t.Fatalf("registered tools: %d", n)
 	}
 	call := func(name, args string) ToolResult {
@@ -157,7 +157,7 @@ func TestInvoiceTools(t *testing.T) {
 			t.Fatalf("%s missing invoice: %+v", name, result)
 		}
 	}
-	if err := ledger.LockPeriod(ctx, database, "2026-02", "vat", &userID); err != nil {
+	if err := ledger.LockPeriod(ctx, database, "2026-02", ledger.LockVATFiling, "2026-02", "", &userID); err != nil {
 		t.Fatal(err)
 	}
 	locked := strings.ReplaceAll(purchaseInput, "2026-01", "2026-02")

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
@@ -180,18 +181,31 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 		t.Fatalf("expected Q2 to be marked filed")
 	}
 
-	// Posting into 2026-05 must now fail with ErrPeriodLocked.
+	// A VAT-changing posting into 2026-05 must now fail and name the filing;
+	// a VAT-neutral adjustment is still allowed before the year is sealed.
 	acc1910, _ := ledger.GetAccountByCode(ctx, sqlDB, "1910")
+	acc2960, _ := ledger.GetAccountByCode(ctx, sqlDB, "2960")
 	_, postErr := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
 		Date:        "2026-05-20",
-		Description: "Late post",
+		Description: "Late VAT post",
+		Lines: []ledger.PostingInput{
+			{AccountID: acc1910.ID, DebitCents: 1000},
+			{AccountID: acc2960.ID, CreditCents: 1000},
+		},
+	})
+	lockErr, ok := ledger.AsLockError(postErr)
+	if !ok || lockErr.Primary().Reason != ledger.LockVATFiling || lockErr.Primary().Ref != "2026-Q2" {
+		t.Fatalf("VAT post into filed VAT period err = %v, want vat_filing 2026-Q2 lock", postErr)
+	}
+	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
+		Date:        "2026-05-20",
+		Description: "Late VAT-neutral post",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc1910.ID, DebitCents: 1000},
 			{AccountID: acc6100.ID, CreditCents: 1000},
 		},
-	})
-	if !errors.Is(postErr, ledger.ErrPeriodLocked) {
-		t.Fatalf("post into filed VAT period err = %v, want ErrPeriodLocked", postErr)
+	}); err != nil {
+		t.Fatalf("VAT-neutral post into filed VAT period: %v", err)
 	}
 }
 
@@ -202,7 +216,7 @@ func TestYearEndMonthLockDoesNotMarkVATFiledAndToggleIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = ledger.LockPeriod(ctx, sqlDB, "2026-01", "yearend", nil); err != nil {
+	if err = ledger.LockPeriod(ctx, sqlDB, "2026-01", ledger.LockYearClose, "2026", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = sqlDB.Exec(
@@ -242,15 +256,26 @@ func TestOrphanVATLockRequiresHistoryReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lockErr := ledger.LockPeriod(ctx, database, "2025-08", "vat", nil); lockErr != nil {
+	if lockErr := ledger.LockPeriod(ctx, database, "2025-08", ledger.LockVATFiling, "", "", nil); lockErr != nil {
 		t.Fatal(lockErr)
 	}
 	summary, err := ComputeReturn(ctx, database, p, time.Now().UTC())
 	if err != nil || summary.IsFiled || !summary.HistoryConflict || summary.CanMarkFiled {
 		t.Fatalf("orphan VAT lock: %+v, %v", summary, err)
 	}
-	if err := MarkPeriodFiled(ctx, database, p, nil); !errors.Is(err, ErrFilingConflict) {
-		t.Fatalf("accepted overlapping lock: %v", err)
+	if markPeriodFiledErr := MarkPeriodFiled(ctx, database, p, nil); !errors.Is(markPeriodFiledErr, ErrFilingConflict) {
+		t.Fatalf("accepted overlapping lock: %v", markPeriodFiledErr)
+	}
+	// Without a filing record the orphan reason is released by the generic admin unlock.
+	adminID, err := auth.CreateUser(ctx, database, "admin@example.com", "Admin", "sufficiently long password", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.UnlockPeriod(ctx, database, "2025-08", &adminID, "orphan lock from old version"); err != nil {
+		t.Fatalf("unlock orphan VAT reason: %v", err)
+	}
+	if err := MarkPeriodFiled(ctx, database, p, &adminID); err != nil {
+		t.Fatalf("file after orphan unlock: %v", err)
 	}
 }
 
@@ -332,7 +357,7 @@ func TestVATFilingSurvivesScheduleChanges(t *testing.T) {
 	}
 	var audits, locks int
 	if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM audit_log WHERE action='vat_period_filed'),
-		(SELECT COUNT(*) FROM period_locks WHERE kind='vat')`).Scan(&audits, &locks); err != nil {
+		(SELECT COUNT(*) FROM period_lock_reasons WHERE reason='vat_filing' AND released_at IS NULL)`).Scan(&audits, &locks); err != nil {
 		t.Fatal(err)
 	}
 	if !completed || !outstanding || audits != 1 || locks != 1 {

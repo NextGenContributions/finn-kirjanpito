@@ -20,6 +20,19 @@
   {{if .SuccessMsg}}
   <div class="alert alert-success" role="status">{{.SuccessMsg}}</div>
   {{end}}
+  {{if .ErrorDetail}}
+  <div class="alert alert-warn" role="alert">
+    <ul>
+      {{range .ErrorDetail}}
+      <li>
+        {{if eq .Reason "vat_filing"}}<a href="/vat/{{.Ref}}">{{T $.Lang "settings.reopen_via_vat" .Ref}}</a>
+        {{else if eq .Reason "year_close"}}<a href="/year-end/{{.Ref}}">{{T $.Lang "settings.reopen_via_year" .Ref}}</a>
+        {{else}}{{T $.Lang (printf "settings.lock_reason_%s" .Reason)}} {{.Ref}}{{end}}
+      </li>
+      {{end}}
+    </ul>
+  </div>
+  {{end}}
 
   <section class="card stack-md">
     <p class="why-box">{{T .Lang "settings.locks_why"}}</p>
@@ -30,31 +43,39 @@
           <tr>
             <th>{{T .Lang "common.period"}}</th>
             <th>{{T .Lang "settings.lock_kind"}}</th>
+            <th>{{T .Lang "common.reason"}}</th>
             <th>{{T .Lang "settings.locked_at"}}</th>
             <th>{{T .Lang "settings.locked_by"}}</th>
-            {{if .IsAdmin}}<th>{{T .Lang "common.actions"}}</th>{{end}}
+            <th>{{T .Lang "common.actions"}}</th>
           </tr>
         </thead>
         <tbody>
           {{range .Locks}}
           <tr>
             <td><strong>{{.Period}}</strong></td>
-            <td><span class="badge badge-muted">{{.Kind}}</span></td>
+            <td><span class="badge badge-muted">{{T $.Lang (printf "settings.lock_reason_%s" .Reason)}}{{if .Ref}} {{.Ref}}{{end}}</span></td>
+            <td>{{if .Note}}{{.Note}}{{else}}—{{end}}</td>
             <td>{{.LockedAt}}</td>
             <td>{{if .LockedByName}}{{.LockedByName}}{{else}}—{{end}}</td>
-            {{if $.IsAdmin}}
             <td>
+              {{if or (eq .Reason "manual") (and (eq .Reason "vat_filing") (not .Ref))}}
+              {{if $.IsAdmin}}
               <form method="post" action="/settings/locks/{{.Period}}/unlock" class="inline-form">
                 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                 <label class="checkbox-row">
                   <input type="checkbox" name="confirm" value="1" required>
                   <span>{{T $.Lang "settings.unlock_confirm_label"}}</span>
                 </label>
-                <input type="text" name="reason" class="compact-input" placeholder="{{T $.Lang "settings.unlock_reason_placeholder"}}">
+                <input type="text" name="reason" class="compact-input" required placeholder="{{T $.Lang "settings.unlock_reason_placeholder"}}">
                 <button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "settings.unlock_btn"}}</button>
               </form>
+              {{else}}—{{end}}
+              {{else if eq .Reason "vat_filing"}}
+              <a class="btn btn-ghost btn-sm" href="/vat/{{.Ref}}">{{T $.Lang "settings.reopen_via_vat" .Ref}}</a>
+              {{else if eq .Reason "year_close"}}
+              <a class="btn btn-ghost btn-sm" href="/year-end/{{.Ref}}">{{T $.Lang "settings.reopen_via_year" .Ref}}</a>
+              {{end}}
             </td>
-            {{end}}
           </tr>
           {{end}}
         </tbody>
@@ -64,5 +85,50 @@
     <p class="empty-state">{{T .Lang "settings.locks_empty"}}</p>
     {{end}}
   </section>
+
+  {{if .IsAdmin}}
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "settings.manual_lock_title"}}</h2>
+    <p class="why-box">{{T .Lang "settings.manual_lock_why"}}</p>
+    <form method="post" action="/settings/locks/manual" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="manual-lock-period">{{T .Lang "common.period"}}</label>
+      <input id="manual-lock-period" type="month" name="period" required pattern="\d{4}-\d{2}" placeholder="YYYY-MM">
+      <label for="manual-lock-reason">{{T .Lang "common.reason"}}</label>
+      <input id="manual-lock-reason" type="text" name="reason" class="compact-input" required>
+      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "settings.manual_lock_btn"}}</button>
+    </form>
+  </section>
+  {{end}}
+
+  {{if .Released}}
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "settings.released_locks_title"}}</h2>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "common.period"}}</th>
+            <th>{{T .Lang "settings.lock_kind"}}</th>
+            <th>{{T .Lang "settings.released_at"}}</th>
+            <th>{{T .Lang "settings.released_by"}}</th>
+            <th>{{T .Lang "common.reason"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Released}}
+          <tr>
+            <td>{{.Period}}</td>
+            <td>{{T $.Lang (printf "settings.lock_reason_%s" .Reason)}}{{if .Ref}} {{.Ref}}{{end}}</td>
+            <td>{{.ReleasedAt}}</td>
+            <td>{{if .ReleasedByName}}{{.ReleasedByName}}{{else}}—{{end}}</td>
+            <td>{{.ReleaseReason}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
 </section>
 {{end}}

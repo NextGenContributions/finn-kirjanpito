@@ -164,8 +164,8 @@ func (s *Server) handlePurchasesCreate(w http.ResponseWriter, r *http.Request) {
 		errKey := "purchases.err_invalid"
 		if k := taxErrKey(err); k != "" {
 			errKey = k
-		} else if errors.Is(err, ledger.ErrPeriodLocked) {
-			errKey = "journal.err_locked"
+		} else if k := lockErrKey(err); k != "" {
+			errKey = k
 		}
 		view := s.buildPurchasesFormViewFromInput(r, in, lineForms, errKey)
 		s.render(w, r, http.StatusUnprocessableEntity, "purchases_form.html", view)
@@ -263,8 +263,8 @@ func (s *Server) handlePurchasesPay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		errKey := "sales.err_transition"
-		if errors.Is(err, ledger.ErrPeriodLocked) {
-			errKey = "journal.err_locked"
+		if k := lockErrKey(err); k != "" {
+			errKey = k
 		} else if errors.Is(err, ledger.ErrInvalidDate) {
 			errKey = "purchases.err_invalid"
 		}
@@ -290,8 +290,8 @@ func (s *Server) handlePurchasesReverse(w http.ResponseWriter, r *http.Request) 
 		errKey := "sales.err_transition"
 		if k := taxErrKey(err); k != "" {
 			errKey = k
-		} else if errors.Is(err, ledger.ErrPeriodLocked) {
-			errKey = "journal.err_locked"
+		} else if k := lockErrKey(err); k != "" {
+			errKey = k
 		}
 		s.renderPurchaseDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
 		return

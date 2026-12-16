@@ -80,8 +80,11 @@ flowchart LR
 
 ## Periods, locks, deadlines
 
-- `period` = `YYYY-MM`. `period_locks` blocks new postings in a locked month (VAT filed or
-  year closed).
+- `period` = `YYYY-MM`. `period_lock_reasons` stores independent lock reasons per month
+  (`vat_filing`, `year_close`, `manual`); `ledger.CheckPostingDate` is the one lock check used
+  by posting, reversal, depreciation, closing, VAT classification and tools. A filed VAT return
+  admits VAT-neutral postings until the year is sealed; a posted closing refuses P&L postings in
+  its year. Only the reason's own reopen workflow (admin + reason + audit) releases it.
 - Deadlines are generated from `internal/tax`: VAT due the 12th of the second month after the
   period (→ next business day if weekend/holiday), annual VAT by end of February, corporate tax
   return 4 months after the last day of the accounting period's last month, PRH financial

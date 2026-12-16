@@ -181,8 +181,8 @@ func (s *Server) handleBankMatchInvoice(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		errKey := "bank.err_match"
-		if errors.Is(err, ledger.ErrPeriodLocked) {
-			errKey = "journal.err_locked"
+		if k := lockErrKey(err); k != "" {
+			errKey = k
 		}
 		s.renderBankList(w, r, http.StatusUnprocessableEntity, "unmatched", errKey)
 		return
@@ -205,8 +205,8 @@ func (s *Server) handleBankCreateEntry(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		errKey := "bank.err_create_entry"
-		if errors.Is(err, ledger.ErrPeriodLocked) {
-			errKey = "journal.err_locked"
+		if k := lockErrKey(err); k != "" {
+			errKey = k
 		}
 		s.renderBankList(w, r, http.StatusUnprocessableEntity, "unmatched", errKey)
 		return

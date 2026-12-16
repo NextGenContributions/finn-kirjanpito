@@ -10,6 +10,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
 func setupTestDB(t *testing.T) *sql.DB {
@@ -237,5 +238,106 @@ func TestImportSuggestMatchCreateEntryIgnoreAndBalanceWarning(t *testing.T) {
 	}
 	if status.Mismatch || status.Ledger1910Cents != 612950 {
 		t.Fatalf("expected balanced 1910 = 612950, got %+v", status)
+	}
+}
+
+func TestGenericPaymentReversalRefusedAndPaymentUndoKeepsStatusConsistent(t *testing.T) {
+	ctx := context.Background()
+	sqlDB := setupTestDB(t)
+	salesID, err := invoicing.CreateSalesDraft(ctx, sqlDB, invoicing.SalesInvoiceInput{
+		CustomerName: "Asiakas Oy", Date: "2026-04-15", DueDate: "2026-04-29", VATTreatment: "domestic",
+		Lines: []invoicing.SalesLineInput{{Description: "Consulting", QtyMilli: 1000, UnitPriceCents: 100000, VATRateBP: 2550}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invNum, err := invoicing.FinaliseSalesInvoice(ctx, sqlDB, salesID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseCSV([]byte("date;amount;description;reference\n2026-04-25;1255,00;Asiakas Oy;" + invNum + "\n2026-04-27;5000,00;Owner capital;\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, importErr := ImportRows(ctx, sqlDB, "april.csv", parsed.Rows, nil, nil); importErr != nil {
+		t.Fatal(importErr)
+	}
+	txns, err := ListTransactions(ctx, sqlDB, "unmatched")
+	if err != nil || len(txns) != 2 {
+		t.Fatalf("unmatched rows = %d, %v", len(txns), err)
+	}
+	var payTxn, ownerTxn int64
+	for _, tv := range txns {
+		if tv.AmountCents == 125500 {
+			payTxn = tv.ID
+		} else {
+			ownerTxn = tv.ID
+		}
+	}
+	payEntry, err := MatchToInvoice(ctx, sqlDB, payTxn, "sales_invoice", salesID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc2010, err := ledger.GetAccountByCode(ctx, sqlDB, "2010")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerEntry, err := CreateEntryForTxn(ctx, sqlDB, ownerTxn, acc2010.ID, "Share capital", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := invoicing.GetSalesInvoice(ctx, sqlDB, salesID)
+	if err != nil || inv.JournalEntryID == nil {
+		t.Fatalf("sales invoice: %+v, %v", inv, err)
+	}
+
+	// The generic reversal (web journal and journal_entry_reverse tool) refuses
+	// managed entries and names the workflow that keeps status rows consistent.
+	for entry, workflow := range map[int64]string{payEntry: ledger.WorkflowPaymentUndo, ownerEntry: ledger.WorkflowPaymentUndo, *inv.JournalEntryID: ledger.WorkflowCreditNote} {
+		tx, txErr := sqlDB.BeginTx(ctx, nil)
+		if txErr != nil {
+			t.Fatal(txErr)
+		}
+		_, revErr := tax.ReverseEntry(ctx, tx, entry, "2026-04-30", nil, "generic")
+		_ = tx.Rollback()
+		var mse *ledger.ManagedSourceError
+		if !errors.As(revErr, &mse) || mse.Workflow != workflow || !strings.Contains(revErr.Error(), ledger.WorkflowDescription(workflow)) {
+			t.Fatalf("generic reversal of entry %d: %v, want %s", entry, revErr, workflow)
+		}
+	}
+
+	if _, undoPaymentErr := UndoPayment(ctx, sqlDB, payEntry, "2026-04-25", nil, " "); !errors.Is(undoPaymentErr, ledger.ErrReasonRequired) {
+		t.Fatalf("undo without reason: %v", undoPaymentErr)
+	}
+	revID, err := UndoPayment(ctx, sqlDB, payEntry, "2026-04-25", nil, "paid by another customer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status, matched string
+	var reversal sql.NullInt64
+	var linkedEntry sql.NullInt64
+	if err := sqlDB.QueryRow(`SELECT s.status, p.reversal_entry_id, b.matched_type, b.journal_entry_id
+		FROM sales_invoices s JOIN payments p ON p.invoice_id = s.id AND p.kind = 'sales'
+		JOIN bank_transactions b ON b.id = ? WHERE s.id = ?`, payTxn, salesID).Scan(&status, &reversal, &matched, &linkedEntry); err != nil {
+		t.Fatal(err)
+	}
+	if status != "sent" || reversal.Int64 != revID || matched != "" || linkedEntry.Valid {
+		t.Fatalf("after undo: status=%q reversal=%v matched=%q entry=%v", status, reversal, matched, linkedEntry)
+	}
+	if _, err := UndoPayment(ctx, sqlDB, payEntry, "2026-04-25", nil, "again"); err == nil {
+		t.Fatal("payment undone twice")
+	}
+	if _, err := MatchToInvoice(ctx, sqlDB, payTxn, "sales_invoice", salesID, nil); err != nil {
+		t.Fatalf("re-match after undo: %v", err)
+	}
+
+	if _, err := UndoPayment(ctx, sqlDB, ownerEntry, "2026-04-27", nil, "wrong account"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRow(`SELECT matched_type FROM bank_transactions WHERE id = ?`, ownerTxn).Scan(&matched); err != nil || matched != "" {
+		t.Fatalf("bank entry row after undo: %q, %v", matched, err)
+	}
+	if _, err := UndoPayment(ctx, sqlDB, *inv.JournalEntryID, "2026-04-30", nil, "not a payment"); !errors.Is(err, ErrNotPaymentEntry) {
+		t.Fatalf("undo of invoice entry: %v", err)
 	}
 }

@@ -596,7 +596,7 @@ func CreditSalesInvoice(ctx context.Context, db *sql.DB, id int64, creditDate st
 		reason = fmt.Sprintf("Credit note for invoice %s — %s", detail.Number, detail.CustomerName)
 	}
 
-	revID, err := tax.ReverseEntry(ctx, tx, *detail.JournalEntryID, creditDate, userID, reason)
+	revID, err := tax.ReverseManagedEntry(ctx, tx, *detail.JournalEntryID, creditDate, userID, reason, ledger.SourceSalesInvoice)
 	if err != nil {
 		return 0, err
 	}

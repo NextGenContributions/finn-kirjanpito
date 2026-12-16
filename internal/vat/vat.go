@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
@@ -461,20 +462,23 @@ func (s *ReturnSummary) ledgerCrossCheck(ctx context.Context, q ledger.Querier, 
 
 // A local mark is not proof of submission. Never infer a filing from a lock or
 // audit entry when an older sync may have removed the corresponding deadline.
+// A controlled reopen balances its filing audit with a vat_period_reopened row.
 func filingStatus(ctx context.Context, q ledger.Querier, p Period) (done, conflict bool, err error) {
-	var audited bool
-	var locks, vatLocks int
+	var filed, reopened, vatLocks int
 	err = q.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM deadlines WHERE kind='vat' AND period=? AND status='done'),
-		EXISTS(SELECT 1 FROM audit_log WHERE action='vat_period_filed'
+		(SELECT COUNT(*) FROM audit_log WHERE action='vat_period_filed'
 			AND (detail=? OR (actor_source='mcp' AND detail LIKE 'MCP: % — ' || ?))),
-		COUNT(*), COUNT(*) FILTER (WHERE kind='vat')
-		FROM period_locks WHERE period BETWEEN ? AND ?`,
-		p.Code, p.Code, p.Code, p.Months[0], p.Months[len(p.Months)-1]).Scan(&done, &audited, &locks, &vatLocks)
+		(SELECT COUNT(*) FROM audit_log WHERE action='vat_period_reopened'
+			AND (detail LIKE ? || ' — %' OR (actor_source='mcp' AND detail LIKE 'MCP: % — ' || ? || ' — %'))),
+		(SELECT COUNT(DISTINCT period) FROM period_lock_reasons
+			WHERE reason='vat_filing' AND released_at IS NULL AND period BETWEEN ? AND ?)`,
+		p.Code, p.Code, p.Code, p.Code, p.Code, p.Months[0], p.Months[len(p.Months)-1]).Scan(&done, &filed, &reopened, &vatLocks)
 	if err != nil {
 		return false, false, fmt.Errorf("check VAT history: %w", err)
 	}
-	return done, done != audited || (done && locks != len(p.Months)) || (!done && vatLocks > 0), nil
+	audited := filed > reopened
+	return done, done != audited || (done && vatLocks != len(p.Months)) || (!done && vatLocks > 0), nil
 }
 
 // MarkPeriodFiled locks all calendar months belonging to period and records an audit trail row.
@@ -517,7 +521,7 @@ func MarkPeriodFiled(ctx context.Context, db *sql.DB, period Period, userID *int
 		return fmt.Errorf("%w (%d)", ErrUnclassifiedVAT, len(unclassified))
 	}
 	for _, m := range period.Months {
-		if err := ledger.LockPeriod(ctx, tx, m, "vat", userID); err != nil {
+		if err := ledger.LockPeriod(ctx, tx, m, ledger.LockVATFiling, period.Code, "", userID); err != nil {
 			return err
 		}
 	}
@@ -530,11 +534,62 @@ func MarkPeriodFiled(ctx context.Context, db *sql.DB, period Period, userID *int
 	); err != nil {
 		return fmt.Errorf("mark vat deadline done: %w", err)
 	}
-	if err := ledger.WriteAudit(ctx, tx, userID, "vat_period_filed", "period_locks", nil, period.Code); err != nil {
+	if err := ledger.WriteAudit(ctx, tx, userID, "vat_period_filed", "period_lock_reasons", nil, period.Code); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit mark vat filed: %w", err)
+	}
+	return nil
+}
+
+// ErrNotFiled indicates a controlled VAT reopen was requested for a period that is not filed.
+var ErrNotFiled = errors.New("VAT period is not marked filed")
+
+// ReopenFiledPeriod is the controlled reopen of a filed VAT return: an
+// administrator with a written reason releases only this filing's VAT locks
+// and reopens its deadline. Year-close and manual locks on the same months
+// stay active. A corrected return must then be filed again.
+func ReopenFiledPeriod(ctx context.Context, db *sql.DB, code string, userID *int64, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return ledger.ErrReasonRequired
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin reopen vat period: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if requireAdminErr := ledger.RequireAdmin(ctx, tx, userID); requireAdminErr != nil {
+		return requireAdminErr
+	}
+	cal, err := tax.LoadCalendar(ctx, tx)
+	if err != nil {
+		return err
+	}
+	period, err := cal.ParsePeriod(code, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	done, _, err := filingStatus(ctx, tx, period)
+	if err != nil {
+		return err
+	}
+	if !done {
+		return ErrNotFiled
+	}
+	if _, err := ledger.ReleaseLocks(ctx, tx, ledger.LockVATFiling, period.Code, userID, reason); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE deadlines SET status = 'open', done_at = NULL WHERE kind = 'vat' AND period = ?`, period.Code); err != nil {
+		return fmt.Errorf("reopen vat deadline: %w", err)
+	}
+	if err := ledger.WriteAudit(ctx, tx, userID, "vat_period_reopened", "period_lock_reasons", nil, period.Code+" — "+reason); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit reopen vat period: %w", err)
 	}
 	return nil
 }

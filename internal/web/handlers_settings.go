@@ -32,8 +32,11 @@ type settingsView struct {
 type settingsLocksView struct {
 	baseView
 	Locks      []ledger.PeriodLock
+	Released   []ledger.PeriodLock
 	IsAdmin    bool
 	SuccessMsg string
+	// ErrorDetail names the reasons and reopen workflows behind a refused unlock.
+	ErrorDetail []ledger.ActiveLock
 }
 
 type settingsRetentionView struct {
@@ -256,10 +259,17 @@ func (s *Server) renderSettingsLocks(w http.ResponseWriter, r *http.Request, sta
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
 		return
 	}
+	released, err := ledger.ListReleasedLocks(r.Context(), s.db, 50)
+	if err != nil {
+		slog.Error("list released period locks", "error", err)
+		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+		return
+	}
 	_, isAdmin := requireAdminUser(r)
 	view := settingsLocksView{
 		baseView: s.newBaseView(r, "settings.locks_title", "settings"),
 		Locks:    locks,
+		Released: released,
 		IsAdmin:  isAdmin,
 	}
 	if errKey != "" {
@@ -290,10 +300,71 @@ func (s *Server) handleSettingsLockUnlock(w http.ResponseWriter, r *http.Request
 			http.NotFound(w, r)
 			return
 		}
-		s.renderSettingsLocks(w, r, http.StatusUnprocessableEntity, "err.internal", "")
+		var cre *ledger.ControlledReopenError
+		if errors.As(err, &cre) {
+			s.renderSettingsLocksRefused(w, r, cre.Reasons)
+			return
+		}
+		errKey := controlErrKey(err)
+		if errors.Is(err, ledger.ErrInvalidPeriod) {
+			errKey = "settings.err_lock_period"
+		} else if errKey == "" {
+			slog.Error("unlock period", "period", period, "error", err)
+			errKey = "err.internal"
+		}
+		s.renderSettingsLocks(w, r, http.StatusUnprocessableEntity, errKey, "")
 		return
 	}
 	http.Redirect(w, r, "/settings/locks?saved=unlocked", http.StatusSeeOther)
+}
+
+// renderSettingsLocksRefused explains that a filed VAT return or sealed year
+// can only be reopened through its own workflow, with links to it.
+func (s *Server) renderSettingsLocksRefused(w http.ResponseWriter, r *http.Request, reasons []ledger.ActiveLock) {
+	lang := i18n.DetectLang(r)
+	locks, err := ledger.ListPeriodLocks(r.Context(), s.db)
+	if err != nil {
+		slog.Error("list period locks", "error", err)
+		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	released, err := ledger.ListReleasedLocks(r.Context(), s.db, 50)
+	if err != nil {
+		slog.Error("list released period locks", "error", err)
+		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	view := settingsLocksView{
+		baseView:    s.newBaseView(r, "settings.locks_title", "settings"),
+		Locks:       locks,
+		Released:    released,
+		IsAdmin:     true,
+		ErrorDetail: reasons,
+	}
+	view.ErrorMsg = i18n.T(lang, "settings.err_unlock_controlled")
+	s.render(w, r, http.StatusConflict, "settings_locks.html", view)
+}
+
+// handleSettingsLockManual adds an administrator's manual lock with a reason.
+func (s *Server) handleSettingsLockManual(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireAdminUser(r); !ok {
+		s.renderForbidden(w, r)
+		return
+	}
+	period := strings.TrimSpace(r.FormValue("period"))
+	note := strings.TrimSpace(r.FormValue("reason"))
+	if err := ledger.LockPeriodManual(r.Context(), s.db, period, currentUserID(r), note); err != nil {
+		errKey := controlErrKey(err)
+		if errors.Is(err, ledger.ErrInvalidPeriod) {
+			errKey = "settings.err_lock_period"
+		} else if errKey == "" {
+			slog.Error("manual lock", "period", period, "error", err)
+			errKey = "err.internal"
+		}
+		s.renderSettingsLocks(w, r, http.StatusUnprocessableEntity, errKey, "")
+		return
+	}
+	http.Redirect(w, r, "/settings/locks?saved=locked", http.StatusSeeOther)
 }
 
 func (s *Server) handleSettingsRetentionGet(w http.ResponseWriter, r *http.Request) {
@@ -448,6 +519,8 @@ func savedSuccessKey(code string) string {
 		return "settings.saved_password"
 	case "unlocked":
 		return "settings.saved_unlocked"
+	case "locked":
+		return "settings.saved_locked"
 	case "backup":
 		return "settings.saved_backup"
 	default:

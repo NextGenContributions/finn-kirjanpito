@@ -16,6 +16,10 @@
   {{if .Status.YearLocked}}
   <div class="alert alert-success">
     <strong>{{T .Lang "yearend.locked_banner"}}</strong>
+    {{with .Status.Seal}}
+    <p class="field-hint">{{T $.Lang "yearend.sealed_meta" .SealedAt (or .SealedBy "—")}}{{if .Note}} · {{.Note}}{{end}}</p>
+    {{if .DormantAttestation}}<p class="field-hint">{{T $.Lang "yearend.dormant_attested"}}: {{.DormantAttestation}}</p>{{end}}
+    {{end}}
   </div>
   {{end}}
 
@@ -135,6 +139,12 @@
                   <button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "common.remove"}}</button>
                 </form>
               </div>
+              {{else if and .YearDepEntryID (not $.Status.YearLocked) (not $.Status.ClosingDone)}}
+              <form method="post" action="/year-end/{{$.Status.Year}}/depreciation/{{DerefInt64 .YearDepEntryID}}/reverse" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <input type="text" name="reason" class="compact-input" required placeholder="{{T $.Lang "common.reason_placeholder"}}" aria-label="{{T $.Lang "common.reason_placeholder"}}">
+                <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "yearend.reverse_depreciation_btn"}}</button>
+              </form>
               {{else}}
               <span class="muted-note">—</span>
               {{end}}
@@ -208,6 +218,18 @@
         {{T .Lang "yearend.closing_done_msg"}}
         {{if .Status.ClosingEntryID}}<a href="/journal/{{DerefInt64 .Status.ClosingEntryID}}">#{{DerefInt64 .Status.ClosingEntryID}}</a>{{end}}
       </div>
+      {{if .Status.ClosingStale}}<p class="alert alert-warn">{{T .Lang "yearend.err_closing_stale"}}</p>{{end}}
+      {{if and .IsAdmin (not .Status.YearLocked)}}
+      <form method="post" action="/year-end/{{.Status.Year}}/close/reopen" class="stack-sm">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <p class="field-hint">{{T .Lang "yearend.reopen_closing_why"}}</p>
+        <div class="field">
+          <label for="reopen-closing-reason">{{T .Lang "common.reason"}}</label>
+          <input id="reopen-closing-reason" type="text" name="reason" required>
+        </div>
+        <button type="submit" class="btn btn-ghost btn-sm">{{T .Lang "yearend.reopen_closing_btn"}}</button>
+      </form>
+      {{end}}
       {{else if not .Status.YearLocked}}
       <form method="post" action="/year-end/{{.Status.Year}}/close">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
@@ -221,9 +243,34 @@
       <p class="why-box">{{T .Lang "yearend.lock_why"}}</p>
       {{if .Status.YearLocked}}
       <span class="badge badge-success">{{T .Lang "yearend.locked_banner"}}</span>
-      {{else}}
-      <form method="post" action="/year-end/{{.Status.Year}}/lock">
+      {{if .IsAdmin}}
+      <form method="post" action="/year-end/{{.Status.Year}}/reopen" class="stack-sm">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <p class="field-hint">{{T .Lang "yearend.reopen_year_why"}}</p>
+        <div class="field">
+          <label for="reopen-year-reason">{{T .Lang "common.reason"}}</label>
+          <input id="reopen-year-reason" type="text" name="reason" required>
+        </div>
+        <button type="submit" class="btn btn-danger btn-sm">{{T .Lang "yearend.reopen_year_btn"}}</button>
+      </form>
+      {{end}}
+      {{else}}
+      {{if and (not .Status.ClosingDone) (not .Status.NothingToClose)}}
+      <p class="alert alert-warn">{{T .Lang "yearend.err_closing_required"}}</p>
+      {{end}}
+      <form method="post" action="/year-end/{{.Status.Year}}/lock" class="stack-sm">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <div class="field">
+          <label for="seal-note">{{T .Lang "yearend.seal_note"}}</label>
+          <input id="seal-note" type="text" name="note">
+        </div>
+        {{if and (not .Status.ClosingDone) .Status.NothingToClose}}
+        <div class="field">
+          <label for="seal-dormant">{{T .Lang "yearend.dormant_attestation"}}</label>
+          <textarea id="seal-dormant" name="dormant_attestation" required></textarea>
+          <p class="field-hint">{{T .Lang "yearend.dormant_hint"}}</p>
+        </div>
+        {{end}}
         <button type="submit" class="btn btn-danger">{{T .Lang "yearend.lock_btn"}}</button>
       </form>
       {{end}}

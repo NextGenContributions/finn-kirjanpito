@@ -52,9 +52,9 @@ func TestJournalBankTools(t *testing.T) {
 		}
 		return result.Data.(map[string]any)
 	}
-	names := []string{"journal_entries_list", "journal_entry_get", "journal_entry_create", "journal_entry_reverse", "journal_entry_attach_voucher", "journal_vat_classify", "bank_status_get", "bank_import_preview", "bank_import_commit", "bank_transactions_list", "bank_transaction_match_invoice", "bank_transaction_create_entry", "bank_transaction_ignore"}
+	names := []string{"journal_entries_list", "journal_entry_get", "journal_entry_create", "journal_entry_reverse", "journal_entry_attach_voucher", "journal_vat_classify", "bank_status_get", "bank_import_preview", "bank_import_commit", "bank_transactions_list", "bank_transaction_match_invoice", "bank_transaction_create_entry", "bank_transaction_ignore", "payment_undo"}
 	// Five Appendix A.1 agent-only tools are deferred until Phase 6.
-	if len(r.List(cc)) != 62 {
+	if len(r.List(cc)) != 63 {
 		t.Fatalf("registered tools: %d", len(r.List(cc)))
 	}
 	for _, name := range names {
@@ -134,7 +134,7 @@ func TestJournalBankTools(t *testing.T) {
 		t.Fatalf("repeat reverse: %+v", result)
 	}
 	openID := ok("journal_entry_create", input, "journal_entry_created", journalDirty)["id"].(int64)
-	if lockErr := ledger.LockPeriod(ctx, database, "2026-02", "vat", &userID); lockErr != nil {
+	if lockErr := ledger.LockPeriod(ctx, database, "2026-02", ledger.LockManual, "", "test", &userID); lockErr != nil {
 		t.Fatal(lockErr)
 	}
 	if result := call("journal_entry_create", strings.Replace(input, "2026-01-01", "2026-02-01", 1)); result.ErrorCode != "period_locked" {
@@ -143,7 +143,7 @@ func TestJournalBankTools(t *testing.T) {
 	if result := call("journal_entry_reverse", fmt.Sprintf(`{"entry_id":%d,"reverse_date":"2026-02-01"}`, openID)); result.ErrorCode != "period_locked" {
 		t.Fatalf("locked reversal date: %+v", result)
 	}
-	if lockErr := ledger.LockPeriod(ctx, database, "2026-01", "vat", &userID); lockErr != nil {
+	if lockErr := ledger.LockPeriod(ctx, database, "2026-01", ledger.LockManual, "", "test", &userID); lockErr != nil {
 		t.Fatal(lockErr)
 	}
 	if result := call("journal_entry_reverse", fmt.Sprintf(`{"entry_id":%d,"reverse_date":"2026-03-01"}`, openID)); result.ErrorCode != "period_locked" {
@@ -217,5 +217,22 @@ func TestJournalBankTools(t *testing.T) {
 	}
 	if n := len(ok("bank_transactions_list", `{"filter":"matched"}`, "", nil)["transactions"].([]map[string]any)); n != 2 {
 		t.Fatalf("matched: %d", n)
+	}
+	var payEntry int64
+	if scanErr := database.QueryRow(`SELECT journal_entry_id FROM bank_transactions WHERE id = ?`, ids["Customer"]).Scan(&payEntry); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if result := call("journal_entry_reverse", fmt.Sprintf(`{"entry_id":%d,"reverse_date":"2026-01-31"}`, payEntry)); result.ErrorCode != "managed_source_entry" || !strings.Contains(result.ErrorHint, "payment_undo") {
+		t.Fatalf("generic payment reversal: %+v", result)
+	}
+	if detail := ok("journal_entry_get", fmt.Sprintf(`{"entry_id":%d}`, payEntry), "", nil)["entry"].(map[string]any); detail["correction_workflow"] != ledger.WorkflowPaymentUndo || detail["reversible"] != false {
+		t.Fatalf("payment entry detail: %+v", detail)
+	}
+	undo := ok("payment_undo", fmt.Sprintf(`{"entry_id":%d,"reason":"wrong customer"}`, payEntry), "sales_payment_undone", []string{"bank", "sales", "purchases", "journal", "accounts", "reports", "dashboard"})
+	if undo["reversal_entry_id"] == nil || undo["date"] != "2026-01-10" {
+		t.Fatalf("payment undo: %+v", undo)
+	}
+	if n := len(ok("bank_transactions_list", `{"filter":"matched"}`, "", nil)["transactions"].([]map[string]any)); n != 1 {
+		t.Fatalf("matched after undo: %d", n)
 	}
 }

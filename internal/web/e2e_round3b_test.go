@@ -262,9 +262,18 @@ func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 		t.Fatalf("VAT history should be retained but not shown as active reminders, got %d stored rows", vatDeadlineCount)
 	}
 
-	// 7. Period locks: lock 2026-03, unlock requires confirm, unlock succeeds and logs to audit_log.
-	if lockErr := ledger.LockPeriod(context.Background(), sqlDB, "2026-03", "vat", nil); lockErr != nil {
-		t.Fatalf("LockPeriod: %v", lockErr)
+	// 7. Period locks: manual lock 2026-03, unlock requires confirm, unlock succeeds and logs to audit_log.
+	resp, err = adminClient.PostForm(ts.URL+"/settings/locks/manual", url.Values{
+		"csrf_token": {csrf},
+		"period":     {"2026-03"},
+		"reason":     {"Books handed to accountant"},
+	})
+	if err != nil {
+		t.Fatalf("POST manual lock: %v", err)
+	}
+	_ = readBody(t, resp)
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("manual lock status = %d, want 303", resp.StatusCode)
 	}
 	resp, err = adminClient.PostForm(ts.URL+"/settings/locks/2026-03/unlock", url.Values{
 		"csrf_token": {csrf},
@@ -298,6 +307,26 @@ func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 	_ = sqlDB.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action = 'period_unlocked' AND detail LIKE '%2026-03%'`).Scan(&unlockAuditCount)
 	if unlockAuditCount != 1 {
 		t.Fatalf("expected period_unlocked audit entry, got %d", unlockAuditCount)
+	}
+
+	// A filed VAT return is never released by the generic unlock: it points to the reopen workflow.
+	if lockErr := ledger.LockPeriod(context.Background(), sqlDB, "2026-03", ledger.LockVATFiling, "2026-Q1", "", nil); lockErr != nil {
+		t.Fatalf("LockPeriod vat_filing: %v", lockErr)
+	}
+	resp, err = adminClient.PostForm(ts.URL+"/settings/locks/2026-03/unlock", url.Values{
+		"csrf_token": {csrf},
+		"confirm":    {"1"},
+		"reason":     {"Try generic unlock"},
+	})
+	if err != nil {
+		t.Fatalf("POST unlock VAT-filed month: %v", err)
+	}
+	refusedHTML := readBody(t, resp)
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(refusedHTML, `href="/vat/2026-Q1"`) {
+		t.Fatalf("VAT-filed unlock status = %d, want 409 with reopen link", resp.StatusCode)
+	}
+	if locked, _ = ledger.IsPeriodLocked(context.Background(), sqlDB, "2026-03"); !locked {
+		t.Fatal("generic unlock released a VAT filing lock")
 	}
 
 	// 8. Retention page: KPL 2:10 wording and YEAR+6 / YEAR+10.

@@ -199,8 +199,8 @@ func (s *Server) handleSalesFinalise(w http.ResponseWriter, r *http.Request) {
 		errKey := "sales.err_transition"
 		if k := taxErrKey(err); k != "" {
 			errKey = k
-		} else if errors.Is(err, ledger.ErrPeriodLocked) {
-			errKey = "journal.err_locked"
+		} else if k := lockErrKey(err); k != "" {
+			errKey = k
 		} else if errors.Is(err, invoicing.ErrInvalidSalesInvoice) {
 			errKey = "sales.err_invalid"
 		} else if errors.Is(err, invoicing.ErrCompanyChanged) {
@@ -258,8 +258,8 @@ func (s *Server) handleSalesPay(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		errKey := "sales.err_transition"
-		if errors.Is(err, ledger.ErrPeriodLocked) {
-			errKey = "journal.err_locked"
+		if k := lockErrKey(err); k != "" {
+			errKey = k
 		} else if errors.Is(err, ledger.ErrInvalidDate) {
 			errKey = "sales.err_invalid"
 		}
@@ -285,8 +285,8 @@ func (s *Server) handleSalesCredit(w http.ResponseWriter, r *http.Request) {
 		errKey := "sales.err_transition"
 		if k := taxErrKey(err); k != "" {
 			errKey = k
-		} else if errors.Is(err, ledger.ErrPeriodLocked) {
-			errKey = "journal.err_locked"
+		} else if k := lockErrKey(err); k != "" {
+			errKey = k
 		}
 		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
 		return

@@ -26,6 +26,18 @@
   {{if .Summary.HistoryConflict}}
   <div class="alert alert-error">{{T .Lang "vat.filing_conflict"}}</div>
   {{end}}
+  {{if and .Summary.IsFiled .IsAdmin}}
+  <section class="card stack-sm">
+    <h2 class="section-title">{{T .Lang "vat.reopen_title"}}</h2>
+    <p class="why-box">{{T .Lang "vat.reopen_why"}}</p>
+    <form method="post" action="/vat/{{.Summary.Period.Code}}/reopen" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label for="vat-reopen-reason">{{T .Lang "common.reason"}}</label>
+      <input id="vat-reopen-reason" type="text" name="reason" class="compact-input" required>
+      <button type="submit" class="btn btn-danger btn-sm">{{T .Lang "vat.reopen_btn"}}</button>
+    </form>
+  </section>
+  {{end}}
   {{if .Summary.IsNil}}
   <div class="alert alert-warn">{{T .Lang "vat.nil_notice"}}</div>
   {{end}}
