@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-16
+
+### Added
+- **Markdown rendering** for assistant replies in both chat surfaces: headings, bold/italic, inline code, fenced blocks, ordered/unordered nested lists, blockquotes, horizontal rules, http(s)-only links and **tables** with alignment (scroll inside their own wrapper). Rendered server-side for history with a shared streaming path, escape-first and XSS-tested, CSP-safe, good at 360 px in both themes.
+- **Grouped tool calls**: all actions of one assistant turn collapse into a single compact row ("Assistant is working…" while streaming, "Used N tools" when done) that expands to one-line-per-call rows with per-call args/results; errors show a red marker without expanding; confirmations stay visible inline.
+- **Auto-titles** for conversations after the first reply (LLM-generated, truncated-message fallback), never overwriting a manual rename, with live `title_updated` to the sidebar and widget header.
+- **Reliable turn lifecycle**: one assistant message per turn with ordered parts, `finish_reason`/EOF tolerance, 45 s chunk idle timeout, max-iteration synthesis, guaranteed terminal events, a client watchdog, Retry that reuses the original user message, and an atomic per-conversation turn claim (409 for concurrent tabs).
+- **Shared chat core** (`chat-core.js`) powering the floating widget and `/assistant`: drag direction and viewport clamping fixed, resize with contained children and no horizontal scroll, popovers closing on outside click/Escape, working Library tab, send/stop/refresh/minimize, focusable composer with focus trap, persisted position/size/open state, Enter sends / Shift+Enter newline (IME-safe), stick-to-bottom with a jump-to-latest pill.
+
+### Changed
+- Empty conversations are discarded instead of piling up (lazy creation, API rejection, cleanup of abandoned rows).
+- `/assistant` and the widget now share one renderer and composer, so behavior cannot drift; SSR and live transcripts are observationally identical.
+- "Page has updates — Refresh view" moved into the layout flow above the composer instead of overlapping it.
+- Internal confirmation receipts no longer leak into conversation sidebar previews.
+
 ## [1.2.0] - 2026-12-16
 
 ### Added
