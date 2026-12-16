@@ -6,86 +6,34 @@
   </div>
 
   <article class="print-sheet stack-lg">
+    {{with .Version}}
+    <p class="alert alert-success" data-pack-version="{{.Version}}">{{T $.Lang "yearend.pack_sealed" .Version .PackHash}}</p>
+    {{else}}
+    <p class="alert alert-warn" data-pack-draft>{{T .Lang "yearend.pack_draft"}}</p>
+    {{end}}
     <header class="print-header">
       <div>
         <h1 class="page-title">{{T .Lang "yearend.pack_heading"}} {{.Status.Year}}</h1>
-        <p class="page-subtitle">{{.Company.Name}} · {{T .Lang "sales.print_bid"}}: {{.Company.BusinessID}}</p>
+        <p class="page-subtitle">{{.Pack.Company.Name}} · {{T .Lang "sales.print_bid"}}: {{.Pack.Company.BusinessID}}</p>
       </div>
       <div class="stack-sm">
-        <div><strong>{{T .Lang "yearend.pack_period"}}:</strong> {{.Status.FYStartDate}} – {{.Status.FYEndDate}}</div>
-        {{if .Company.Address}}<div>{{.Company.Address}}</div>{{end}}
+        <div><strong>{{T .Lang "yearend.pack_period"}}:</strong> {{.Pack.FYStartDate}} – {{.Pack.FYEndDate}}</div>
+        {{if .Pack.Company.Address}}<div>{{.Pack.Company.Address}}</div>{{end}}
       </div>
     </header>
 
     <section class="stack-sm">
       <h2 class="section-title">{{T "fi" "reports.is_title_statutory"}} / {{T .Lang "reports.is_title"}}</h2>
-      <div class="table-wrap">
-        <table class="data-table">
-          <tbody>
-            {{range .IncomeStatement.Lines}}
-            <tr{{if .IsTotal}} class="row-total"{{else if .IsSubtotal}} class="row-subtotal"{{end}}>
-              <td>
-                <div><strong>{{.HeadingFI}}</strong></div>
-                <div class="field-hint">{{.HelperEN}}</div>
-              </td>
-              <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
-            </tr>
-            {{end}}
-          </tbody>
-        </table>
-      </div>
+      {{template "packLines" (dict "Lines" .ISLines "Lang" .Lang "Year" .Status.Year "PriorYear" .PriorYear "HasPrior" .HasPrior)}}
     </section>
 
     <section class="stack-sm page-break">
       <h2 class="section-title">{{T "fi" "reports.bs_title_statutory"}} / {{T .Lang "reports.bs_title"}}</h2>
       <h3 class="section-title">{{T .Lang "reports.bs_assets"}}</h3>
-      <div class="table-wrap">
-        <table class="data-table">
-          <tbody>
-            {{range .BalanceSheet.AssetLines}}
-            <tr{{if .IsTotal}} class="row-total"{{else if .IsSubtotal}} class="row-subtotal"{{end}}>
-              <td>
-                <div><strong>{{.HeadingFI}}</strong></div>
-                <div class="field-hint">{{.HelperEN}}</div>
-              </td>
-              <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
-            </tr>
-            {{end}}
-          </tbody>
-        </table>
-      </div>
-
+      {{template "packLines" (dict "Lines" .AssetLines "Lang" .Lang "Year" .Status.Year "PriorYear" .PriorYear "HasPrior" .HasPrior)}}
       <h3 class="section-title">{{T .Lang "reports.bs_equity_liabilities"}}</h3>
-      <div class="table-wrap">
-        <table class="data-table">
-          <tbody>
-            {{range .BalanceSheet.EquityLines}}
-            <tr{{if .IsSubtotal}} class="row-subtotal"{{end}}>
-              <td>
-                <div><strong>{{.HeadingFI}}</strong></div>
-                <div class="field-hint">{{.HelperEN}}</div>
-              </td>
-              <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
-            </tr>
-            {{end}}
-            {{range .BalanceSheet.LiabilityLines}}
-            <tr{{if .IsSubtotal}} class="row-subtotal"{{end}}>
-              <td>
-                <div><strong>{{.HeadingFI}}</strong></div>
-                <div class="field-hint">{{.HelperEN}}</div>
-              </td>
-              <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
-            </tr>
-            {{end}}
-            <tr class="row-total">
-              <td>
-                <div><strong>{{T .Lang "reports.bs_total"}}</strong></div>
-              </td>
-              <td class="num"><strong>{{FormatEUR .BalanceSheet.TotalEquityAndLiabilities .Lang}}</strong></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      {{template "packLines" (dict "Lines" .EquityLines "Lang" .Lang "Year" .Status.Year "PriorYear" .PriorYear "HasPrior" .HasPrior)}}
+      {{if not .HasPrior}}<p class="field-hint">{{T .Lang "yearend.comparatives_first_year"}}</p>{{end}}
     </section>
 
     <section class="stack-sm page-break">
@@ -95,34 +43,59 @@
           <tbody>
             <tr>
               <th>{{T .Lang "yearend.note_principles"}}</th>
-              <td>{{.Notes.AccountingPrinciples}}</td>
+              <td>{{.Pack.Notes.AccountingPrinciples}}</td>
             </tr>
             <tr>
               <th>{{T .Lang "yearend.note_employees"}}</th>
-              <td>{{.Notes.EmployeeAvg}}</td>
+              <td>{{.Pack.Notes.EmployeeAvg}}</td>
             </tr>
             <tr>
               <th>{{T .Lang "yearend.note_share_capital"}}</th>
-              <td>{{FormatEUR .BalanceSheet.ShareCapitalCents .Lang}}</td>
+              <td>{{FormatEUR .Pack.BalanceSheet.ShareCapitalCents .Lang}}</td>
             </tr>
             <tr>
               <th>{{T .Lang "yearend.note_related"}}</th>
-              <td>{{.Notes.RelatedPartyNotes}}</td>
+              <td>{{.Pack.Notes.RelatedPartyNotes}}</td>
             </tr>
             <tr>
               <th>{{T .Lang "yearend.note_commitments"}}</th>
-              <td>{{.Notes.Commitments}}</td>
+              <td>{{.Pack.Notes.Commitments}}</td>
             </tr>
             <tr>
               <th>{{T .Lang "yearend.note_auditor"}}</th>
-              <td>{{.Notes.AuditorNote}}</td>
+              <td>{{.Pack.Notes.AuditorNote}}</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    {{if .TrialBalance.Rows}}
+    <section class="stack-sm" data-pack-signatures>
+      <h2 class="section-title">{{T .Lang "yearend.pack_signatures_title"}}</h2>
+      {{with .SignOff}}
+      <p>{{T $.Lang "yearend.pack_board_approved" .BoardApprovedOn .Signatories}}</p>
+      <p>{{T $.Lang "yearend.pack_preparer" .Preparer}}</p>
+      {{if .DormantAttestation}}<p>{{T $.Lang "yearend.pack_dormant" .DormantAttestation}}</p>{{end}}
+      {{if .Audited}}<p>{{T $.Lang "yearend.pack_audit_notation" .AuditorReportOn .AuditorName}}</p>{{else}}<p>{{T $.Lang "yearend.pack_not_audited"}}</p>{{end}}
+      {{with $.Version}}{{with .Adoption}}<p>{{T $.Lang "yearend.pack_adopted" .AdoptedOn}}</p>{{end}}{{end}}
+      {{else}}
+      <div class="two-col">
+        <p>{{T .Lang "yearend.pack_place_date"}}: ______________________</p>
+        <p>______________________ ______________________</p>
+      </div>
+      {{end}}
+    </section>
+
+    <section class="stack-sm">
+      <h2 class="section-title">{{T .Lang "yearend.pack_checks_title"}}</h2>
+      <ul class="item-list">
+        {{range .Pack.Gates}}
+        <li class="item-row"><strong>{{T $.Lang (printf "yearend.gate_%s" .Key)}}</strong> — {{T $.Lang (printf "yearend.gate_status_%s" .Status)}}{{if .AttestationReason}}: {{.AttestationReason}} ({{.AttestedBy}}, {{.AttestedAt}}){{end}}</li>
+        {{end}}
+      </ul>
+    </section>
+
+    {{if .Pack.TrialBalance.Rows}}
     <section class="stack-sm">
       <h2 class="section-title">{{T .Lang "reports.tb_title"}}</h2>
       <div class="table-wrap">
@@ -137,7 +110,7 @@
             </tr>
           </thead>
           <tbody>
-            {{range .TrialBalance.Rows}}
+            {{range .Pack.TrialBalance.Rows}}
             <tr>
               <td>{{.Code}}</td>
               <td>{{.Name $.Lang}}</td>
@@ -148,9 +121,9 @@
             {{end}}
             <tr class="row-total">
               <td colspan="2">{{T .Lang "reports.total"}}</td>
-              <td class="num">{{FormatEUR .TrialBalance.TotalDebitCents .Lang}}</td>
-              <td class="num">{{FormatEUR .TrialBalance.TotalCreditCents .Lang}}</td>
-              <td class="num">{{FormatEUR .TrialBalance.NetSumCents .Lang}}</td>
+              <td class="num">{{FormatEUR .Pack.TrialBalance.TotalDebitCents .Lang}}</td>
+              <td class="num">{{FormatEUR .Pack.TrialBalance.TotalCreditCents .Lang}}</td>
+              <td class="num">{{FormatEUR .Pack.TrialBalance.NetSumCents .Lang}}</td>
             </tr>
           </tbody>
         </table>
@@ -162,8 +135,29 @@
       <h2 class="section-title">{{T .Lang "yearend.what_next_title"}}</h2>
       <p>{{T .Lang "yearend.what_next_6b" .Status.Due6B}}</p>
       <p>{{T .Lang "yearend.what_next_prh" .Status.DuePRH}}</p>
+      <p class="muted-note">{{T .Lang "yearend.pack_not_filed"}}</p>
       <p class="muted-note"><strong>{{T .Lang "yearend.not_tax_advice"}}</strong></p>
     </section>
   </article>
 </section>
+{{end}}
+
+{{define "packLines"}}
+<div class="table-wrap">
+  <table class="data-table">
+    {{if .HasPrior}}<thead><tr><th></th><th class="num">{{T .Lang "yearend.col_year" .Year}}</th><th class="num">{{T .Lang "yearend.col_year" .PriorYear}}</th></tr></thead>{{end}}
+    <tbody>
+      {{range .Lines}}
+      <tr{{if .IsTotal}} class="row-total"{{else if .IsSubtotal}} class="row-subtotal"{{end}}>
+        <td>
+          <div><strong>{{.HeadingFI}}</strong></div>
+          <div class="field-hint">{{.HelperEN}}</div>
+        </td>
+        <td class="num"><strong>{{FormatEUR .AmountCents $.Lang}}</strong></td>
+        {{if .HasPrior}}<td class="num">{{FormatEUR .PriorCents $.Lang}}</td>{{end}}
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
 {{end}}

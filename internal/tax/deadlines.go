@@ -17,9 +17,14 @@ var ErrVATDeadlineMustBeFiledFromReturn = errors.New("VAT periods must be confir
 
 var ErrEUSalesDeadlineMustRecordSubmission = errors.New("record submission evidence from the EU sales list to complete its deadline")
 
+// ErrStatutoryDeadlineMustRecordFiling prevents marking a 6B or PRH deadline
+// done without submission evidence recorded on the year-end page.
+var ErrStatutoryDeadlineMustRecordFiling = errors.New("record 6B or PRH submission evidence on the year-end page to complete its deadline")
+
 // Filing stages of a done VAT deadline. A done VAT deadline means the return
 // was confirmed locally; only recorded evidence makes it submitted or accepted.
 const (
+	FilingStagePrepared   = "prepared"
 	FilingStageConfirmed  = "confirmed"
 	FilingStageSubmitted  = "submitted"
 	FilingStageAccepted   = "accepted"
@@ -35,8 +40,9 @@ type Deadline struct {
 	DueDate   string // YYYY-MM-DD
 	Status    string // "open" or "done"
 	DoneAt    string
-	// FilingStage is set on done VAT and EU sales deadlines; a legacy mark
-	// without filing evidence does not mean submitted.
+	// FilingStage is set on done VAT, EU sales, 6B and PRH deadlines, and on
+	// open 6B/PRH deadlines whose filing is prepared; a legacy mark without
+	// filing evidence does not mean submitted.
 	FilingStage string
 }
 
@@ -267,21 +273,45 @@ func annotateFilingStages(ctx context.Context, q ledger.Querier, list []Deadline
 	stages := make(map[string]string)
 	for rows.Next() {
 		var kind, period, stage string
-		if err := rows.Scan(&kind, &period, &stage); err != nil {
+		if err = rows.Scan(&kind, &period, &stage); err != nil {
 			return fmt.Errorf("scan filing stage: %w", err)
 		}
 		stages[kind+"|"+period] = stage
 	}
-	if err := rows.Err(); err != nil {
+	if err = rows.Err(); err != nil {
 		return fmt.Errorf("iterate filing stages: %w", err)
+	}
+	statutory, err := q.QueryContext(ctx, `SELECT e.kind, printf('%04d', e.year),
+		MAX(CASE e.stage WHEN 'accepted' THEN 3 WHEN 'submitted' THEN 2 ELSE 1 END)
+		FROM statutory_filing_events e GROUP BY e.kind, e.year`)
+	if err != nil {
+		return fmt.Errorf("load statutory filing stages: %w", err)
+	}
+	defer statutory.Close()
+	for statutory.Next() {
+		var kind, period string
+		var rank int
+		if err := statutory.Scan(&kind, &period, &rank); err != nil {
+			return fmt.Errorf("scan statutory filing stage: %w", err)
+		}
+		stages[kind+"|"+period] = []string{"", FilingStagePrepared, FilingStageSubmitted, FilingStageAccepted}[rank]
+	}
+	if err := statutory.Err(); err != nil {
+		return fmt.Errorf("iterate statutory filing stages: %w", err)
 	}
 	for i := range list {
 		d := &list[i]
-		if (d.Kind != "vat" && d.Kind != "eu_sales") || d.Status != "done" {
+		if (d.Kind == "6b" || d.Kind == "prh") && d.Status == "open" {
+			if stages[d.Kind+"|"+d.Period] == FilingStagePrepared {
+				d.FilingStage = FilingStagePrepared
+			}
+			continue
+		}
+		if d.Status != "done" {
 			continue
 		}
 		d.FilingStage = stages[d.Kind+"|"+d.Period]
-		if d.FilingStage == "" {
+		if d.FilingStage == "" || d.FilingStage == FilingStagePrepared {
 			d.FilingStage = FilingStageLegacyMark
 		}
 	}
@@ -393,6 +423,22 @@ func setDeadlineStatus(ctx context.Context, db *sql.DB, id int64, done *bool, us
 	}
 	if d.Kind == "eu_sales" {
 		return Deadline{}, ErrEUSalesDeadlineMustRecordSubmission
+	}
+	if d.Kind == "6b" || d.Kind == "prh" {
+		// Only filing evidence completes these deadlines. A legacy local
+		// mark without evidence may be undone.
+		markDone := d.Status == "open"
+		if done != nil {
+			markDone = *done
+		}
+		var evidence bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM statutory_filing_events
+			WHERE kind = ? AND printf('%04d', year) = ? AND stage IN ('submitted', 'accepted'))`, d.Kind, d.Period).Scan(&evidence); err != nil {
+			return Deadline{}, fmt.Errorf("check statutory filing evidence: %w", err)
+		}
+		if (markDone && d.Status != "done") || (!markDone && d.Status == "done" && evidence) {
+			return Deadline{}, ErrStatutoryDeadlineMustRecordFiling
+		}
 	}
 	if done != nil && *done == (d.Status == "done") {
 		if err := tx.Commit(); err != nil {

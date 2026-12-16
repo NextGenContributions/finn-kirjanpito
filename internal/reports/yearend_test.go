@@ -134,7 +134,7 @@ func TestClosingEntryMultiYearAndYearLock(t *testing.T) {
 	}
 
 	// Seal 2025 -> all 12 months locked; posting into 2025-08 fails with ErrPeriodLocked.
-	if lockYearErr := LockYear(ctx, sqlDB, 2025, nil, SealInput{}); lockYearErr != nil {
+	if lockYearErr := LockYear(ctx, sqlDB, 2025, nil, readySeal(t, sqlDB, 2025, nil, SealInput{})); lockYearErr != nil {
 		t.Fatalf("LockYear 2025: %v", lockYearErr)
 	}
 	if _, createEntryErr := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
@@ -345,7 +345,7 @@ func TestDecemberTraceVATFiledBeforeYearSeal(t *testing.T) {
 	// The completed close refuses a later P&L posting dated before the seal.
 	wantLock(t, postLines(sqlDB, "2025-06-15", acc6100, acc1910), ledger.LockClosingEntry, "2025")
 
-	if err := LockYear(ctx, sqlDB, 2025, admin, SealInput{Note: "Board approved"}); err != nil {
+	if err := LockYear(ctx, sqlDB, 2025, admin, readySeal(t, sqlDB, 2025, admin, SealInput{Note: "Board approved"})); err != nil {
 		t.Fatalf("seal 2025: %v", err)
 	}
 	wantReasons(t, sqlDB, "2025-12", "year_close 2025", "vat_filing 2025-Q4")
@@ -368,7 +368,7 @@ func TestDecemberTraceYearSealedBeforeVATFiling(t *testing.T) {
 	if _, err := PostYearEndClosing(ctx, sqlDB, 2025, admin); err != nil {
 		t.Fatal(err)
 	}
-	if err := LockYear(ctx, sqlDB, 2025, admin, SealInput{}); err != nil {
+	if err := LockYear(ctx, sqlDB, 2025, admin, readySeal(t, sqlDB, 2025, admin, SealInput{})); err != nil {
 		t.Fatal(err)
 	}
 	wantReasons(t, sqlDB, "2025-12", "year_close 2025")
@@ -394,10 +394,13 @@ func TestRemovingOneLockReasonNeverRemovesAnother(t *testing.T) {
 	sqlDB, admin := setupLockTrace(t)
 	member := createMember(t, sqlDB)
 	fileVAT(t, sqlDB, "2025-Q4", admin)
+	if _, err := PostYearEndDepreciation(ctx, sqlDB, 2025, admin); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := PostYearEndClosing(ctx, sqlDB, 2025, admin); err != nil {
 		t.Fatal(err)
 	}
-	if err := LockYear(ctx, sqlDB, 2025, admin, SealInput{}); err != nil {
+	if err := LockYear(ctx, sqlDB, 2025, admin, readySeal(t, sqlDB, 2025, admin, SealInput{})); err != nil {
 		t.Fatal(err)
 	}
 	if err := ledger.LockPeriodManual(ctx, sqlDB, "2025-11", admin, "auditor review"); err != nil {
@@ -488,7 +491,7 @@ func TestDormantYearSealNeedsAttestationAndActiveYearNeedsClosing(t *testing.T) 
 	if st, err := GetYearEndStatus(ctx, sqlDB, 2024); err != nil || !st.NothingToClose || st.YearLocked {
 		t.Fatalf("dormant status before seal: %+v, %v", st, err)
 	}
-	if err := LockYear(ctx, sqlDB, 2024, nil, SealInput{DormantAttestation: "No business activity in 2024"}); err != nil {
+	if err := LockYear(ctx, sqlDB, 2024, nil, readySeal(t, sqlDB, 2024, nil, SealInput{DormantAttestation: "No business activity in 2024"})); err != nil {
 		t.Fatalf("dormant seal: %v", err)
 	}
 	st, err := GetYearEndStatus(ctx, sqlDB, 2024)
@@ -554,7 +557,7 @@ func TestClosingReopenRequiresAdminReasonAndRecloseIsExplicit(t *testing.T) {
 	if _, reopenYearClosingErr := ReopenYearClosing(ctx, sqlDB, 2025, member, "x"); !errors.Is(reopenYearClosingErr, ledger.ErrAdminRequired) {
 		t.Fatalf("closing reopen by member: %v", reopenYearClosingErr)
 	}
-	if lockYearErr := LockYear(ctx, sqlDB, 2025, admin, SealInput{}); lockYearErr != nil {
+	if lockYearErr := LockYear(ctx, sqlDB, 2025, admin, readySeal(t, sqlDB, 2025, admin, SealInput{})); lockYearErr != nil {
 		t.Fatal(lockYearErr)
 	}
 	_, err = ReopenYearClosing(ctx, sqlDB, 2025, admin, "sealed")

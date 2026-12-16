@@ -737,6 +737,16 @@ func vatFilingConfirmSummary(name string, args json.RawMessage) string {
 		return "posts a journal entry between 2960 and the bank account"
 	case "vat_settlement/reverse":
 		return "posts a reversal entry and returns any matched bank row to the queue"
+	case "yearend_lock_year/":
+		return "seals the year and freezes an immutable, hashed statement version; changes then need an admin reopen with a reason"
+	case "yearend_attest/", "yearend_attest/attest":
+		return "records your reasoned attestation for this readiness gate (actor, reason, time)"
+	case "yearend_attest/withdraw":
+		return "withdraws the readiness attestation; the gate blocks the seal again"
+	case "yearend_adoption_record/":
+		return "records the immutable general meeting adoption date of the sealed statements"
+	case "yearend_filing_record/":
+		return "records immutable 6B/PRH filing evidence only; nothing is sent to Vero or PRH"
 	}
 	return ""
 }

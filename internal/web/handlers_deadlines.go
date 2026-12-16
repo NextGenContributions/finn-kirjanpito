@@ -134,6 +134,10 @@ func (s *Server) handleDeadlineToggle(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, i18n.T(lang, "deadlines.vat_file_from_return"), http.StatusConflict)
 			return
 		}
+		if errors.Is(err, tax.ErrStatutoryDeadlineMustRecordFiling) {
+			http.Error(w, i18n.T(lang, "deadlines.statutory_from_year_end"), http.StatusConflict)
+			return
+		}
 		if errors.Is(err, tax.ErrEUSalesDeadlineMustRecordSubmission) {
 			http.Error(w, i18n.T(lang, "eu_sales.err_deadline"), http.StatusConflict)
 			return

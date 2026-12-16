@@ -11,6 +11,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 )
 
@@ -30,7 +31,8 @@ func TestAppendixARegistry(t *testing.T) {
 	yearend_statements_pack_get deadlines_list deadline_set_status period_locks_list docs_search docs_read
 	glossary_get audit_log_list memory_read memory_update web_search web_scrape page_context_refresh
 	vat_return_submit vat_return_correct vat_settlement
-	eu_sales_list_get eu_sales_list_confirm eu_sales_list_correct eu_sales_list_submit`)
+	eu_sales_list_get eu_sales_list_confirm eu_sales_list_correct eu_sales_list_submit
+	yearend_readiness_get yearend_attest yearend_adoption_record yearend_filing_record`)
 	r := NewRegistry()
 	if len(r.tools) != len(names) {
 		t.Fatalf("registered tools: expected %d, registered %d", len(names), len(r.tools))
@@ -87,7 +89,7 @@ func TestServiceTools(t *testing.T) {
 			t.Fatalf("missing JSON field %s: %s (%v)", field, encoded, err)
 		}
 	}
-	names := strings.Fields(`context_get company_update contact_create contact_update report_trial_balance report_income_statement report_balance_sheet report_monthly_pl vat_return_get deadlines_list deadline_set_status yearend_status_get yearend_assets_list yearend_asset_create yearend_asset_update yearend_asset_delete yearend_post_depreciation yearend_post_closing yearend_notes_get yearend_notes_save yearend_lock_year yearend_statements_pack_get`)
+	names := strings.Fields(`context_get company_update contact_create contact_update report_trial_balance report_income_statement report_balance_sheet report_monthly_pl vat_return_get deadlines_list deadline_set_status yearend_status_get yearend_assets_list yearend_asset_create yearend_asset_update yearend_asset_delete yearend_post_depreciation yearend_post_closing yearend_notes_get yearend_notes_save yearend_lock_year yearend_statements_pack_get yearend_readiness_get yearend_attest yearend_adoption_record yearend_filing_record`)
 	for _, name := range names {
 		if got := call(name, `{"unknown":true}`); got.ErrorCode != "invalid_arguments" {
 			t.Fatalf("%s validation: %+v", name, got)
@@ -116,8 +118,9 @@ func TestServiceTools(t *testing.T) {
 		t.Fatalf("read-scope deadlines persisted rows: %d %v", persisted, err)
 	}
 	cc.Scope, cc.Confirmed = "write", false
-	for _, name := range []string{"yearend_post_depreciation", "yearend_post_closing", "yearend_lock_year"} {
-		if got := call(name, `{"year":2026}`); got.ConfirmRequired == nil {
+	lockArgs := `{"year":2026,"pack_digest":"` + strings.Repeat("0", 64) + `","preparer":"P","signatories":"S","board_approved_on":"2027-02-01"}`
+	for name, args := range map[string]string{"yearend_post_depreciation": `{"year":2026}`, "yearend_post_closing": `{"year":2026}`, "yearend_lock_year": lockArgs, "yearend_attest": `{"year":2026,"gate":"bank","reason":"r"}`} {
+		if got := call(name, args); got.ConfirmRequired == nil {
 			t.Fatalf("%s confirmation: %+v", name, got)
 		}
 	}
@@ -196,10 +199,12 @@ func TestServiceTools(t *testing.T) {
 	if got := call("deadline_set_status", fmt.Sprintf(`{"deadline_id":%d,"done":true}`, vatID)); got.ErrorCode != "vat_deadline_via_return" {
 		t.Fatalf("VAT deadline: %+v", got)
 	}
-	ok("deadline_set_status", fmt.Sprintf(`{"deadline_id":%d,"done":true}`, nonVAT), "deadline_done", []string{"deadlines", "dashboard"})
-	result := ok("deadline_set_status", fmt.Sprintf(`{"deadline_id":%d,"done":true}`, nonVAT), "", []string{"deadlines", "dashboard"})
-	if result["deadline"].(map[string]any)["status"] != "done" {
-		t.Fatalf("setting same status toggled deadline: %+v", result)
+	if got := call("deadline_set_status", fmt.Sprintf(`{"deadline_id":%d,"done":true}`, nonVAT)); got.ErrorCode != "statutory_filing_via_year_end" {
+		t.Fatalf("6B/PRH deadline marked done without filing evidence: %+v", got)
+	}
+	// A pre-P0.9 manual done mark carries no evidence and can still be undone.
+	if _, execErr := database.Exec(`UPDATE deadlines SET status = 'done', done_at = '2026-01-01' WHERE id = ?`, nonVAT); execErr != nil {
+		t.Fatal(execErr)
 	}
 	ok("deadline_set_status", fmt.Sprintf(`{"deadline_id":%d,"done":false}`, nonVAT), "deadline_reopened", []string{"deadlines", "dashboard"})
 	ok("yearend_status_get", `{"year":2026}`, "", nil)
@@ -240,9 +245,26 @@ func TestServiceTools(t *testing.T) {
 			t.Fatalf("missing pack %s", key)
 		}
 	}
-	lock := ok("yearend_lock_year", `{"year":2026}`, "yearend_locked", []string{"yearend", "settings", "dashboard"})
-	if len(lock["locked_months"].([]string)) != 12 {
-		t.Fatalf("locked months: %+v", lock)
+	if pack["filed"] != false || pack["sealed"] != false || len(pack["review_digest"].(string)) != 64 {
+		t.Fatalf("pack filing state: %+v", pack)
+	}
+	var filed int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM deadlines WHERE kind IN ('6b', 'prh') AND status = 'done'`).Scan(&filed); err != nil || filed != 0 {
+		t.Fatalf("reading the pack marked a statutory filing done: %d %v", filed, err)
+	}
+	readiness := ok("yearend_readiness_get", `{"year":2026}`, "", nil)["readiness"].(reports.Readiness)
+	if readiness.Ready {
+		t.Fatalf("unfinished year reported ready: %+v", readiness)
+	}
+	lockArgs = `{"year":2026,"pack_digest":"` + pack["review_digest"].(string) + `","preparer":"P","signatories":"S","board_approved_on":"2026-12-31"}`
+	if got := call("yearend_lock_year", lockArgs); got.ErrorCode != "year_not_ready" || !strings.Contains(got.Summary, "year_ended") {
+		t.Fatalf("premature tool seal: %+v", got)
+	}
+	if got := call("yearend_attest", `{"year":2026,"gate":"bank","reason":"looks fine"}`); got.ErrorCode != "gate_not_attestable" {
+		t.Fatalf("passing gate attested via tool: %+v", got)
+	}
+	if got := call("yearend_filing_record", `{"year":2026,"kind":"6b","stage":"submitted","channel":"omavero","date":"2026-12-01","reference":"X"}`); !got.IsError {
+		t.Fatalf("filing recorded for an unsealed year: %+v", got)
 	}
 	if _, execErr := database.Exec(`CREATE TRIGGER reject_deadlines BEFORE INSERT ON deadlines BEGIN SELECT RAISE(ABORT, 'sync failed'); END`); execErr != nil {
 		t.Fatal(execErr)

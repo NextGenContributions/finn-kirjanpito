@@ -52,6 +52,8 @@
               <span class="badge {{if eq .FilingStage "confirmed"}}badge-warn{{else}}badge-success{{end}}" data-filing-stage="{{.FilingStage}}">{{T $.Lang (printf "deadlines.stage_%s" .FilingStage)}}</span>
               {{else if eq .Status "done"}}
               <span class="badge badge-success">{{T $.Lang "deadlines.status_done"}}</span>
+              {{else if .FilingStage}}
+              <span class="badge badge-warn" data-filing-stage="{{.FilingStage}}">{{T $.Lang (printf "deadlines.stage_%s" .FilingStage)}}</span>
               {{else if .IsOverdue}}
               <span class="badge badge-danger">{{T $.Lang "deadlines.status_overdue"}}</span>
               {{else}}
@@ -61,6 +63,8 @@
                 {{if eq .Status "open"}}
                 <a class="btn btn-ghost btn-sm" href="{{.Href}}">{{if eq .Kind "vat"}}{{T $.Lang "deadlines.file_vat"}}{{else}}{{T $.Lang "common.view"}}{{end}}</a>
                 {{end}}
+              {{else if or (eq .Status "open") (ne .FilingStage "legacy_mark")}}
+                <a class="btn btn-ghost btn-sm" href="{{.Href}}?stage=filing">{{T $.Lang "deadlines.record_filing"}}</a>
               {{else}}
                 <form method="post" action="/deadlines/{{.ID}}/toggle">
                   <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
@@ -111,6 +115,8 @@
               <span class="badge {{if eq .FilingStage "confirmed"}}badge-warn{{else}}badge-success{{end}}" data-filing-stage="{{.FilingStage}}">{{T $.Lang (printf "deadlines.stage_%s" .FilingStage)}}</span>
               {{else if eq .Status "done"}}
               <span class="badge badge-success">{{T $.Lang "deadlines.status_done"}}</span>
+              {{else if .FilingStage}}
+              <span class="badge badge-warn" data-filing-stage="{{.FilingStage}}">{{T $.Lang (printf "deadlines.stage_%s" .FilingStage)}}</span>
               {{else if .IsOverdue}}
               <span class="badge badge-danger">{{T $.Lang "deadlines.status_overdue"}}</span>
               {{else}}
@@ -122,6 +128,8 @@
                 {{if eq .Status "open"}}
                 <a class="btn btn-ghost btn-sm" href="{{.Href}}">{{if eq .Kind "vat"}}{{T $.Lang "deadlines.file_vat"}}{{else}}{{T $.Lang "common.view"}}{{end}}</a>
                 {{end}}
+              {{else if or (eq .Status "open") (ne .FilingStage "legacy_mark")}}
+                <a class="btn btn-ghost btn-sm" href="{{.Href}}?stage=filing">{{T $.Lang "deadlines.record_filing"}}</a>
               {{else}}
                 <form method="post" action="/deadlines/{{.ID}}/toggle" class="inline-form">
                   <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">

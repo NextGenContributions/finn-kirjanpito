@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
@@ -26,7 +27,11 @@ func (r *Registry) registerYearEnd() {
 		{Name: "yearend_asset_delete", Description: "Delete a fixed asset", Mode: ModeDestructive, DirtyKeys: []string{"yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["asset_id"],"properties":{"asset_id":{"type":"integer","minimum":1}}}`), Handler: yearendAssetDelete},
 		{Name: "yearend_post_depreciation", Description: "Post year-end depreciation", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "journal", "reports", "dashboard"}, InputSchema: json.RawMessage(yearSchema), Handler: yearendWrite("depreciation")},
 		{Name: "yearend_post_closing", Description: "Post year-end closing", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "journal", "reports", "dashboard"}, InputSchema: json.RawMessage(yearSchema), Handler: yearendWrite("closing")},
-		{Name: "yearend_lock_year", Description: "Seal a financial year after its closing entry is posted (or, for a year with nothing to close, with a dormant_attestation)", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "settings", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["year"],"properties":{"year":{"type":"integer","minimum":1990,"maximum":2200},"note":{"type":"string","maxLength":500},"dormant_attestation":{"type":"string","maxLength":1000}}}`), Handler: yearendWrite("lock")},
+		{Name: "yearend_readiness_get", Description: "Get the closing readiness checklist: blocking gates (pass/fail/attested/not_applicable with fix_url and the facts an attestation must cover) and separate non-blocking warnings", InputSchema: json.RawMessage(yearSchema), Handler: yearendRead("readiness")},
+		{Name: "yearend_attest", Description: "Record (action attest) or withdraw (action withdraw) a reasoned attestation of one failing attestable readiness gate (vat, bank, purchase_evidence, fixed_assets, accruals, tax, comparatives). It records the user, reason and time and covers only the gate's current facts. Attest only what the user confirms after review", Mode: ModeDestructive, DirtyKeys: []string{"yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["year","gate","reason"],"properties":{"year":{"type":"integer","minimum":1990,"maximum":2200},"gate":{"type":"string","enum":["vat","bank","purchase_evidence","fixed_assets","accruals","tax","comparatives"]},"reason":{"type":"string","minLength":1,"maxLength":1000},"action":{"type":"string","enum":["attest","withdraw"]}}}`), Handler: yearendAttest},
+		{Name: "yearend_lock_year", Description: "Seal a financial year and freeze its statement version with hashes. Needs every readiness gate passing, the posted closing (or dormant_attestation for a year with nothing to close), pack_digest = review_digest from yearend_statements_pack_get, and sign-off: preparer, signatories (signing board members), board_approved_on, plus auditor_name and auditor_report_on when audited", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "settings", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["year","pack_digest","preparer","signatories","board_approved_on"],"properties":{"year":{"type":"integer","minimum":1990,"maximum":2200},"note":{"type":"string","maxLength":500},"dormant_attestation":{"type":"string","maxLength":1000},"pack_digest":{"type":"string","pattern":"^[0-9a-f]{64}$"},"preparer":{"type":"string","minLength":1,"maxLength":200},"signatories":{"type":"string","minLength":1,"maxLength":1000},"board_approved_on":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"audited":{"type":"boolean"},"auditor_name":{"type":"string","maxLength":200},"auditor_report_on":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"}}}`), Handler: yearendWrite("lock")},
+		{Name: "yearend_adoption_record", Description: "Record the general meeting's adoption date of the sealed statement version (immutable). Needed before the PRH filing", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["year","adopted_on"],"properties":{"year":{"type":"integer","minimum":1990,"maximum":2200},"adopted_on":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"note":{"type":"string","maxLength":1000}}}`), Handler: yearendAdoption},
+		{Name: "yearend_filing_record", Description: "Record immutable evidence for the corporate income tax return (kind 6b) or the PRH financial statements filing (kind prh) of the sealed version: stage prepared, submitted (channel omavero/ytj/paper, date, authority reference or receipt; completes the deadline) or accepted. Nothing is sent to Vero or PRH: the user files outside the app first. Printing or exporting never records a filing", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "deadlines", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["year","kind","stage","date"],"properties":{"year":{"type":"integer","minimum":1990,"maximum":2200},"kind":{"type":"string","enum":["6b","prh"]},"stage":{"type":"string","enum":["prepared","submitted","accepted"]},"channel":{"type":"string","enum":["omavero","ytj","paper"]},"date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"reference":{"type":"string","maxLength":200},"note":{"type":"string","maxLength":1000},"attachment_id":{"type":"string"},"filename":{"type":"string"},"content_base64":{"type":"string"}}}`), Handler: yearendFiling},
 		{Name: "yearend_notes_save", Description: "Save year-end notes", Mode: ModeWrite, DirtyKeys: []string{"yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["year"],"properties":{"year":{"type":"integer","minimum":1990,"maximum":2200},"accounting_principles":{"type":"string"},"commitments":{"type":"string"},"related_party_notes":{"type":"string"},"auditor_note":{"type":"string"},"employee_avg":{"type":"integer","minimum":0}}}`), Handler: yearendNotesSave},
 	}
 	for _, tool := range tools {
@@ -44,6 +49,14 @@ func yearendRead(kind string) func(context.Context, CallContext, json.RawMessage
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return toolError("invalid_arguments", err.Error())
 		}
+		if kind == "readiness" {
+			rd, err := reports.GetReadiness(ctx, cc.DB, a.Year, time.Now().UTC())
+			if err != nil {
+				return domainError(err)
+			}
+			link := fmt.Sprintf("/year-end/%d?stage=readiness", a.Year)
+			return ToolResult{Data: map[string]any{"readiness": rd, "link": link}, Summary: "Read year-end readiness", Link: link}
+		}
 		if kind == "notes" {
 			notes, err := reports.GetYearEndNotes(ctx, cc.DB, a.Year)
 			if err != nil {
@@ -56,7 +69,11 @@ func yearendRead(kind string) func(context.Context, CallContext, json.RawMessage
 			return domainError(err)
 		}
 		if kind == "status" {
-			return ToolResult{Data: map[string]any{"status": status}, Summary: "Read year-end status"}
+			filings, filingsErr := reports.GetStatutoryFilings(ctx, cc.DB, a.Year, time.Now().UTC())
+			if filingsErr != nil {
+				return domainError(filingsErr)
+			}
+			return ToolResult{Data: map[string]any{"status": status, "filings": filings}, Summary: "Read year-end status"}
 		}
 		assets, err := reports.ListAssets(ctx, cc.DB, a.Year, status.FYStartDate, status.FYEndDate)
 		if err != nil {
@@ -68,28 +85,32 @@ func yearendRead(kind string) func(context.Context, CallContext, json.RawMessage
 		if kind == "assets" {
 			return ToolResult{Data: map[string]any{"assets": assets}, Summary: "Listed fixed assets"}
 		}
-		company, err := invoicing.LoadCompanyProfile(ctx, cc.DB)
-		if err != nil {
-			return domainError(err)
-		}
-		income, err := reports.PMAIncomeStatement(ctx, cc.DB, status.FYStartDate, status.FYEndDate)
-		if err != nil {
-			return domainError(err)
-		}
-		balance, err := reports.PMABalanceSheet(ctx, cc.DB, status.FYEndDate)
-		if err != nil {
-			return domainError(err)
-		}
-		trial, err := reports.BuildTrialBalance(ctx, cc.DB, status.FYEndDate)
-		if err != nil {
-			return domainError(err)
-		}
-		notes, err := reports.GetYearEndNotes(ctx, cc.DB, a.Year)
-		if err != nil {
-			return domainError(err)
-		}
 		link := fmt.Sprintf("/year-end/%d/pack", a.Year)
-		return ToolResult{Data: map[string]any{"company": company, "status": status, "income_statement": income, "balance_sheet": balance, "trial_balance": trial, "notes": notes, "assets": assets, "print_url": link, "disclaimer": i18n.T(cc.Lang, "app.footer_disclaimer")}, Summary: "Generated financial statements pack", Link: link}
+		data := map[string]any{"status": status, "assets": assets, "print_url": link, "disclaimer": i18n.T(cc.Lang, "app.footer_disclaimer"),
+			"filed": false, "filing_note": "Reading or printing the pack records no 6B or PRH filing; use yearend_filing_record after filing outside the app."}
+		version, err := reports.GetActiveStatementVersion(ctx, cc.DB, a.Year)
+		if err != nil {
+			return domainError(err)
+		}
+		var pack reports.StatementPack
+		if version != nil {
+			pack = version.Pack.StatementPack
+			data["statement_version"] = version
+			data["sign_off"] = version.Pack.SignOff
+			data["sealed"] = true
+		} else {
+			var rd reports.Readiness
+			var digest string
+			pack, rd, digest, err = reports.BuildStatementPack(ctx, cc.DB, a.Year, time.Now().UTC())
+			if err != nil {
+				return domainError(err)
+			}
+			data["review_digest"], data["readiness"], data["sealed"] = digest, rd, false
+		}
+		data["company"], data["income_statement"], data["balance_sheet"] = pack.Company, pack.IncomeStatement, pack.BalanceSheet
+		data["trial_balance"], data["notes"], data["comparatives"] = pack.TrialBalance, pack.Notes, pack.Comparatives
+		data["comparatives_source"], data["gates"] = pack.ComparativesSource, pack.Gates
+		return ToolResult{Data: data, Summary: "Generated financial statements pack", Link: link}
 	}
 }
 
@@ -173,6 +194,13 @@ func yearendWrite(kind string) func(context.Context, CallContext, json.RawMessag
 			Year               int    `json:"year"`
 			Note               string `json:"note"`
 			DormantAttestation string `json:"dormant_attestation"`
+			PackDigest         string `json:"pack_digest"`
+			Preparer           string `json:"preparer"`
+			Signatories        string `json:"signatories"`
+			BoardApprovedOn    string `json:"board_approved_on"`
+			Audited            bool   `json:"audited"`
+			AuditorName        string `json:"auditor_name"`
+			AuditorReportOn    string `json:"auditor_report_on"`
 		}
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return toolError("invalid_arguments", err.Error())
@@ -197,10 +225,16 @@ func yearendWrite(kind string) func(context.Context, CallContext, json.RawMessag
 			if err != nil {
 				return domainError(err)
 			}
-			if err = reports.LockYear(ctx, cc.DB, a.Year, &cc.User.ID, reports.SealInput{Note: a.Note, DormantAttestation: a.DormantAttestation}); err != nil {
+			res, err := reports.SealYear(ctx, cc.DB, a.Year, &cc.User.ID, reports.SealInput{
+				Note: a.Note, DormantAttestation: a.DormantAttestation, ReviewDigest: a.PackDigest,
+				Preparer: a.Preparer, Signatories: a.Signatories, BoardApprovedOn: a.BoardApprovedOn,
+				Audited: a.Audited, AuditorName: a.AuditorName, AuditorReportOn: a.AuditorReportOn,
+			})
+			if err != nil {
 				return domainError(err)
 			}
 			data["locked_months"] = status.Months
+			data["statement_version"], data["pack_hash"], data["already_sealed"] = res.Version, res.PackHash, res.AlreadySealed
 		}
 		return ToolResult{Data: data, Summary: "Updated year-end", Link: link}
 	}
@@ -228,4 +262,86 @@ func yearendNotesSave(ctx context.Context, cc CallContext, raw json.RawMessage) 
 	}
 	link := fmt.Sprintf("/year-end/%d", a.Year)
 	return ToolResult{Data: map[string]any{"notes": notes, "link": link}, Summary: "Saved year-end notes", Link: link}
+}
+
+func yearendAttest(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a struct {
+		Year   int    `json:"year"`
+		Gate   string `json:"gate"`
+		Reason string `json:"reason"`
+		Action string `json:"action"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	var err error
+	if a.Action == "withdraw" {
+		err = reports.WithdrawAttestation(ctx, cc.DB, a.Year, a.Gate, a.Reason, &cc.User.ID)
+	} else {
+		err = reports.AttestGate(ctx, cc.DB, a.Year, a.Gate, a.Reason, &cc.User.ID)
+	}
+	if err != nil {
+		return domainError(err)
+	}
+	rd, err := reports.GetReadiness(ctx, cc.DB, a.Year, time.Now().UTC())
+	if err != nil {
+		return domainError(err)
+	}
+	link := fmt.Sprintf("/year-end/%d?stage=readiness", a.Year)
+	return ToolResult{Data: map[string]any{"gate": rd.Gate(a.Gate), "ready": rd.Ready, "failing": rd.Failing, "link": link}, Summary: "Updated year-end attestation", Link: link}
+}
+
+func yearendAdoption(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a struct {
+		Year      int    `json:"year"`
+		AdoptedOn string `json:"adopted_on"`
+		Note      string `json:"note"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	if err := reports.RecordAdoption(ctx, cc.DB, reports.AdoptionInput{Year: a.Year, AdoptedOn: a.AdoptedOn, Note: a.Note, UserID: &cc.User.ID}); err != nil {
+		return domainError(err)
+	}
+	link := fmt.Sprintf("/year-end/%d?stage=filing", a.Year)
+	return ToolResult{Data: map[string]any{"year": a.Year, "adopted_on": a.AdoptedOn, "link": link}, Summary: "Recorded adoption of the financial statements", Link: link}
+}
+
+func yearendFiling(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a struct {
+		Year         int    `json:"year"`
+		Kind         string `json:"kind"`
+		Stage        string `json:"stage"`
+		Channel      string `json:"channel"`
+		Date         string `json:"date"`
+		Reference    string `json:"reference"`
+		Note         string `json:"note"`
+		AttachmentID string `json:"attachment_id"`
+		Filename     string `json:"filename"`
+		Content      string `json:"content_base64"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	var receipt *files.Upload
+	if a.AttachmentID != "" || a.Content != "" || a.Filename != "" {
+		upload, closeUpload, fail := toolUpload(ctx, cc, a.AttachmentID, a.Filename, a.Content)
+		if fail != nil {
+			return *fail
+		}
+		defer closeUpload()
+		receipt = upload
+	}
+	if err := reports.RecordStatutoryFiling(ctx, cc.DB, cc.FileStore, reports.FilingInput{
+		Year: a.Year, Kind: a.Kind, Stage: a.Stage, Channel: a.Channel, Date: a.Date,
+		Reference: a.Reference, Note: a.Note, Receipt: receipt, UserID: &cc.User.ID,
+	}); err != nil {
+		return domainError(err)
+	}
+	filings, err := reports.GetStatutoryFilings(ctx, cc.DB, a.Year, time.Now().UTC())
+	if err != nil {
+		return domainError(err)
+	}
+	link := fmt.Sprintf("/year-end/%d?stage=filing", a.Year)
+	return ToolResult{Data: map[string]any{"filings": filings, "link": link}, Summary: fmt.Sprintf("Recorded %s %s evidence", a.Kind, a.Stage), Link: link}
 }

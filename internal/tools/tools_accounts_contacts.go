@@ -235,6 +235,31 @@ func domainError(err error) ToolResult {
 		result.ErrorCode, result.ErrorHint = "invalid_status_transition", "Only drafts can be edited; use a credit or reversal for posted invoices."
 	case errors.Is(err, tax.ErrVATDeadlineMustBeFiledFromReturn):
 		result.ErrorCode, result.ErrorHint = "vat_deadline_via_return", "Confirm the VAT return with vat_return_confirm; it closes the VAT deadline."
+	case errors.Is(err, tax.ErrStatutoryDeadlineMustRecordFiling):
+		result.ErrorCode, result.ErrorHint = "statutory_filing_via_year_end", "Record the actual 6B or PRH submission evidence with yearend_filing_record; printing or exporting never marks it filed."
+	case errors.Is(err, reports.ErrYearNotReady):
+		result.ErrorCode, result.ErrorHint = "year_not_ready", "Fix each failing gate from yearend_readiness_get, or record a reasoned yearend_attest where the gate is attestable."
+	case errors.Is(err, reports.ErrPackReviewRequired):
+		result.ErrorCode, result.ErrorHint = "pack_review_required", "Get yearend_statements_pack_get, review it with the user and pass its review_digest as pack_digest."
+	case errors.Is(err, reports.ErrPackStale):
+		result.ErrorCode, result.ErrorHint = "pack_stale", "The books, notes or attestations changed since the review; get yearend_statements_pack_get again and review the new pack."
+	case errors.Is(err, reports.ErrInvalidSignOff):
+		result.ErrorCode, result.ErrorHint = "invalid_sign_off", "Give preparer, signatories and board_approved_on (after the year end, not in the future); auditor_name and auditor_report_on when audited."
+	case errors.Is(err, reports.ErrGateNotAttestable):
+		result.ErrorCode, result.ErrorHint = "gate_not_attestable", "Only failing attestable gates accept an attestation; fix the others in the books."
+	case errors.Is(err, reports.ErrAttestationNotFound), errors.Is(err, reports.ErrNoStatementVersion):
+		result.ErrorCode = "not_found"
+	case errors.Is(err, reports.ErrActorRequired), errors.Is(err, reports.ErrAttestationLength), errors.Is(err, reports.ErrInvalidAdoption),
+		errors.Is(err, reports.ErrInvalidFiling):
+		result.ErrorCode = "invalid_arguments"
+	case errors.Is(err, reports.ErrAdoptionRecorded), errors.Is(err, reports.ErrFilingRecorded):
+		result.ErrorCode, result.ErrorHint = "already_recorded", "Evidence is immutable; reopen the year to create a new statement version if the facts changed."
+	case errors.Is(err, reports.ErrFilingEvidenceRequired):
+		result.ErrorCode, result.ErrorHint = "evidence_required", "Give the authority's reference or attach the receipt."
+	case errors.Is(err, reports.ErrFilingOrder):
+		result.ErrorCode, result.ErrorHint = "filing_order", "Record the submission before the acceptance."
+	case errors.Is(err, reports.ErrAdoptionRequired):
+		result.ErrorCode, result.ErrorHint = "adoption_required", "Record the general meeting's adoption with yearend_adoption_record before the PRH filing."
 	case errors.Is(err, tax.ErrEUSalesDeadlineMustRecordSubmission):
 		result.ErrorCode, result.ErrorHint = "eu_sales_deadline_via_list", "Record actual submission evidence with eu_sales_list_submit to complete the deadline."
 	case errors.Is(err, reports.ErrAssetHasDepreciations):

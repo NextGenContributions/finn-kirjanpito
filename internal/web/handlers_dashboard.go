@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/bank"
@@ -178,6 +179,15 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 						IsError: isOverdue,
 					})
 				}
+			} else if (d.Kind == "6b" || d.Kind == "prh") && (isOverdue || daysLeft <= 60) {
+				// 6B and PRH complete only from recorded submission evidence.
+				view.Attention = append(view.Attention, attentionItem{
+					TextKey: "dashboard.att_filing_pending_" + d.Kind,
+					Arg1:    d.Period,
+					Arg2:    d.DueDate,
+					Href:    "/year-end/" + d.Period + "?stage=filing",
+					IsError: isOverdue,
+				})
 			} else if isOverdue {
 				view.Attention = append(view.Attention, attentionItem{
 					TextKey: "dashboard.att_deadline_overdue",
@@ -202,6 +212,10 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		slog.Error("sync deadlines for dashboard", "error", syncErr)
+	}
+
+	if item, ok := s.unsealedYearAttention(ctx, fyStartYear-1, cal.FYStartMonth); ok {
+		view.Attention = append(view.Attention, item)
 	}
 
 	view.Guides = []helpArticleMeta{
@@ -325,4 +339,29 @@ func dashboardDeadlineLabel(d tax.Deadline) (string, string) {
 	default:
 		return "dashboard.deadline_vat", d.Period
 	}
+}
+
+// unsealedYearAttention flags an ended financial year that has postings but no
+// active seal, so the close checklist is not forgotten.
+func (s *Server) unsealedYearAttention(ctx context.Context, year, fyStartMonth int) (attentionItem, bool) {
+	start, end := tax.FinancialYearBounds(year, fyStartMonth)
+	startStr, endStr := start.Format("2006-01-02"), end.Format("2006-01-02")
+	var postings, sealed int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM journal_entries WHERE date BETWEEN ? AND ?`, startStr, endStr).Scan(&postings); err != nil {
+		slog.Error("dashboard unsealed year postings", "error", err)
+		return attentionItem{}, false
+	}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM fiscal_year_seals WHERE year = ? AND reopened_at IS NULL`, year).Scan(&sealed); err != nil {
+		slog.Error("dashboard unsealed year seal", "error", err)
+		return attentionItem{}, false
+	}
+	if postings == 0 || sealed > 0 {
+		return attentionItem{}, false
+	}
+	return attentionItem{
+		TextKey: "dashboard.att_year_unsealed",
+		Arg1:    strconv.Itoa(year),
+		Arg2:    endStr,
+		Href:    "/year-end/" + strconv.Itoa(year) + "?stage=readiness",
+	}, true
 }

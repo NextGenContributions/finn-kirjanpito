@@ -13,6 +13,15 @@ Every Finnish limited company (**Oy**) must prepare statutory **financial statem
 7. **Review notes and print statements pack**: Confirm your PMA notes (accounting principles, average staff, related-party loans, commitments, audit exemption) and verify that the statutory Finnish layout balances (`Vastaavaa = Vastattavaa`).
 8. **Lock the financial year**: Lock all 12 months so historical records remain immutable.
 
+## The staged Year End page
+
+The page has five stages: **Review → Readiness → Statements & notes → Sign-off → Filing**.
+
+- **Readiness** checks the books (year ended, balanced statements, closing, VAT, bank, receipts, assets, accruals, tax, comparatives, notes). Sealing is refused until every blocking check passes; each links to its fix. Where judgement is allowed, record an **attestation** with a reason; it fails again if the figures change. Warnings do not block.
+- **Sign-off** records the preparer, signing board members, board approval date and auditor. If the books, notes or attestations change after your review, review the pack again.
+- Sealing freezes a hashed **statement version**; notes cannot change while sealed. An admin reopen with a reason creates a new version.
+- **Filing** tracks **6B** and **PRH** separately (prepared, submitted with reference, accepted). Record the adoption date before PRH. Printing never marks anything filed, and the app sends nothing to Vero or PRH.
+
 ## Statutory filing deadlines after year end
 
 - **4 months (30 April for a calendar-year Oy)**: Board approves and signs the statements; file corporate tax return **Form 6B** and statements in **MyTax (OmaVero)**.

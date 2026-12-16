@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Year-end close gates (P0.9)**: the Year End page is a staged workflow (Review → Readiness → Statements & notes → Sign-off → Filing). A readiness checklist computed from the books (year ended, balanced TB/BS, current closing, VAT filed and classified, bank, purchase evidence, fixed assets, accruals, tax, comparatives, notes) blocks the seal and names failing gates; attestable gates take a reasoned, audited attestation tied to the current figures. Non-blocking warnings are listed separately.
+- Sealing needs the reviewed pack digest and sign-off (preparer, signatories, board approval, auditor), and freezes an immutable, hashed statement version with notes and comparatives (migration `0020_year_end_close.sql`). Notes cannot change while sealed; reopen supersedes the version with a reason.
+- Separate 6B and PRH filing states (prepared/submitted/accepted) with evidence, adoption date, deadline completion only from submission evidence, and dashboard reminders. Printing never marks anything filed. New MCP tools: `yearend_readiness_get`, `yearend_attest`, `yearend_adoption_record`, `yearend_filing_record`; `yearend_lock_year` now needs `pack_digest` and sign-off.
+
 ## [1.5.0] - 2026-12-16
 
 ### Added

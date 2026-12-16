@@ -25,7 +25,25 @@ type pageTemplates struct {
 
 func loadTemplates() (*pageTemplates, error) {
 	funcs := template.FuncMap{
-		"T":             i18n.T,
+		"T": i18n.T,
+		"TArgs": func(lang, key string, args []any) string {
+			return i18n.T(lang, key, args...)
+		},
+		"dict": func(kv ...any) map[string]any {
+			m := make(map[string]any, len(kv)/2)
+			for i := 0; i+1 < len(kv); i += 2 {
+				if k, ok := kv[i].(string); ok {
+					m[k] = kv[i+1]
+				}
+			}
+			return m
+		},
+		"ShortHash": func(h string) string {
+			if len(h) > 12 {
+				return h[:12]
+			}
+			return h
+		},
 		"FormatEUR":     money.FormatEUR,
 		"FormatAmount":  money.FormatAmount,
 		"FormatQty":     invoicing.FormatQtyMilli,

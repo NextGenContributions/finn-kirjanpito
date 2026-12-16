@@ -214,6 +214,9 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("POST /year-end/{year}/close/reopen", s.requireAuth(s.handleYearEndReopenClosing))
 	mux.HandleFunc("POST /year-end/{year}/depreciation/{entry}/reverse", s.requireAuth(s.handleYearEndDepreciationReverse))
 	mux.HandleFunc("GET /year-end/{year}/pack", s.requireAuth(s.handleYearEndPack))
+	mux.HandleFunc("POST /year-end/{year}/attest", s.requireAuth(s.handleYearEndAttest))
+	mux.HandleFunc("POST /year-end/{year}/adoption", s.requireAuth(s.handleYearEndAdoption))
+	mux.HandleFunc("POST /year-end/{year}/filings/{kind}", s.requireAuth(s.handleYearEndFiling))
 
 	// Deadlines
 	mux.HandleFunc("GET /deadlines", s.requireAuth(s.handleDeadlinesList))

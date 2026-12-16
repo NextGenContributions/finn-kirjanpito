@@ -2,7 +2,9 @@
 <section class="stack-lg">
   <div class="page-head page-head-row">
     <div>
-      <h1 class="page-title">{{T .Lang "yearend.title"}} — {{.Status.Year}}</h1>
+      <h1 class="page-title">{{T .Lang "yearend.title"}} — {{.Status.Year}}
+        <a class="help-q" href="/help/year-end" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+      </h1>
       <p class="page-subtitle">{{.Company.Name}} · {{.Status.FYStartDate}} – {{.Status.FYEndDate}}</p>
     </div>
     <div class="btn-group">
@@ -23,57 +25,15 @@
   </div>
   {{end}}
 
-  <section class="card stack-md">
-    <h2 class="section-title">{{T .Lang "yearend.checklist_title"}}</h2>
-    <p class="why-box">{{T .Lang "yearend.checklist_why"}}</p>
-    <ol class="checklist">
-      <li class="checklist-item{{if eq .Status.MissingReceiptsCount 0}} is-done{{end}}">
-        <span class="check-badge">{{if eq .Status.MissingReceiptsCount 0}}✓{{else}}1{{end}}</span>
-        <a class="check-label" href="/purchases">{{T .Lang "yearend.step_receipts" .Status.MissingReceiptsCount}}</a>
-        <span class="check-status">{{if eq .Status.MissingReceiptsCount 0}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
-      </li>
-      <li class="checklist-item{{if eq .Status.UnmatchedBankCount 0}} is-done{{end}}">
-        <span class="check-badge">{{if eq .Status.UnmatchedBankCount 0}}✓{{else}}2{{end}}</span>
-        <a class="check-label" href="/bank">{{T .Lang "yearend.step_bank" .Status.UnmatchedBankCount}}</a>
-        <span class="check-status">{{if eq .Status.UnmatchedBankCount 0}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
-      </li>
-      <li class="checklist-item{{if eq .Status.UnfiledVATCount 0}} is-done{{end}}">
-        <span class="check-badge">{{if eq .Status.UnfiledVATCount 0}}✓{{else}}3{{end}}</span>
-        <a class="check-label" href="/vat">{{T .Lang "yearend.step_vat" .Status.UnfiledVATCount}}</a>
-        <span class="check-status">{{if eq .Status.UnfiledVATCount 0}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
-      </li>
-      <li class="checklist-item">
-        <span class="check-badge">4</span>
-        <a class="check-label" href="/journal/new">{{T .Lang "yearend.step_accruals" .Status.ManualAccrualsCount}}</a>
-        <span class="check-status">{{T .Lang "yearend.status_optional"}}</span>
-      </li>
-      <li class="checklist-item{{if eq .Status.UndepreciatedAssetsCount 0}} is-done{{end}}">
-        <span class="check-badge">{{if eq .Status.UndepreciatedAssetsCount 0}}✓{{else}}5{{end}}</span>
-        <span class="check-label">{{T .Lang "yearend.step_depreciation" .Status.UndepreciatedAssetsCount}}</span>
-        <span class="check-status">{{if eq .Status.UndepreciatedAssetsCount 0}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
-      </li>
-      <li class="checklist-item{{if .Status.ClosingDone}} is-done{{end}}">
-        <span class="check-badge">{{if .Status.ClosingDone}}✓{{else}}6{{end}}</span>
-        <span class="check-label">
-          {{T .Lang "yearend.step_closing"}}
-          {{if .Status.ClosingEntryID}} (<a href="/journal/{{DerefInt64 .Status.ClosingEntryID}}">#{{DerefInt64 .Status.ClosingEntryID}}</a>){{end}}
-        </span>
-        <span class="check-status">{{if .Status.ClosingDone}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
-      </li>
-      <li class="checklist-item{{if .Status.NotesSaved}} is-done{{end}}">
-        <span class="check-badge">{{if .Status.NotesSaved}}✓{{else}}7{{end}}</span>
-        <a class="check-label" href="/year-end/{{.Status.Year}}/pack">{{T .Lang "yearend.step_notes"}}</a>
-        <span class="check-status">{{if .Status.NotesSaved}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
-      </li>
-      <li class="checklist-item{{if .Status.YearLocked}} is-done{{end}}">
-        <span class="check-badge">{{if .Status.YearLocked}}✓{{else}}8{{end}}</span>
-        <span class="check-label">{{T .Lang "yearend.step_lock"}}</span>
-        <span class="check-status">{{if .Status.YearLocked}}{{T .Lang "dashboard.status_done"}}{{else}}{{T .Lang "dashboard.status_pending"}}{{end}}</span>
-      </li>
-    </ol>
-  </section>
+  <nav class="btn-group" aria-label="{{T .Lang "yearend.title"}}" data-yearend-stages>
+    {{range .Stages}}
+    <a class="btn btn-sm {{if .Current}}btn-primary{{else}}btn-ghost{{end}}" href="/year-end/{{$.Status.Year}}?stage={{.Key}}"{{if .Current}} aria-current="step"{{end}} data-stage="{{.Key}}">{{if .Done}}✓ {{end}}{{T $.Lang (printf "yearend.stage_%s" .Key)}}</a>
+    {{end}}
+  </nav>
+  <p class="why-box">{{T .Lang (printf "yearend.stage_%s_why" .Stage)}}</p>
 
-  <section class="card stack-md">
+  {{if eq .Stage "review"}}
+  <section class="card stack-md" id="assets">
     <div class="card-head">
       <h2 class="section-title">{{T .Lang "yearend.assets_title"}}</h2>
       {{if not .Status.YearLocked}}
@@ -206,8 +166,7 @@
     </form>
   </section>
 
-  <div class="two-col">
-    <section class="card stack-md">
+  <section class="card stack-md" id="closing">
       <h2 class="section-title">
         {{T .Lang "yearend.closing_title"}}
         <a class="help-q" href="/help/year-end" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
@@ -237,50 +196,122 @@
       </form>
       {{end}}
 
-      <hr>
+  </section>
+  {{end}}
 
-      <h2 class="section-title">{{T .Lang "yearend.lock_title"}}</h2>
-      <p class="why-box">{{T .Lang "yearend.lock_why"}}</p>
-      {{if .Status.YearLocked}}
-      <span class="badge badge-success">{{T .Lang "yearend.locked_banner"}}</span>
-      {{if .IsAdmin}}
-      <form method="post" action="/year-end/{{.Status.Year}}/reopen" class="stack-sm">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <p class="field-hint">{{T .Lang "yearend.reopen_year_why"}}</p>
-        <div class="field">
-          <label for="reopen-year-reason">{{T .Lang "common.reason"}}</label>
-          <input id="reopen-year-reason" type="text" name="reason" required>
+  {{if eq .Stage "readiness"}}
+  <section class="card stack-md" id="readiness">
+    <h2 class="section-title">{{T .Lang "yearend.stage_readiness"}}</h2>
+    {{if .Readiness.Ready}}
+    <p class="alert alert-success">{{T .Lang "yearend.readiness_ready"}}</p>
+    {{else}}
+    <p class="alert alert-warn">{{T .Lang "yearend.readiness_not_ready" (len .Readiness.Failing)}}</p>
+    {{end}}
+    <p class="field-hint">{{T .Lang "yearend.attest_hint"}}</p>
+    <ol class="checklist">
+      {{range .Readiness.Gates}}
+      <li class="checklist-item{{if .Passed}} is-done{{end}}" data-gate="{{.Key}}" data-gate-status="{{.Status}}">
+        <span class="check-badge">{{if .Passed}}✓{{else}}!{{end}}</span>
+        <div class="check-label stack-xs">
+          <strong>{{T $.Lang (printf "yearend.gate_%s" .Key)}}</strong>
+          <span>{{TArgs $.Lang .DetailKey .DetailArgs}}</span>
+          <span class="field-hint">{{T $.Lang (printf "yearend.gate_%s_why" .Key)}}</span>
+          {{with .Attestation}}
+          <span class="field-hint">{{T $.Lang "yearend.attested_meta" (or .AttestedBy "—") .AttestedAt .Reason}}</span>
+          {{end}}
+          {{if .AttestationStale}}<span class="badge badge-warn">{{T $.Lang "yearend.attestation_stale"}}</span>{{end}}
+          {{if and (not $.Status.YearLocked) .Attestable (eq .Status "fail")}}
+          <form method="post" action="/year-end/{{$.Status.Year}}/attest" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <input type="hidden" name="stage" value="readiness">
+            <input type="hidden" name="gate" value="{{.Key}}">
+            <input type="text" name="reason" class="compact-input" required maxlength="1000" placeholder="{{T $.Lang "yearend.attest_reason"}}" aria-label="{{T $.Lang "yearend.attest_reason"}}">
+            <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "yearend.attest_btn"}}</button>
+          </form>
+          {{end}}
+          {{if and (not $.Status.YearLocked) .Attestation}}
+          <form method="post" action="/year-end/{{$.Status.Year}}/attest" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+            <input type="hidden" name="stage" value="readiness">
+            <input type="hidden" name="gate" value="{{.Key}}">
+            <input type="hidden" name="action" value="withdraw">
+            <input type="text" name="reason" class="compact-input" required placeholder="{{T $.Lang "common.reason_placeholder"}}" aria-label="{{T $.Lang "common.reason_placeholder"}}">
+            <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "yearend.withdraw_btn"}}</button>
+          </form>
+          {{end}}
         </div>
-        <button type="submit" class="btn btn-danger btn-sm">{{T .Lang "yearend.reopen_year_btn"}}</button>
-      </form>
+        <span class="check-status">
+          <span class="badge {{if eq .Status "fail"}}badge-warn{{else if eq .Status "attested"}}badge-muted{{else}}badge-success{{end}}">{{T $.Lang (printf "yearend.gate_status_%s" .Status)}}</span>
+          {{if and .FixURL (eq .Status "fail")}}<a class="btn btn-ghost btn-sm" href="{{.FixURL}}">{{T $.Lang "yearend.fix_link"}}</a>{{end}}
+        </span>
+      </li>
       {{end}}
-      {{else}}
-      {{if and (not .Status.ClosingDone) (not .Status.NothingToClose)}}
-      <p class="alert alert-warn">{{T .Lang "yearend.err_closing_required"}}</p>
-      {{end}}
-      <form method="post" action="/year-end/{{.Status.Year}}/lock" class="stack-sm">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <div class="field">
-          <label for="seal-note">{{T .Lang "yearend.seal_note"}}</label>
-          <input id="seal-note" type="text" name="note">
-        </div>
-        {{if and (not .Status.ClosingDone) .Status.NothingToClose}}
-        <div class="field">
-          <label for="seal-dormant">{{T .Lang "yearend.dormant_attestation"}}</label>
-          <textarea id="seal-dormant" name="dormant_attestation" required></textarea>
-          <p class="field-hint">{{T .Lang "yearend.dormant_hint"}}</p>
-        </div>
-        {{end}}
-        <button type="submit" class="btn btn-danger">{{T .Lang "yearend.lock_btn"}}</button>
-      </form>
-      {{end}}
-    </section>
+    </ol>
 
-    <section class="card stack-md">
-      <h2 class="section-title">{{T .Lang "yearend.notes_title"}}</h2>
-      <p class="why-box">{{T .Lang "yearend.notes_why"}}</p>
-      <form method="post" action="/year-end/{{.Status.Year}}/notes" class="stack-md">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <h3 class="section-title">{{T .Lang "yearend.warnings_title"}}</h3>
+    {{if .Readiness.Warnings}}
+    <ul class="item-list">
+      {{range .Readiness.Warnings}}
+      <li class="item-row" data-warning="{{.Key}}"><span>{{TArgs $.Lang .DetailKey .DetailArgs}}</span>{{if .FixURL}} <a class="btn btn-ghost btn-sm" href="{{.FixURL}}">{{T $.Lang "yearend.fix_link"}}</a>{{end}}</li>
+      {{end}}
+    </ul>
+    {{else}}
+    <p class="empty-state">{{T .Lang "yearend.warnings_empty"}}</p>
+    {{end}}
+  </section>
+  {{end}}
+
+  {{if eq .Stage "statements"}}
+  <section class="card stack-md" id="statements">
+    <div class="card-head">
+      <h2 class="section-title">{{T .Lang "yearend.statements_preview_title"}}</h2>
+      <a class="btn btn-ghost btn-sm" href="/year-end/{{.Status.Year}}/pack">{{T .Lang "yearend.pack_btn"}}</a>
+    </div>
+    <p class="field-hint">
+      {{if eq .Pack.ComparativesSource "first_year"}}{{T .Lang "yearend.comparatives_first_year"}}
+      {{else if eq .Pack.ComparativesSource "sealed_version"}}{{with .Pack.Comparatives}}{{T $.Lang "yearend.comparatives_sealed_version" .Version}}{{end}}
+      {{else}}{{T .Lang "yearend.comparatives_ledger_attested"}}{{end}}
+    </p>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th></th><th class="num">{{T .Lang "yearend.col_year" .Status.Year}}</th>{{if .Pack.Comparatives}}<th class="num">{{T .Lang "yearend.col_year" .PriorYear}}</th>{{end}}</tr></thead>
+        <tbody>
+          {{range .ISLines}}
+          <tr{{if .IsTotal}} class="row-total"{{else if .IsSubtotal}} class="row-subtotal"{{end}}>
+            <td>{{.HeadingFI}} <span class="field-hint">{{.HelperEN}}</span></td>
+            <td class="num">{{FormatEUR .AmountCents $.Lang}}</td>
+            {{if .HasPrior}}<td class="num">{{FormatEUR .PriorCents $.Lang}}</td>{{end}}
+          </tr>
+          {{end}}
+          {{range .BSLines}}
+          <tr{{if .IsTotal}} class="row-total"{{else if .IsSubtotal}} class="row-subtotal"{{end}}>
+            <td>{{.HeadingFI}} <span class="field-hint">{{.HelperEN}}</span></td>
+            <td class="num">{{FormatEUR .AmountCents $.Lang}}</td>
+            {{if .HasPrior}}<td class="num">{{FormatEUR .PriorCents $.Lang}}</td>{{end}}
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{if not .Version}}<p class="field-hint">{{T .Lang "yearend.review_digest"}}: <code data-review-digest>{{ShortHash .ReviewDigest}}</code></p>{{end}}
+  </section>
+
+  <section class="card stack-md" id="notes">
+    <h2 class="section-title">{{T .Lang "yearend.notes_title"}}</h2>
+    <p class="why-box">{{T .Lang "yearend.notes_why"}}</p>
+    {{if .Status.YearLocked}}
+    <p class="alert alert-warn">{{T .Lang "yearend.notes_frozen"}}</p>
+    <dl class="stack-sm">
+      <dt>{{T .Lang "yearend.note_principles"}}</dt><dd>{{.Pack.Notes.AccountingPrinciples}}</dd>
+      <dt>{{T .Lang "yearend.note_employees"}}</dt><dd>{{.Pack.Notes.EmployeeAvg}}</dd>
+      <dt>{{T .Lang "yearend.note_related"}}</dt><dd>{{.Pack.Notes.RelatedPartyNotes}}</dd>
+      <dt>{{T .Lang "yearend.note_commitments"}}</dt><dd>{{.Pack.Notes.Commitments}}</dd>
+      <dt>{{T .Lang "yearend.note_auditor"}}</dt><dd>{{.Pack.Notes.AuditorNote}}</dd>
+    </dl>
+    {{else}}
+    <form method="post" action="/year-end/{{.Status.Year}}/notes" class="stack-md">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="stage" value="statements">
         <div class="field">
           <label for="note-principles">{{T .Lang "yearend.note_principles"}}</label>
           <textarea id="note-principles" name="accounting_principles">{{.Notes.AccountingPrinciples}}</textarea>
@@ -301,12 +332,200 @@
           <label for="note-auditor">{{T .Lang "yearend.note_auditor"}}</label>
           <textarea id="note-auditor" name="auditor_note">{{.Notes.AuditorNote}}</textarea>
         </div>
-        <div class="form-actions">
-          <button type="submit" class="btn btn-primary">{{T .Lang "yearend.save_notes_btn"}}</button>
-        </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">{{T .Lang "yearend.save_notes_btn"}}</button>
+      </div>
+    </form>
+    {{end}}
+  </section>
+  {{end}}
+
+  {{if eq .Stage "signoff"}}
+  <section class="card stack-md" id="signoff">
+    <h2 class="section-title">{{T .Lang "yearend.lock_title"}}</h2>
+    <p class="why-box">{{T .Lang "yearend.lock_why"}}</p>
+    {{with .Version}}
+    <div class="stack-sm" data-statement-version="{{.Version}}">
+      <h3 class="section-title">{{T $.Lang "yearend.version_title" .Version}}</h3>
+      <p class="field-hint">{{T $.Lang "yearend.version_meta" .CreatedAt (or .CreatedBy "—")}}</p>
+      <p class="badge {{if .Verified}}badge-success{{else}}badge-danger{{end}}">{{if .Verified}}{{T $.Lang "yearend.version_verified"}}{{else}}{{T $.Lang "yearend.version_tampered"}}{{end}}</p>
+      <p>{{T $.Lang "yearend.pack_preparer" .SignOff.Preparer}} · {{T $.Lang "yearend.pack_board_approved" .SignOff.BoardApprovedOn .SignOff.Signatories}}</p>
+      {{if .SignOff.Audited}}<p>{{T $.Lang "yearend.pack_audit_notation" .SignOff.AuditorReportOn .SignOff.AuditorName}}</p>{{else}}<p>{{T $.Lang "yearend.pack_not_audited"}}</p>{{end}}
+      <table class="data-table table-compact">
+        <tbody>
+          <tr><th>{{T $.Lang "yearend.hash_pack"}}</th><td><code>{{.PackHash}}</code></td></tr>
+          <tr><th>{{T $.Lang "yearend.review_digest"}}</th><td><code>{{.ReviewDigest}}</code></td></tr>
+          <tr><th>{{T $.Lang "yearend.hash_ledger"}}</th><td><code>{{.LedgerDigest}}</code></td></tr>
+          <tr><th>{{T $.Lang "yearend.hash_statements"}}</th><td><code>{{.StatementsHash}}</code></td></tr>
+          <tr><th>{{T $.Lang "yearend.hash_comparatives"}}</th><td><code>{{.ComparativesHash}}</code></td></tr>
+          <tr><th>{{T $.Lang "yearend.hash_notes"}}</th><td><code>{{.NotesHash}}</code></td></tr>
+          <tr><th>{{T $.Lang "yearend.hash_signoff"}}</th><td><code>{{.SignOffHash}}</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    {{end}}
+    {{if .Superseded}}
+    <h3 class="section-title">{{T .Lang "yearend.versions_history"}}</h3>
+    <ul class="item-list">
+      {{range .Superseded}}<li class="item-row">{{T $.Lang "yearend.version_superseded" .Version .SupersededAt .SupersedeReason}} · <code>{{ShortHash .PackHash}}</code></li>{{end}}
+    </ul>
+    {{end}}
+
+    {{if .Status.YearLocked}}
+    {{if .IsAdmin}}
+    <form method="post" action="/year-end/{{.Status.Year}}/reopen" class="stack-sm">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <p class="field-hint">{{T .Lang "yearend.reopen_year_why"}}</p>
+      <div class="field">
+        <label for="reopen-year-reason">{{T .Lang "common.reason"}}</label>
+        <input id="reopen-year-reason" type="text" name="reason" required>
+      </div>
+      <button type="submit" class="btn btn-danger btn-sm">{{T .Lang "yearend.reopen_year_btn"}}</button>
+    </form>
+    {{end}}
+    {{else}}
+    {{if not .Readiness.Ready}}<p class="alert alert-warn">{{T .Lang "yearend.seal_blocked"}} <a href="/year-end/{{.Status.Year}}?stage=readiness">{{T .Lang "yearend.stage_readiness"}}</a></p>{{end}}
+    {{if and (not .Status.ClosingDone) (not .Status.NothingToClose)}}
+    <p class="alert alert-warn">{{T .Lang "yearend.err_closing_required"}}</p>
+    {{end}}
+    <form method="post" action="/year-end/{{.Status.Year}}/lock" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="stage" value="signoff">
+      <input type="hidden" name="review_digest" value="{{.ReviewDigest}}">
+      <p class="field-full field-hint">{{T .Lang "yearend.seal_review_hint" (ShortHash .ReviewDigest)}}</p>
+      <div class="field">
+        <label for="seal-preparer">{{T .Lang "yearend.preparer"}}</label>
+        <input id="seal-preparer" type="text" name="preparer" maxlength="200" required value="{{.UserName}}">
+      </div>
+      <div class="field">
+        <label for="seal-signatories">{{T .Lang "yearend.signatories"}}</label>
+        <input id="seal-signatories" type="text" name="signatories" maxlength="1000" required>
+      </div>
+      <div class="field">
+        <label for="seal-board">{{T .Lang "yearend.board_approved_on"}}</label>
+        <input id="seal-board" type="date" name="board_approved_on" min="{{.Status.FYEndDate}}" max="{{.SignDate}}" required>
+      </div>
+      <div class="field">
+        <label><input type="checkbox" name="audited" value="1"> {{T .Lang "yearend.audited"}}</label>
+      </div>
+      <div class="field">
+        <label for="seal-auditor">{{T .Lang "yearend.auditor_name"}}</label>
+        <input id="seal-auditor" type="text" name="auditor_name" maxlength="200">
+      </div>
+      <div class="field">
+        <label for="seal-auditor-date">{{T .Lang "yearend.auditor_report_on"}}</label>
+        <input id="seal-auditor-date" type="date" name="auditor_report_on" min="{{.Status.FYEndDate}}" max="{{.SignDate}}">
+      </div>
+      <div class="field field-full">
+        <label for="seal-note">{{T .Lang "yearend.seal_note"}}</label>
+        <input id="seal-note" type="text" name="note" maxlength="500">
+      </div>
+      {{if and (not .Status.ClosingDone) .Status.NothingToClose}}
+      <div class="field field-full">
+        <label for="seal-dormant">{{T .Lang "yearend.dormant_attestation"}}</label>
+        <textarea id="seal-dormant" name="dormant_attestation" required></textarea>
+        <p class="field-hint">{{T .Lang "yearend.dormant_hint"}}</p>
+      </div>
+      {{end}}
+      <div class="field-full form-actions">
+        <button type="submit" class="btn btn-danger"{{if not .Readiness.Ready}} disabled{{end}}>{{T .Lang "yearend.lock_btn"}}</button>
+      </div>
+    </form>
+    {{end}}
+  </section>
+  {{end}}
+
+  {{if eq .Stage "filing"}}
+  <section class="card stack-md" id="adoption">
+    <h2 class="section-title">{{T .Lang "yearend.adoption_title"}}</h2>
+    <p class="why-box">{{T .Lang "yearend.adoption_why"}}</p>
+    {{with .Version}}
+      {{with .Adoption}}
+      <p class="badge badge-success">{{T $.Lang "yearend.adoption_recorded" .AdoptedOn (or .RecordedBy "—")}}</p>
+      {{if .Note}}<p class="field-hint">{{.Note}}</p>{{end}}
+      {{else}}
+      <form method="post" action="/year-end/{{$.Status.Year}}/adoption" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <input type="hidden" name="stage" value="filing">
+        <label for="adopted-on">{{T $.Lang "yearend.adopted_on"}}</label>
+        <input id="adopted-on" type="date" name="adopted_on" min="{{.SignOff.BoardApprovedOn}}" max="{{$.SignDate}}" required>
+        <input type="text" name="note" class="compact-input" maxlength="1000" placeholder="{{T $.Lang "yearend.adoption_note"}}" aria-label="{{T $.Lang "yearend.adoption_note"}}">
+        <button type="submit" class="btn btn-primary btn-sm">{{T $.Lang "yearend.record_adoption_btn"}}</button>
       </form>
-    </section>
-  </div>
+      {{end}}
+    {{else}}
+    <p class="empty-state">{{T .Lang "yearend.filing_needs_version"}}</p>
+    {{end}}
+  </section>
+
+  {{range .Filings}}
+  <section class="card stack-md" id="filing-{{.Kind}}" data-filing="{{.Kind}}" data-filing-state="{{.State}}">
+    <div class="card-head">
+      <h2 class="section-title">{{T $.Lang (printf "yearend.filing_title_%s" .Kind)}}</h2>
+      <span class="btn-group">
+        <span class="badge {{if or (eq .State "submitted") (eq .State "accepted")}}badge-success{{else if .Overdue}}badge-danger{{else}}badge-muted{{end}}">{{T $.Lang (printf "yearend.filing_state_%s" .State)}}</span>
+        {{if .Overdue}}<span class="badge badge-danger">{{T $.Lang "yearend.filing_overdue"}}</span>{{end}}
+        <span class="muted-note">{{T $.Lang "yearend.filing_due" .DueDate}}</span>
+      </span>
+    </div>
+    <p class="why-box">{{T $.Lang (printf "yearend.filing_why_%s" .Kind)}}</p>
+    {{if .EarlierVersionSubmitted}}<p class="alert alert-warn">{{T $.Lang "yearend.filing_earlier_submitted"}}</p>{{end}}
+    {{if .Events}}
+    <ul class="item-list">
+      {{range .Events}}<li class="item-row">{{T $.Lang "yearend.filing_event" (T $.Lang (printf "yearend.filing_state_%s" .Stage)) .Version .Date (or .Reference "—") (or .RecordedBy "—")}}{{if .Channel}} · {{T $.Lang (printf "yearend.channel_%s" .Channel)}}{{end}}{{if .VoucherID}} · <a href="/vouchers/{{DerefInt64 .VoucherID}}">#{{DerefInt64 .VoucherID}}</a>{{end}}</li>{{end}}
+    </ul>
+    {{else}}
+    <p class="empty-state">{{T $.Lang "yearend.filing_no_events"}}</p>
+    {{end}}
+    {{if not $.Version}}
+    <p class="field-hint">{{T $.Lang "yearend.filing_needs_version"}}</p>
+    {{else if and (eq .Kind "prh") (not $.Version.Adoption)}}
+    <p class="field-hint">{{T $.Lang "yearend.filing_needs_adoption"}}</p>
+    {{else if ne .State "accepted"}}
+    <form method="post" action="/year-end/{{$.Status.Year}}/filings/{{.Kind}}" enctype="multipart/form-data" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <input type="hidden" name="stage" value="filing">
+      <div class="field">
+        <label for="filing-{{.Kind}}-step">{{T $.Lang "common.status"}}</label>
+        <select id="filing-{{.Kind}}-step" name="stage_step">
+          {{if eq .State "pending"}}<option value="prepared">{{T $.Lang "yearend.filing_mark_prepared"}}</option>{{end}}
+          {{if or (eq .State "pending") (eq .State "prepared")}}<option value="submitted">{{T $.Lang "yearend.filing_record_submitted"}}</option>{{end}}
+          {{if eq .State "submitted"}}<option value="accepted">{{T $.Lang "yearend.filing_record_accepted"}}</option>{{end}}
+        </select>
+      </div>
+      <div class="field">
+        <label for="filing-{{.Kind}}-channel">{{T $.Lang "yearend.filing_channel"}}</label>
+        <select id="filing-{{.Kind}}-channel" name="channel">
+          <option value="">—</option>
+          <option value="omavero">{{T $.Lang "yearend.channel_omavero"}}</option>
+          {{if eq .Kind "prh"}}<option value="ytj">{{T $.Lang "yearend.channel_ytj"}}</option>{{end}}
+          <option value="paper">{{T $.Lang "yearend.channel_paper"}}</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="filing-{{.Kind}}-date">{{T $.Lang "yearend.filing_date"}}</label>
+        <input id="filing-{{.Kind}}-date" type="date" name="date" value="{{$.SignDate}}" max="{{$.SignDate}}" required>
+      </div>
+      <div class="field">
+        <label for="filing-{{.Kind}}-ref">{{T $.Lang "yearend.filing_reference"}}</label>
+        <input id="filing-{{.Kind}}-ref" type="text" name="reference" maxlength="200">
+      </div>
+      <div class="field">
+        <label for="filing-{{.Kind}}-receipt">{{T $.Lang "yearend.filing_receipt"}}</label>
+        <input id="filing-{{.Kind}}-receipt" type="file" name="receipt">
+      </div>
+      <div class="field">
+        <label for="filing-{{.Kind}}-note">{{T $.Lang "yearend.filing_note"}}</label>
+        <input id="filing-{{.Kind}}-note" type="text" name="note" maxlength="1000">
+      </div>
+      <div class="field-full form-actions">
+        <button type="submit" class="btn btn-primary btn-sm">{{T $.Lang "common.save"}}</button>
+      </div>
+    </form>
+    {{end}}
+  </section>
+  {{end}}
+  {{end}}
 
   <section class="what-next-box stack-sm">
     <h2 class="section-title">{{T .Lang "yearend.what_next_title"}}</h2>

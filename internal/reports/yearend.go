@@ -40,10 +40,29 @@ var (
 )
 
 // SealInput documents a financial-year seal. DormantAttestation is required,
-// and only accepted, when the year has nothing to close.
+// and only accepted, when the year has nothing to close. ReviewDigest names
+// the statements pack the preparer reviewed (BuildStatementPack); the seal is
+// refused when the pack changed since. The sign-off fields are frozen with
+// the statement version.
 type SealInput struct {
 	Note               string
 	DormantAttestation string
+	ReviewDigest       string
+	Preparer           string
+	Signatories        string
+	BoardApprovedOn    string
+	Audited            bool
+	AuditorName        string
+	AuditorReportOn    string
+}
+
+// SealResult identifies the statement version frozen by a seal.
+type SealResult struct {
+	VersionID int64  `json:"version_id"`
+	Version   int    `json:"version"`
+	PackHash  string `json:"pack_hash"`
+	// AlreadySealed is set when the year was sealed before the call.
+	AlreadySealed bool `json:"already_sealed"`
 }
 
 // YearSeal is the active seal of a financial year.
@@ -770,31 +789,47 @@ func ReopenYearClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int6
 	return revID, nil
 }
 
-// LockYear seals financial year fyYear: it records a fiscal_year_seals row,
-// adds a year_close lock reason to all 12 months (keeping any VAT filing or
-// manual reasons) and marks the year's entries locked. The year must have a
-// valid posted closing, or nothing to close and a dormant-year attestation.
-// Sealing an already sealed year is a no-op.
+// LockYear seals financial year fyYear; see SealYear.
 func LockYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64, in SealInput) error {
+	_, err := SealYear(ctx, db, fyYear, userID, in)
+	return err
+}
+
+// SealYear seals financial year fyYear and freezes its statement version. In
+// one transaction it requires a valid posted closing (or nothing to close and
+// a dormant-year attestation), every readiness gate to pass (*ReadinessError
+// names the failing ones), the reviewed pack to be unchanged (ErrPackStale)
+// and valid sign-off evidence. It then records a fiscal_year_seals row, adds
+// a year_close lock reason to all 12 months (keeping any VAT filing or manual
+// reasons), marks the year's entries locked and stores the pack with its
+// hashes. Sealing an already sealed year is a no-op.
+func SealYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64, in SealInput) (SealResult, error) {
 	in.Note = strings.TrimSpace(in.Note)
 	in.DormantAttestation = strings.TrimSpace(in.DormantAttestation)
+	in.ReviewDigest = strings.TrimSpace(in.ReviewDigest)
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin lock year: %w", err)
+		return SealResult{}, fmt.Errorf("begin lock year: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
 	sealed, err := IsYearLocked(ctx, tx, fyYear)
 	if err != nil {
-		return err
+		return SealResult{}, err
 	}
 	if sealed {
-		return tx.Commit()
+		res := SealResult{AlreadySealed: true}
+		if v, vErr := GetActiveStatementVersion(ctx, tx, fyYear); vErr != nil {
+			return SealResult{}, vErr
+		} else if v != nil {
+			res.VersionID, res.Version, res.PackHash = v.ID, v.Version, v.PackHash
+		}
+		return res, tx.Commit()
 	}
 
 	comp, err := invoicing.LoadCompanyProfile(ctx, tx)
 	if err != nil {
-		return err
+		return SealResult{}, err
 	}
 	fyStart, fyEnd := tax.FinancialYearBounds(fyYear, comp.FYStartMonth)
 	fyStartStr := fyStart.Format("2006-01-02")
@@ -802,17 +837,17 @@ func LockYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64, in Sea
 
 	closingID, closed, err := currentClosing(ctx, tx, fyYear)
 	if err != nil {
-		return err
+		return SealResult{}, err
 	}
 	var closingRef *int64
 	detail := fmt.Sprintf("FY %d sealed", fyYear)
 	if closed {
 		open, openErr := pnlOpen(ctx, tx, fyStartStr, fyEndStr)
 		if openErr != nil {
-			return openErr
+			return SealResult{}, openErr
 		}
 		if open {
-			return ErrClosingStale
+			return SealResult{}, ErrClosingStale
 		}
 		closingRef = &closingID
 		in.DormantAttestation = ""
@@ -820,35 +855,60 @@ func LockYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64, in Sea
 	} else {
 		lines, linesErr := closingLines(ctx, tx, fyYear, fyStartStr, fyEndStr)
 		if linesErr != nil {
-			return linesErr
+			return SealResult{}, linesErr
 		}
 		if len(lines) >= 2 {
-			return ErrClosingRequired
+			return SealResult{}, ErrClosingRequired
 		}
 		if in.DormantAttestation == "" {
-			return ErrDormantAttestationRequired
+			return SealResult{}, ErrDormantAttestationRequired
 		}
 		detail += " (dormant year: " + in.DormantAttestation + ")"
 	}
+
+	now := time.Now().UTC()
+	pack, rd, digest, err := BuildStatementPack(ctx, tx, fyYear, now)
+	if err != nil {
+		return SealResult{}, err
+	}
+	if !rd.Ready {
+		return SealResult{}, &ReadinessError{Year: fyYear, Failing: rd.Failing}
+	}
+	if in.ReviewDigest == "" {
+		return SealResult{}, ErrPackReviewRequired
+	}
+	if in.ReviewDigest != digest {
+		return SealResult{}, ErrPackStale
+	}
+	signOff, err := normalizeSignOff(in, fyEndStr, now.Format(time.DateOnly))
+	if err != nil {
+		return SealResult{}, err
+	}
+	signOff.DormantAttestation = in.DormantAttestation
 	if in.Note != "" {
 		detail += " — " + in.Note
 	}
 
-	now := time.Now().UTC().Format(time.RFC3339)
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO fiscal_year_seals (year, start_date, end_date, closing_entry_id, dormant_attestation, note, sealed_at, sealed_by)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		fyYear, fyStartStr, fyEndStr, closingRef, in.DormantAttestation, in.Note, now, userID)
+		fyYear, fyStartStr, fyEndStr, closingRef, in.DormantAttestation, in.Note, now.Format(time.RFC3339), userID)
 	if err != nil {
-		return fmt.Errorf("insert fiscal_year_seals: %w", err)
+		return SealResult{}, fmt.Errorf("insert fiscal_year_seals: %w", err)
 	}
 	sealID, _ := res.LastInsertId()
+
+	versionID, version, packHash, err := insertStatementVersion(ctx, tx, sealID, pack, digest, signOff, userID)
+	if err != nil {
+		return SealResult{}, err
+	}
+	detail += fmt.Sprintf("; statement version %d pack sha256=%s", version, packHash)
 
 	ref := fmt.Sprint(fyYear)
 	for i := 0; i < 12; i++ {
 		period := fyStart.AddDate(0, i, 0).Format("2006-01")
 		if lockErr := ledger.LockPeriod(ctx, tx, period, ledger.LockYearClose, ref, in.Note, userID); lockErr != nil {
-			return lockErr
+			return SealResult{}, lockErr
 		}
 	}
 
@@ -857,20 +917,22 @@ func LockYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64, in Sea
 		`UPDATE journal_entries SET locked = 1 WHERE date >= ? AND date <= ?`,
 		fyStartStr, fyEndStr,
 	); err != nil {
-		return fmt.Errorf("lock journal entries for FY %d: %w", fyYear, err)
+		return SealResult{}, fmt.Errorf("lock journal entries for FY %d: %w", fyYear, err)
 	}
 
 	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_locked", "fiscal_year_seals", &sealID, detail); err != nil {
-		return err
+		return SealResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit lock year: %w", err)
+		return SealResult{}, fmt.Errorf("commit lock year: %w", err)
 	}
-	return nil
+	return SealResult{VersionID: versionID, Version: version, PackHash: packHash}, nil
 }
 
 // ReopenYear is the controlled reopen of a sealed financial year: an
-// administrator with a written reason releases only the year_close reasons.
+// administrator with a written reason releases only the year_close reasons
+// and supersedes the sealed statement version, which stays readable; the
+// next seal freezes a new version.
 // VAT filing and manual locks on the same months stay, and the posted closing
 // keeps guarding the result until ReopenYearClosing.
 func ReopenYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64, reason string) error {
@@ -902,6 +964,11 @@ func ReopenYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64, reas
 		`UPDATE fiscal_year_seals SET reopened_at = ?, reopened_by = ?, reopen_reason = ? WHERE id = ?`,
 		now, userID, reason, sealID); err != nil {
 		return fmt.Errorf("reopen year seal %d: %w", fyYear, err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE statement_versions SET superseded_at = ?, superseded_by = ?, supersede_reason = ?
+		 WHERE year = ? AND superseded_at IS NULL`, now, userID, reason, fyYear); err != nil {
+		return fmt.Errorf("supersede statement version %d: %w", fyYear, err)
 	}
 	if _, err := ledger.ReleaseLocks(ctx, tx, ledger.LockYearClose, fmt.Sprint(fyYear), userID, reason); err != nil {
 		return err
@@ -1022,7 +1089,8 @@ func GetYearEndNotes(ctx context.Context, q ledger.Querier, fyYear int) (YearEnd
 	}, nil
 }
 
-// SaveYearEndNotes inserts or updates PMA notes for fyYear.
+// SaveYearEndNotes inserts or updates PMA notes for fyYear. Notes of a
+// sealed year are part of its frozen statement version and are refused.
 func SaveYearEndNotes(ctx context.Context, db *sql.DB, in YearEndNotes, userID *int64) error {
 	if in.EmployeeAvg < 0 {
 		return fmt.Errorf("%w: employee count cannot be negative", ErrInvalidAsset)
@@ -1032,6 +1100,9 @@ func SaveYearEndNotes(ctx context.Context, db *sql.DB, in YearEndNotes, userID *
 		return fmt.Errorf("begin save year_end_notes: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if sealedErr := ensureYearNotSealed(ctx, tx, in.Year); sealedErr != nil {
+		return sealedErr
+	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(

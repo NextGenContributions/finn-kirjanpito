@@ -319,14 +319,18 @@ func TestRound3aEndToEndBankReportsAndYearEnd(t *testing.T) {
 		t.Fatalf("statements pack missing mandatory 6B/PRH/ytj.fi/disclaimer content")
 	}
 
-	// Lock year and verify posting into 2026-06 is rejected (422).
+	// The year has not ended yet: the seal is refused naming the failing gate.
 	resp, err = client.PostForm(ts.URL+"/year-end/2026/lock", url.Values{"csrf_token": {csrf}})
 	if err != nil {
 		t.Fatalf("POST lock: %v", err)
 	}
-	_ = readBody(t, resp)
-	if resp.StatusCode != http.StatusSeeOther {
-		t.Fatalf("seal year status = %d, want 303", resp.StatusCode)
+	prematureHTML := readBody(t, resp)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(prematureHTML, "Financial year has ended") {
+		t.Fatalf("premature seal status = %d, want 422 naming the year-ended gate", resp.StatusCode)
+	}
+	var sealed int
+	if err = sqlDB.QueryRow(`SELECT COUNT(*) FROM fiscal_year_seals WHERE year = 2026 AND reopened_at IS NULL`).Scan(&sealed); err != nil || sealed != 0 {
+		t.Fatalf("premature seal persisted: %d %v", sealed, err)
 	}
 	resp, err = client.PostForm(ts.URL+"/year-end/2026/reopen", url.Values{"csrf_token": {csrf}, "reason": {"  "}})
 	if err != nil {
@@ -350,9 +354,9 @@ func TestRound3aEndToEndBankReportsAndYearEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("POST locked journal: %v", err)
 	}
-	lockedHTML := readBody(t, resp)
-	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(lockedHTML, "financial year is sealed") {
-		t.Fatalf("locked year journal status = %d, want 422 naming the year seal", resp.StatusCode)
+	_ = readBody(t, resp)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("closed year journal status = %d, want 422", resp.StatusCode)
 	}
 
 	// 6. Switch to Finnish and check all Round 3a routes render cleanly.
