@@ -1,7 +1,9 @@
 # Architecture
 
-finn-kirjanpito is a single Go binary: HTTP server, embedded templates/static/help,
-SQLite database in one file, attachments in a directory. No external services.
+finn-kirjanpito is a Go application with a server-rendered web UI, embedded templates/static/help,
+SQLite storage, and local attachment/memory files. The optional Bookkeeping Assistant connects to
+an operator-configured OpenAI-compatible LLM and web-search/scrape providers; the MCP endpoint
+exposes guarded tools to authenticated API-token clients.
 
 ```mermaid
 flowchart LR
@@ -27,7 +29,25 @@ flowchart LR
   Handlers --> Files[(data/files/attachments)]
   Handlers --> Auth[internal/auth: bcrypt, sessions, CSRF]
   Auth --> DB
+  Browser -->|SSE chat| Assistant[internal/agent]
+  Assistant --> Tools[internal/tools: validated, scoped tools]
+  Tools --> Invoicing
+  Tools --> Ledger
+  Assistant --> AgentDB[(SQLite: conversations, confirmations)]
+  Assistant --> Memory[(data/memory + data/agent_files)]
+  Assistant -->|HTTPS| LLM[Configured LLM provider]
+  Assistant --> Search[internal/websearch]
+  Search -->|HTTPS| Web[Search / scrape providers]
+  APIClient -->|Bearer token| MCP[internal/mcp: Streamable HTTP]
+  MCP --> Auth
+  MCP --> Tools
+  MCP --> Docs[Embedded user documentation index]
 ```
+
+The application does not require the assistant or external providers to run its bookkeeping
+features. When enabled, outgoing LLM and search connections are restricted to public IP addresses
+at dial time to prevent DNS-rebinding to local or metadata services. See [Self-hosting](self-hosting.md)
+for provider configuration, proxy streaming, and secret backup/recovery.
 
 ## Posting model
 

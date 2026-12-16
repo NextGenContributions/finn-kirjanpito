@@ -1,0 +1,251 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
+)
+
+func (r *Registry) registerReadOnlyAccounting() {
+	empty := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`)
+	tools := []Tool{
+		{Name: "company_get", Description: "Read singleton company profile", InputSchema: empty, Handler: companyGet},
+		{Name: "period_locks_list", Description: "List all locked accounting periods", InputSchema: empty, Handler: periodLocksList},
+		{Name: "audit_log_list", Description: "Read paginated audit log", AdminOnly: true, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0}}}`), Handler: auditLogList},
+		{Name: "vat_periods_list", Description: "List VAT periods for configured schedule", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"years":{"type":"array","items":{"type":"integer","minimum":1990,"maximum":2200}}}}`), Handler: vatPeriodsList},
+		{Name: "vat_return_export_csv", Description: "Export MyTax VAT return period breakdown as UTF-8 CSV text", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7},"lang":{"type":"string","enum":["en","fi"]}}}`), Handler: vatReturnCSV},
+		{Name: "vat_period_mark_filed", Description: "Lock all months in VAT period and mark VAT deadline filed", Mode: ModeDestructive, DirtyKeys: []string{"vat", "deadlines", "dashboard", "settings", "yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7}}}`), Handler: vatPeriodMarkFiled},
+	}
+	for _, spec := range []struct {
+		name, description, fields string
+	}{
+		{"report_trial_balance", "Generate trial balance as of date", `"as_of_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"}`},
+		{"report_income_statement", "Generate Finnish PMA micro-company income statement", `"from_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"to_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"}`},
+		{"report_balance_sheet", "Generate Finnish PMA balance sheet as of date", `"as_of_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"}`},
+		{"report_monthly_pl", "Generate monthly P&L breakdown for a financial year", `"fy_year":{"type":"integer","minimum":1990,"maximum":2200}`},
+	} {
+		tools = append(tools, Tool{
+			Name: spec.name, Description: spec.description,
+			InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` + spec.fields + `,"format":{"type":"string","enum":["json","csv"]},"lang":{"type":"string","enum":["en","fi"]}}}`),
+			Handler:     reportHandler(spec.name),
+		})
+	}
+	for _, tool := range tools {
+		if err := r.Register(tool); err != nil {
+			panic(err)
+		}
+	}
+}
+
+func vatReturnCSV(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var args struct {
+		Period string `json:"period"`
+		Lang   string `json:"lang"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	period, err := vat.ParsePeriod(args.Period)
+	if err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	summary, err := vat.ComputeReturn(ctx, cc.DB, period, time.Now().UTC())
+	if err != nil {
+		return domainError(err)
+	}
+	if args.Lang == "" {
+		args.Lang = cc.Lang
+	}
+	content, err := vat.ExportCSV(summary, args.Lang)
+	if err != nil {
+		return domainError(err)
+	}
+	return ToolResult{Data: map[string]any{"filename": "vat-" + period.Code + ".csv", "csv_content": string(content)}, Summary: "Exported VAT return"}
+}
+
+func vatPeriodMarkFiled(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var args struct {
+		Period string `json:"period"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	period, err := vat.ParsePeriod(args.Period)
+	if err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	if err := vat.MarkPeriodFiled(ctx, cc.DB, period, &cc.User.ID); err != nil {
+		return domainError(err)
+	}
+	link := "/vat/" + period.Code
+	return ToolResult{Data: map[string]any{"period": period.Code, "locked_months": period.Months, "status": "filed", "link": link}, Summary: "Filed VAT period " + period.Code, Link: link}
+}
+
+func companyGet(ctx context.Context, cc CallContext, _ json.RawMessage) ToolResult {
+	c, err := invoicing.LoadCompanyProfile(ctx, cc.DB)
+	if err != nil {
+		return domainError(err)
+	}
+	return ToolResult{Data: map[string]any{
+		"name": c.Name, "business_id": c.BusinessID, "vat_number": c.VATNumber,
+		"vat_registered": c.VATRegistered, "vat_period": c.VATPeriod, "fy_start_month": c.FYStartMonth,
+		"address": c.Address, "email": c.Email, "iban": c.IBAN, "bank_name": c.BankName, "default_lang": c.DefaultLang,
+	}, Summary: "Read company profile"}
+}
+
+func periodLocksList(ctx context.Context, cc CallContext, _ json.RawMessage) ToolResult {
+	locks, err := ledger.ListPeriodLocks(ctx, cc.DB)
+	if err != nil {
+		return domainError(err)
+	}
+	out := make([]map[string]any, 0, len(locks))
+	for _, lock := range locks {
+		out = append(out, map[string]any{"period": lock.Period, "kind": lock.Kind, "locked_at": lock.LockedAt, "locked_by": lock.LockedBy, "locked_by_name": lock.LockedByName})
+	}
+	return ToolResult{Data: map[string]any{"locks": out}, Summary: "Listed period locks"}
+}
+
+func auditLogList(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var args struct {
+		Limit  int `json:"limit"`
+		Offset int `json:"offset"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	total, err := ledger.CountAuditLog(ctx, cc.DB)
+	if err != nil {
+		return domainError(err)
+	}
+	entries, err := ledger.ListAuditLogPage(ctx, cc.DB, args.Limit, args.Offset)
+	if err != nil {
+		return domainError(err)
+	}
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, map[string]any{"id": e.ID, "at": e.At, "user_name": e.UserName, "user_email": e.UserEmail, "actor_source": e.ActorSource, "token_id": e.TokenID, "conversation_id": e.ConversationID, "action": e.Action, "entity": e.Entity, "entity_id": e.EntityID, "detail": e.Detail})
+	}
+	return ToolResult{Data: map[string]any{"total": total, "entries": out}, Summary: "Listed audit log"}
+}
+
+func vatPeriodsList(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var args struct {
+		Years []int `json:"years"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	company, err := invoicing.LoadCompanyProfile(ctx, cc.DB)
+	if err != nil {
+		return domainError(err)
+	}
+	now := time.Now().UTC()
+	if len(args.Years) == 0 {
+		args.Years = []int{now.Year(), now.Year() - 1}
+	}
+	periods, err := vat.ListPeriodsForYears(company.VATPeriod, args.Years)
+	if err != nil {
+		return domainError(err)
+	}
+	out := make([]map[string]any, 0, len(periods))
+	for _, period := range periods {
+		summary, err := vat.ComputeReturn(ctx, cc.DB, period, now)
+		if err != nil {
+			return domainError(err)
+		}
+		out = append(out, map[string]any{"code": period.Code, "start_date": period.StartDate, "end_date": period.EndDate, "due_date": period.DueDate, "is_filed": summary.IsFiled, "is_overdue": summary.IsOverdue, "is_nil": summary.IsNil, "net_payable_cents": summary.NetPayableCents})
+	}
+	return ToolResult{Data: map[string]any{"vat_registered": company.VATRegistered, "vat_period": company.VATPeriod, "periods": out}, Summary: "Listed VAT periods"}
+}
+
+func reportHandler(name string) func(context.Context, CallContext, json.RawMessage) ToolResult {
+	return func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+		var args struct {
+			AsOfDate string `json:"as_of_date"`
+			FromDate string `json:"from_date"`
+			ToDate   string `json:"to_date"`
+			FYYear   int    `json:"fy_year"`
+			Format   string `json:"format"`
+			Lang     string `json:"lang"`
+		}
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return toolError("invalid_arguments", err.Error())
+		}
+		for _, date := range []string{args.AsOfDate, args.FromDate, args.ToDate} {
+			if date != "" {
+				if _, err := time.Parse("2006-01-02", date); err != nil {
+					return toolError("invalid_arguments", "Invalid date: "+date)
+				}
+			}
+		}
+		if args.Lang == "" {
+			args.Lang = cc.Lang
+		}
+		company, err := invoicing.LoadCompanyProfile(ctx, cc.DB)
+		if err != nil {
+			return domainError(err)
+		}
+		if args.FYYear == 0 {
+			args.FYYear = tax.CurrentFinancialYear(time.Now().UTC(), company.FYStartMonth)
+		}
+		start, end := tax.FinancialYearBounds(args.FYYear, company.FYStartMonth)
+		if args.FromDate == "" {
+			args.FromDate = start.Format("2006-01-02")
+		}
+		if args.ToDate == "" {
+			args.ToDate = end.Format("2006-01-02")
+		}
+		if args.FromDate > args.ToDate {
+			return toolError("invalid_arguments", "from_date must not be after to_date")
+		}
+		if args.AsOfDate == "" && name == "report_balance_sheet" {
+			args.AsOfDate = end.Format("2006-01-02")
+		}
+		var report any
+		var csv []byte
+		switch name {
+		case "report_trial_balance":
+			var value reports.TrialBalanceReport
+			value, err = reports.BuildTrialBalance(ctx, cc.DB, args.AsOfDate)
+			report = value
+			if err == nil && args.Format == "csv" {
+				csv, err = reports.ExportTrialBalanceCSV(value, args.Lang)
+			}
+		case "report_income_statement":
+			var value reports.IncomeStatementReport
+			value, err = reports.PMAIncomeStatement(ctx, cc.DB, args.FromDate, args.ToDate)
+			report = value
+			if err == nil && args.Format == "csv" {
+				csv, err = reports.ExportIncomeStatementCSV(value, args.Lang)
+			}
+		case "report_balance_sheet":
+			var value reports.BalanceSheetReport
+			value, err = reports.PMABalanceSheet(ctx, cc.DB, args.AsOfDate)
+			report = value
+			if err == nil && args.Format == "csv" {
+				csv, err = reports.ExportBalanceSheetCSV(value, args.Lang)
+			}
+		case "report_monthly_pl":
+			var value reports.MonthlyPLReport
+			value, err = reports.MonthlyPL(ctx, cc.DB, args.FYYear, company.FYStartMonth)
+			report = value
+			if err == nil && args.Format == "csv" {
+				csv, err = reports.ExportMonthlyPLCSV(value, args.Lang)
+			}
+		}
+		if err != nil {
+			return domainError(err)
+		}
+		if args.Format == "csv" {
+			return ToolResult{Data: map[string]any{"filename": name + ".csv", "csv_content": string(csv)}, Summary: "Generated report"}
+		}
+		return ToolResult{Data: map[string]any{"report": report}, Summary: fmt.Sprintf("Generated %s", name)}
+	}
+}

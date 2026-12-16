@@ -1,9 +1,10 @@
 <!DOCTYPE html>
-<html lang="{{.Lang}}">
+<html lang="{{.Lang}}" data-theme="{{.Theme}}" data-default-vat-bp="{{.DefaultVATBP}}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{T .Lang .TitleKey}} — {{T .Lang "app.name"}}</title>
+  <script src="/static/theme-init.js"></script>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/app.js" defer></script>
 </head>
@@ -28,6 +29,12 @@
       </div>
 
       <div class="header-actions">
+        <form method="post" action="/theme" class="theme-form no-print" data-theme-form data-system-label="{{T .Lang "theme.system"}}" data-light-label="{{T .Lang "theme.light"}}" data-dark-label="{{T .Lang "theme.dark"}}">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="next" value="{{.CurrentPath}}">
+          <input type="hidden" name="theme" value="{{if eq .Theme "system"}}light{{else if eq .Theme "light"}}dark{{else}}system{{end}}">
+          <button type="submit" class="btn btn-ghost btn-sm" aria-label="{{T .Lang "theme.toggle"}}">{{if eq .Theme "light"}}{{T .Lang "theme.light"}}{{else if eq .Theme "dark"}}{{T .Lang "theme.dark"}}{{else}}{{T .Lang "theme.system"}}{{end}}</button>
+        </form>
         <form method="post" action="/lang" class="lang-form">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="next" value="{{.CurrentPath}}">
@@ -62,17 +69,15 @@
         <a href="/year-end" class="nav-link{{if eq .ActiveNav "yearend"}} is-active{{end}}">{{T .Lang "nav.yearend"}}</a>
         <a href="/deadlines" class="nav-link{{if eq .ActiveNav "deadlines"}} is-active{{end}}">{{T .Lang "nav.deadlines"}}</a>
         <a href="/help" class="nav-link{{if eq .ActiveNav "help"}} is-active{{end}}">{{T .Lang "nav.help"}}</a>
+        {{if or .AssistantEnabled .IsAdmin}}<a href="/assistant" class="nav-link{{if eq .ActiveNav "assistant"}} is-active{{end}}">{{T .Lang "assistant.title"}}</a>{{end}}
         <a href="/settings" class="nav-link{{if eq .ActiveNav "settings"}} is-active{{end}}">{{T .Lang "nav.settings"}}</a>
       </div>
     </nav>
     {{end}}
   </header>
 
-  <main id="main-content" class="container main-content">
-    {{if .ErrorMsg}}
-    <div class="alert alert-error" role="alert">{{.ErrorMsg}}</div>
-    {{end}}
-    {{template "content" .}}
+  <main id="main-content" class="container main-content" data-page-resource="{{.PageContext.Resource}}" data-page-context="{{.PageContextJSON}}">
+    {{template "main-fragment" .}}
   </main>
 
   <footer class="site-footer">
@@ -85,5 +90,61 @@
       </div>
     </div>
   </footer>
+  {{if and .Authenticated .AssistantEnabled (ne .ActiveNav "assistant") (not .IsPrint)}}
+  <div class="fk-chat-launcher-wrap no-print">
+    <button type="button" class="fk-chat-launcher" data-chat-launcher aria-controls="fk-chat-widget" aria-expanded="false">
+      <span aria-hidden="true">+</span> {{T .Lang "assistant.open_btn"}} <span class="fk-chat-busy" data-chat-busy hidden aria-label="{{T .Lang "assistant.busy"}}"></span>
+    </button>
+  </div>
+  <section id="fk-chat-widget" class="fk-chat-widget no-print is-hidden" data-chat-widget data-csrf="{{.CSRFToken}}" data-page-root
+    data-you-label="{{T .Lang "assistant.you"}}" data-name-label="{{T .Lang "assistant.name"}}"
+    data-error-label="{{T .Lang "assistant.stream_error"}}" data-reconnect-label="{{T .Lang "assistant.retry"}}"
+    data-open-label="{{T .Lang "assistant.open_result"}}" data-confirm-label="{{T .Lang "assistant.confirm"}}"
+    data-cancel-label="{{T .Lang "common.cancel"}}"
+    data-tool-success-label="{{T .Lang "assistant.tool_success"}}" data-tool-error-label="{{T .Lang "assistant.tool_error"}}"
+    data-preview-label="{{T .Lang "assistant.preview_download"}}" data-delete-label="{{T .Lang "assistant.delete"}}" data-attach-label="{{T .Lang "assistant.attach"}}"
+    data-empty-library-label="{{T .Lang "assistant.library_empty"}}" data-no-conversations-label="{{T .Lang "assistant.no_conversations"}}"
+    data-new-label="{{T .Lang "assistant.new_conversation"}}"
+    aria-label="{{T .Lang "assistant.widget_title"}}" aria-modal="true" role="dialog" tabindex="-1">
+    <header class="fk-chat-header" data-chat-drag-handle>
+      <strong>{{T .Lang "assistant.widget_title"}}</strong>
+      <div class="fk-chat-header-actions">
+        <button type="button" class="btn btn-sm btn-ghost" data-chat-conversations aria-expanded="false">{{T .Lang "assistant.conversations"}}</button>
+        <a class="btn btn-sm btn-ghost" data-chat-full-link href="/assistant">{{T .Lang "assistant.open_full"}}</a>
+        <button type="button" class="btn btn-sm btn-ghost" data-chat-minimize aria-label="{{T .Lang "assistant.minimize"}}">−</button>
+      </div>
+      <div class="fk-chat-conversation-popover is-hidden" data-chat-conversation-list></div>
+    </header>
+    <nav class="assistant-tabs fk-chat-tabs" aria-label="{{T .Lang "assistant.workspace"}}">
+      <button type="button" class="btn btn-sm btn-primary" data-chat-tab="chat" aria-pressed="true">{{T .Lang "assistant.chat_tab"}}</button>
+      <button type="button" class="btn btn-sm btn-ghost" data-chat-tab="library" aria-pressed="false">{{T .Lang "assistant.library_tab"}}</button>
+    </nav>
+    <section class="fk-chat-panel" data-chat-panel="chat">
+      <div class="assistant-transcript fk-chat-messages" data-chat-messages aria-live="polite" aria-relevant="additions text"></div>
+      <div class="assistant-live-error" data-chat-error role="alert" hidden></div>
+      <div class="fk-chat-updates is-hidden" data-chat-updates role="status">
+        {{T .Lang "assistant.page_updated"}} <button type="button" class="btn btn-sm btn-ghost" data-chat-refresh>{{T .Lang "assistant.refresh"}}</button>
+      </div>
+      <div class="assistant-composer-wrap">
+        <div class="assistant-attached" data-chat-attached aria-live="polite"></div>
+        <form class="assistant-composer" data-chat-composer>
+          <label class="sr-only" for="fk-chat-message">{{T .Lang "assistant.message_label"}}</label>
+          <textarea id="fk-chat-message" name="message" rows="2" maxlength="32768" required placeholder="{{T .Lang "assistant.message_placeholder"}}"></textarea>
+          <div class="assistant-composer-actions">
+            <label class="btn btn-ghost assistant-attach">{{T .Lang "assistant.attach"}}<input type="file" data-chat-file accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.csv,.md"></label>
+            <button type="submit" class="btn btn-primary">{{T .Lang "assistant.send"}}</button>
+            <button type="button" class="btn btn-ghost" data-chat-stop hidden>{{T .Lang "assistant.stop"}}</button>
+          </div>
+        </form>
+      </div>
+    </section>
+    <section class="fk-chat-panel" data-chat-panel="library" hidden>
+      <h2 class="section-title">{{T .Lang "assistant.library_title"}}</h2>
+      <div data-chat-library></div>
+    </section>
+    <button type="button" class="fk-chat-resize-handle" data-chat-resize aria-label="{{T .Lang "assistant.resize"}}"></button>
+  </section>
+  {{end}}
 </body>
 </html>
+{{define "main-fragment"}}{{if .ErrorMsg}}<div class="alert alert-error" role="alert">{{.ErrorMsg}}</div>{{end}}{{template "content" .}}{{end}}

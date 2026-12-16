@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,6 +35,15 @@ func TestBackupSnapshotIntegrityAndZip(t *testing.T) {
 	receiptPath := filepath.Join(receiptDir, "abc123.png")
 	if wrErr := os.WriteFile(receiptPath, []byte("fake-png-bytes"), 0o640); wrErr != nil {
 		t.Fatalf("write receipt: %v", wrErr)
+	}
+	for _, name := range []string{"memory/user_1.md", "memory/.memory-tmp", "agent_files/1/receipt.pdf", "agent_files/1/.attachment-tmp", "secret.key"} {
+		file := filepath.Join(dataDir, name)
+		if mkErr := os.MkdirAll(filepath.Dir(file), 0o700); mkErr != nil {
+			t.Fatal(mkErr)
+		}
+		if wrErr := os.WriteFile(file, []byte("test"), 0o600); wrErr != nil {
+			t.Fatal(wrErr)
+		}
 	}
 
 	// 1. Direct snapshot & integrity check.
@@ -75,9 +85,23 @@ func TestBackupSnapshotIntegrityAndZip(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"finn-kirjanpito.db", "files/2026/abc123.png", "manifest.json"} {
+	for _, want := range []string{"finn-kirjanpito.db", "files/2026/abc123.png", "memory/user_1.md", "agent_files/1/receipt.pdf", "manifest.json"} {
 		if !found[want] {
 			t.Fatalf("zip missing %q; got %+v", want, found)
+		}
+	}
+	for _, excluded := range []string{"secret.key", "memory/.memory-tmp", "agent_files/1/.attachment-tmp"} {
+		if found[excluded] {
+			t.Fatalf("backup contains excluded file %q", excluded)
+		}
+	}
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".fk-backup-zip-") {
+			t.Fatalf("temporary backup directory was not removed: %s", entry.Name())
 		}
 	}
 }

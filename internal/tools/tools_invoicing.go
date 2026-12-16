@@ -1,0 +1,386 @@
+package tools
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
+)
+
+const invoiceIDProperty = `"invoice_id":{"type":"integer","minimum":1}`
+const invoiceLineProperties = `"description":{"type":"string","minLength":1,"maxLength":300},"qty_milli":{"type":"integer","minimum":1},"unit_price_cents":{"type":"integer","minimum":1},"vat_rate_bp":{"type":"integer","enum":[2550,1400,1350,1000,0]}`
+const salesFields = `"contact_id":{"type":"integer","minimum":1},"customer_name":{"type":"string","minLength":1,"maxLength":200},"date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"due_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"vat_treatment":{"type":"string","enum":["domestic","eu_b2b","exempt"]},"notes":{"type":"string","maxLength":1000},"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["description","unit_price_cents","vat_rate_bp"],"properties":{` + invoiceLineProperties + `}}}`
+const purchaseFields = `"contact_id":{"type":"integer","minimum":1},"supplier_name":{"type":"string","minLength":1,"maxLength":200},"invoice_ref":{"type":"string","maxLength":100},"date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"due_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"vat_treatment":{"type":"string","enum":["domestic","reverse_charge","eu_b2b","exempt"]},"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["description","unit_price_cents","vat_rate_bp"],"properties":{` + invoiceLineProperties + `,"account_id":{"type":"integer","minimum":1},"account_code":{"type":"string","minLength":1}}}}`
+
+type invoiceLineArgs struct {
+	Description    string `json:"description"`
+	QtyMilli       *int64 `json:"qty_milli"`
+	UnitPriceCents int64  `json:"unit_price_cents"`
+	VATRateBP      int    `json:"vat_rate_bp"`
+	AccountID      *int64 `json:"account_id"`
+	AccountCode    string `json:"account_code"`
+}
+
+func (l invoiceLineArgs) quantity() int64 {
+	if l.QtyMilli == nil {
+		return 1000
+	}
+	return *l.QtyMilli
+}
+
+type invoiceArgs struct {
+	ID           int64             `json:"invoice_id"`
+	ContactID    *int64            `json:"contact_id"`
+	CustomerName string            `json:"customer_name"`
+	SupplierName string            `json:"supplier_name"`
+	InvoiceRef   string            `json:"invoice_ref"`
+	Date         string            `json:"date"`
+	DueDate      string            `json:"due_date"`
+	VATTreatment string            `json:"vat_treatment"`
+	Notes        string            `json:"notes"`
+	Lines        []invoiceLineArgs `json:"lines"`
+}
+
+func salesData(i invoicing.SalesInvoice, lang string) map[string]any {
+	return map[string]any{"id": i.ID, "number": i.Number, "contact_id": i.ContactID, "customer_name": i.CustomerName, "date": i.Date, "due_date": i.DueDate, "status": i.Status, "notes": i.Notes, "vat_treatment": i.VATTreatment, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "total_gross_eur": money.FormatEUR(i.TotalGrossCents, lang), "journal_entry_id": i.JournalEntryID, "created_at": i.CreatedAt}
+}
+
+func purchaseData(i invoicing.PurchaseInvoice) map[string]any {
+	return map[string]any{"id": i.ID, "supplier_name": i.SupplierName, "contact_id": i.ContactID, "invoice_ref": i.InvoiceRef, "date": i.Date, "due_date": i.DueDate, "vat_treatment": i.VATTreatment, "status": i.Status, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "missing_receipt": i.MissingReceipt(), "journal_entry_id": i.JournalEntryID, "voucher_id": i.VoucherID, "created_at": i.CreatedAt}
+}
+
+func salesDetailData(d invoicing.SalesInvoiceDetail, lang string) map[string]any {
+	lines := make([]map[string]any, 0, len(d.Lines))
+	for _, l := range d.Lines {
+		lines = append(lines, map[string]any{"id": l.ID, "invoice_id": l.InvoiceID, "description": l.Description, "qty_milli": l.QtyMilli, "unit_price_cents": l.UnitPriceCents, "vat_rate_bp": l.VATRateBP, "net_cents": l.NetCents, "vat_cents": l.VATCents, "gross_cents": l.GrossCents})
+	}
+	breakdown := make([]map[string]any, 0, len(d.VATBreakdown))
+	for _, v := range d.VATBreakdown {
+		breakdown = append(breakdown, map[string]any{"vat_rate_bp": v.VATRateBP, "net_cents": v.NetCents, "vat_cents": v.VATCents, "gross_cents": v.GrossCents})
+	}
+	var contact any
+	if d.Contact != nil {
+		contact = contactData(*d.Contact)
+	}
+	return map[string]any{"invoice": salesData(d.SalesInvoice, lang), "lines": lines, "vat_breakdown": breakdown, "contact": contact, "print_url": fmt.Sprintf("/sales/%d/print", d.ID)}
+}
+
+func purchaseDetailData(d invoicing.PurchaseInvoiceDetail, voucher any) map[string]any {
+	lines := make([]map[string]any, 0, len(d.Lines))
+	for _, l := range d.Lines {
+		lines = append(lines, map[string]any{"id": l.ID, "invoice_id": l.InvoiceID, "description": l.Description, "account_id": l.AccountID, "account_code": l.AccountCode, "account_name_fi": l.AccountFI, "account_name_en": l.AccountEN, "qty_milli": l.QtyMilli, "unit_price_cents": l.UnitPriceCents, "vat_rate_bp": l.VATRateBP, "net_cents": l.NetCents, "vat_cents": l.VATCents, "gross_cents": l.GrossCents})
+	}
+	var contact any
+	if d.Contact != nil {
+		contact = contactData(*d.Contact)
+	}
+	return map[string]any{"invoice": purchaseData(d.PurchaseInvoice), "lines": lines, "contact": contact, "voucher": voucher}
+}
+
+func voucherData(v files.Voucher) map[string]any {
+	return map[string]any{"voucher_id": v.ID, "filename": v.Filename, "mime": v.MIME, "size": v.Size, "sha256": v.SHA256, "link": fmt.Sprintf("/vouchers/%d", v.ID)}
+}
+
+func (r *Registry) registerInvoicing() {
+	tools := []Tool{
+		{Name: "sales_invoices_list", Description: "List sales invoices", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["all","draft","sent","paid","credited"]}}}`), Handler: listSales},
+		{Name: "sales_invoice_get", Description: "Get a sales invoice", InputSchema: idSchema(), Handler: getSales},
+		{Name: "sales_invoice_create_draft", Description: "Create a sales invoice draft", Mode: ModeWrite, DirtyKeys: []string{"sales", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["customer_name","date","due_date","vat_treatment","lines"],"properties":{` + salesFields + `}}`), Handler: saveSales(false)},
+		{Name: "sales_invoice_update_draft", Description: "Update a sales invoice draft", Mode: ModeWrite, DirtyKeys: []string{"sales"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["invoice_id","customer_name","date","due_date","vat_treatment","lines"],"properties":{` + invoiceIDProperty + `,` + salesFields + `}}`), Handler: saveSales(true)},
+		{Name: "sales_invoice_finalise", Description: "Finalise a sales invoice", Mode: ModeWrite, DirtyKeys: []string{"sales", "journal", "vat", "dashboard", "deadlines"}, InputSchema: idSchema(), Handler: invoiceAction("sales", "finalise")},
+		{Name: "sales_invoice_mark_paid", Description: "Mark a sales invoice paid", Mode: ModeWrite, DirtyKeys: []string{"sales", "journal", "bank", "dashboard"}, InputSchema: actionSchema("pay_date", false), Handler: invoiceAction("sales", "pay_date")},
+		{Name: "sales_invoice_credit", Description: "Credit a sales invoice", Mode: ModeDestructive, DirtyKeys: []string{"sales", "journal", "vat", "dashboard"}, InputSchema: actionSchema("credit_date", true), Handler: invoiceAction("sales", "credit_date")},
+		{Name: "purchase_invoices_list", Description: "List purchase invoices", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["all","unpaid","paid","reversed","missing_receipt"]}}}`), Handler: listPurchases},
+		{Name: "purchase_invoice_get", Description: "Get a purchase invoice", InputSchema: idSchema(), Handler: getPurchase},
+		{Name: "purchase_invoice_create", Description: "Create a purchase invoice", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "vat", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["supplier_name","date","due_date","vat_treatment","lines"],"properties":{` + purchaseFields + `}}`), Handler: createPurchase},
+		{Name: "purchase_invoice_attach_voucher", Description: "Attach a purchase receipt", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "dashboard", "yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["invoice_id"],"properties":{` + invoiceIDProperty + `,"attachment_id":{"type":"string","minLength":1},"filename":{"type":"string","minLength":1},"content_base64":{"type":"string","minLength":1}}}`), Handler: attachPurchaseVoucher},
+		{Name: "purchase_invoice_mark_paid", Description: "Mark a purchase invoice paid", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "bank", "dashboard"}, InputSchema: actionSchema("pay_date", false), Handler: invoiceAction("purchases", "pay_date")},
+		{Name: "purchase_invoice_reverse", Description: "Reverse a purchase invoice", Mode: ModeDestructive, DirtyKeys: []string{"purchases", "journal", "vat", "dashboard"}, InputSchema: actionSchema("reverse_date", true), Handler: invoiceAction("purchases", "reverse_date")},
+	}
+	for _, tool := range tools {
+		if err := r.Register(tool); err != nil {
+			panic(err)
+		}
+	}
+}
+
+func idSchema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["invoice_id"],"properties":{` + invoiceIDProperty + `}}`)
+}
+
+func actionSchema(date string, reason bool) json.RawMessage {
+	extra := ""
+	if reason {
+		extra = `,"reason":{"type":"string"}`
+	}
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["invoice_id","` + date + `"],"properties":{` + invoiceIDProperty + `,"` + date + `":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"}` + extra + `}}`)
+}
+
+func listSales(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	invoices, err := invoicing.ListSalesInvoices(ctx, cc.DB, a.Status)
+	if err != nil {
+		return domainError(err)
+	}
+	out := make([]map[string]any, 0, len(invoices))
+	for _, i := range invoices {
+		out = append(out, salesData(i, cc.Lang))
+	}
+	return ToolResult{Data: map[string]any{"invoices": out}, Summary: fmt.Sprintf("Found %d sales invoices", len(out))}
+}
+
+func getSales(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a invoiceArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	d, err := invoicing.GetSalesInvoice(ctx, cc.DB, a.ID)
+	if err != nil {
+		return domainError(err)
+	}
+	return ToolResult{Data: salesDetailData(d, cc.Lang), Summary: "Read sales invoice", Link: fmt.Sprintf("/sales/%d", a.ID)}
+}
+
+func saveSales(update bool) func(context.Context, CallContext, json.RawMessage) ToolResult {
+	return func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+		var a invoiceArgs
+		if err := json.Unmarshal(raw, &a); err != nil {
+			return toolError("invalid_arguments", err.Error())
+		}
+		in := invoicing.SalesInvoiceInput{ContactID: a.ContactID, CustomerName: a.CustomerName, Date: a.Date, DueDate: a.DueDate, VATTreatment: a.VATTreatment, Notes: a.Notes}
+		for _, l := range a.Lines {
+			in.Lines = append(in.Lines, invoicing.SalesLineInput{Description: l.Description, QtyMilli: l.quantity(), UnitPriceCents: l.UnitPriceCents, VATRateBP: l.VATRateBP})
+		}
+		var err error
+		if update {
+			err = invoicing.UpdateSalesDraft(ctx, cc.DB, a.ID, in, &cc.User.ID)
+		} else {
+			a.ID, err = invoicing.CreateSalesDraft(ctx, cc.DB, in, &cc.User.ID)
+		}
+		if err != nil {
+			return domainError(err)
+		}
+		d, err := invoicing.GetSalesInvoice(ctx, cc.DB, a.ID)
+		if err != nil {
+			return domainError(err)
+		}
+		link := fmt.Sprintf("/sales/%d", a.ID)
+		data := map[string]any{"invoice": salesData(d.SalesInvoice, cc.Lang), "link": link}
+		if !update {
+			data["id"] = a.ID
+		}
+		return ToolResult{Data: data, Summary: "Saved sales invoice draft", Link: link}
+	}
+}
+
+func listPurchases(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	invoices, err := invoicing.ListPurchaseInvoices(ctx, cc.DB, a.Status)
+	if err != nil {
+		return domainError(err)
+	}
+	out := make([]map[string]any, 0, len(invoices))
+	for _, i := range invoices {
+		if a.Status != "missing_receipt" || i.MissingReceipt() {
+			out = append(out, purchaseData(i))
+		}
+	}
+	return ToolResult{Data: map[string]any{"invoices": out}, Summary: fmt.Sprintf("Found %d purchase invoices", len(out))}
+}
+
+func getPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a invoiceArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	d, err := invoicing.GetPurchaseInvoice(ctx, cc.DB, a.ID)
+	if err != nil {
+		return domainError(err)
+	}
+	var voucher any
+	if d.VoucherID != nil {
+		v, err := files.GetVoucher(ctx, cc.DB, *d.VoucherID)
+		if err != nil {
+			return domainError(err)
+		}
+		voucher = voucherData(v)
+	}
+	return ToolResult{Data: purchaseDetailData(d, voucher), Summary: "Read purchase invoice", Link: fmt.Sprintf("/purchases/%d", a.ID)}
+}
+
+func createPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a invoiceArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	in := invoicing.PurchaseInvoiceInput{ContactID: a.ContactID, SupplierName: a.SupplierName, InvoiceRef: a.InvoiceRef, Date: a.Date, DueDate: a.DueDate, VATTreatment: a.VATTreatment}
+	for _, l := range a.Lines {
+		if (l.AccountID == nil) == (l.AccountCode == "") {
+			return toolError("invalid_arguments", "Each line must specify exactly one account_id or account_code")
+		}
+		var id int64
+		if l.AccountID != nil {
+			id = *l.AccountID
+		} else {
+			account, err := ledger.GetAccountByCode(ctx, cc.DB, l.AccountCode)
+			if err != nil {
+				return domainError(err)
+			}
+			id = account.ID
+		}
+		in.Lines = append(in.Lines, invoicing.PurchaseLineInput{Description: l.Description, AccountID: id, QtyMilli: l.quantity(), UnitPriceCents: l.UnitPriceCents, VATRateBP: l.VATRateBP})
+	}
+	id, err := invoicing.CreatePurchaseInvoice(ctx, cc.DB, in, &cc.User.ID)
+	if err != nil {
+		return domainError(err)
+	}
+	d, err := invoicing.GetPurchaseInvoice(ctx, cc.DB, id)
+	if err != nil {
+		return domainError(err)
+	}
+	link := fmt.Sprintf("/purchases/%d", id)
+	return ToolResult{Data: map[string]any{"id": id, "invoice": purchaseData(d.PurchaseInvoice), "journal_entry_id": d.JournalEntryID, "link": link}, Summary: "Created purchase invoice", Link: link}
+}
+
+func invoiceAction(kind, action string) func(context.Context, CallContext, json.RawMessage) ToolResult {
+	return func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+		var a struct {
+			ID          int64  `json:"invoice_id"`
+			PayDate     string `json:"pay_date"`
+			CreditDate  string `json:"credit_date"`
+			ReverseDate string `json:"reverse_date"`
+			Reason      string `json:"reason"`
+		}
+		if err := json.Unmarshal(raw, &a); err != nil {
+			return toolError("invalid_arguments", err.Error())
+		}
+		link := fmt.Sprintf("/%s/%d", kind, a.ID)
+		data := map[string]any{"invoice_id": a.ID, "link": link}
+		var entry int64
+		var err error
+		switch {
+		case action == "finalise":
+			var number string
+			number, err = invoicing.FinaliseSalesInvoice(ctx, cc.DB, a.ID, &cc.User.ID)
+			if err == nil {
+				var d invoicing.SalesInvoiceDetail
+				d, err = invoicing.GetSalesInvoice(ctx, cc.DB, a.ID)
+				if err == nil {
+					data["number"], data["journal_entry_id"] = number, d.JournalEntryID
+					if _, syncErr := tax.SyncDeadlines(ctx, cc.DB, time.Now().UTC()); syncErr != nil {
+						return toolError("deadline_sync_failed", fmt.Sprintf("Invoice %s was finalised, but deadline synchronization failed: %v", number, syncErr))
+					}
+				}
+			}
+		case kind == "sales" && action == "pay_date":
+			entry, err = invoicing.MarkSalesInvoicePaid(ctx, cc.DB, a.ID, a.PayDate, &cc.User.ID)
+			data["journal_entry_id"] = entry
+		case kind == "sales":
+			entry, err = invoicing.CreditSalesInvoice(ctx, cc.DB, a.ID, a.CreditDate, &cc.User.ID, a.Reason)
+			data["reversal_entry_id"] = entry
+		case action == "pay_date":
+			entry, err = invoicing.MarkPurchasePaid(ctx, cc.DB, a.ID, a.PayDate, &cc.User.ID)
+			data["journal_entry_id"] = entry
+		default:
+			entry, err = invoicing.ReversePurchaseInvoice(ctx, cc.DB, a.ID, a.ReverseDate, &cc.User.ID, a.Reason)
+			data["reversal_entry_id"] = entry
+		}
+		if err != nil {
+			return domainError(err)
+		}
+		return ToolResult{Data: data, Summary: "Updated invoice", Link: link}
+	}
+}
+
+func attachPurchaseVoucher(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a struct {
+		ID           int64  `json:"invoice_id"`
+		AttachmentID string `json:"attachment_id"`
+		Filename     string `json:"filename"`
+		Content      string `json:"content_base64"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	if (a.AttachmentID != "") == (a.Content != "") || a.AttachmentID != "" && a.Filename != "" || a.Content != "" && a.Filename == "" {
+		return toolError("invalid_arguments", "Provide either attachment_id or filename and content_base64")
+	}
+	d, err := invoicing.GetPurchaseInvoice(ctx, cc.DB, a.ID)
+	if err != nil {
+		return domainError(err)
+	}
+	if cc.FileStore == nil {
+		return toolError("configuration_error", "File store is not configured")
+	}
+	var reader io.Reader
+	if a.AttachmentID != "" {
+		var path string
+		err = cc.DB.QueryRowContext(ctx, `SELECT filename, path FROM agent_attachments WHERE id = ? AND user_id = ?`, a.AttachmentID, cc.User.ID).Scan(&a.Filename, &path)
+		if err != nil {
+			return domainError(err)
+		}
+		root, openErr := os.OpenRoot(filepath.Join(cc.DataDir, "agent_files", strconv.FormatInt(cc.User.ID, 10)))
+		if openErr != nil {
+			return domainError(openErr)
+		}
+		defer root.Close()
+		path = filepath.Clean(filepath.FromSlash(path))
+		prefix := strconv.FormatInt(cc.User.ID, 10) + string(filepath.Separator)
+		if !strings.HasPrefix(path, prefix) {
+			return toolError("invalid_attachment", "Invalid attachment path")
+		}
+		file, openErr := root.Open(strings.TrimPrefix(path, prefix))
+		if openErr != nil {
+			return domainError(openErr)
+		}
+		defer file.Close()
+		reader = file
+	} else {
+		if len(a.Content) > base64.StdEncoding.EncodedLen(int(files.MaxFileSize)) {
+			return domainError(files.ErrFileTooLarge)
+		}
+		decoded, decodeErr := base64.StdEncoding.Strict().DecodeString(a.Content)
+		if decodeErr != nil {
+			return toolError("invalid_arguments", "Invalid base64 content")
+		}
+		reader = bytes.NewReader(decoded)
+	}
+	date, err := time.Parse("2006-01-02", d.Date)
+	if err != nil {
+		return domainError(err)
+	}
+	v, err := files.SaveVoucher(ctx, cc.DB, cc.FileStore, d.JournalEntryID, &cc.User.ID, reader, a.Filename, date.Year())
+	if err != nil {
+		return domainError(err)
+	}
+	if err := invoicing.AttachPurchaseVoucher(ctx, cc.DB, a.ID, v.ID, &cc.User.ID); err != nil {
+		return domainError(err)
+	}
+	link := fmt.Sprintf("/purchases/%d", a.ID)
+	data := voucherData(v)
+	data["link"] = link
+	return ToolResult{Data: data, Summary: "Attached purchase receipt", Link: link}
+}

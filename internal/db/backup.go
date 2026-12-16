@@ -121,13 +121,21 @@ func VerifyIntegrity(ctx context.Context, dbPath string) error {
 }
 
 // WriteBackupZip writes a ZIP archive containing a consistent SQLite snapshot (finn-kirjanpito.db),
-// all uploaded receipts under DATA_DIR/files/, and a manifest.json index.
-func WriteBackupZip(ctx context.Context, sqlDB *sql.DB, dataDir, appVersion string, w io.Writer) error {
-	tmpDir, err := os.MkdirTemp("", "fk-backup-zip-*")
+// uploaded files, assistant memory and attachments, and a manifest.json index.
+// The settings encryption key is deliberately excluded.
+func WriteBackupZip(ctx context.Context, sqlDB *sql.DB, dataDir, appVersion string, w io.Writer) (retErr error) {
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		return fmt.Errorf("create data directory for backup: %w", err)
+	}
+	tmpDir, err := os.MkdirTemp(dataDir, ".fk-backup-zip-*")
 	if err != nil {
 		return fmt.Errorf("create temp zip dir: %w", err)
 	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
+	defer func() {
+		if cleanupErr := os.RemoveAll(tmpDir); cleanupErr != nil && retErr == nil {
+			retErr = fmt.Errorf("remove temporary backup directory: %w", cleanupErr)
+		}
+	}()
 
 	snapPath := filepath.Join(tmpDir, "finn-kirjanpito.db")
 	if snapErr := BackupSnapshot(ctx, sqlDB, snapPath); snapErr != nil {
@@ -146,15 +154,36 @@ func WriteBackupZip(ctx context.Context, sqlDB *sql.DB, dataDir, appVersion stri
 		Database:   "finn-kirjanpito.db",
 	}
 
-	filesRoot := filepath.Join(dataDir, "files")
-	if info, statErr := os.Stat(filesRoot); statErr == nil && info.IsDir() {
+	for _, directory := range []string{"files", "memory", "agent_files"} {
+		filesRoot := filepath.Join(dataDir, directory)
+		info, statErr := os.Lstat(filesRoot)
+		if errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		if statErr != nil {
+			_ = zw.Close()
+			return fmt.Errorf("stat backup directory %s: %w", directory, statErr)
+		}
+		if !info.IsDir() {
+			_ = zw.Close()
+			return fmt.Errorf("invalid backup directory %s", directory)
+		}
 		var relPaths []string
 		err = filepath.WalkDir(filesRoot, func(path string, d fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
+			if directory != "files" && strings.HasPrefix(d.Name(), ".") {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
 			if d.IsDir() {
 				return nil
+			}
+			if !d.Type().IsRegular() {
+				return fmt.Errorf("unsupported file type: %s", path)
 			}
 			rel, relErr := filepath.Rel(filesRoot, path)
 			if relErr != nil {
@@ -170,7 +199,7 @@ func WriteBackupZip(ctx context.Context, sqlDB *sql.DB, dataDir, appVersion stri
 		sort.Strings(relPaths)
 		for _, rel := range relPaths {
 			src := filepath.Join(filesRoot, rel)
-			zipName := filepath.ToSlash(filepath.Join("files", rel))
+			zipName := filepath.ToSlash(filepath.Join(directory, rel))
 			ref, addErr := addFileWithHashToZip(zw, src, zipName)
 			if addErr != nil {
 				_ = zw.Close()

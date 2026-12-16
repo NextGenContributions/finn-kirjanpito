@@ -325,6 +325,7 @@ func (s *Server) renderSalesDetail(w http.ResponseWriter, r *http.Request, statu
 			Lines:         draftLines,
 		},
 	}
+	setPageContextSummary(&view.baseView, fmt.Sprintf("%s, %s, status=%s, gross=%s", inv.Number, inv.CustomerName, inv.Status, money.FormatEUR(inv.TotalGrossCents, lang)))
 	if errKey != "" {
 		view.ErrorMsg = i18n.T(lang, errKey)
 	}

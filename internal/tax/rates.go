@@ -33,29 +33,29 @@ const (
 
 // VATRateOption represents a selectable VAT rate in the UI.
 type VATRateOption struct {
-	BasisPoints int
-	LabelPct    string
+	BasisPoints int    `json:"basis_points"`
+	LabelPct    string `json:"label_pct"`
 }
 
 // RateTable holds the authoritative Finnish tax rates and statutory thresholds as of a date.
 type RateTable struct {
-	AsOf                      string
-	VATStandardBP             int
-	VATReducedFoodBP          int
-	VATReducedMediaBP         int
-	VATZeroBP                 int
-	CorpTaxRateBP             int
-	VATRegistrationTurnover   int64
-	VATQuarterlyTurnoverLimit int64
-	VATAnnualTurnoverLimit    int64
-	VATCashBasisTurnoverLimit int64
-	AuditBalanceSheetLimit    int64
-	AuditTurnoverLimit        int64
-	AuditMaxEmployees         int
-	MicroBalanceSheetLimit    int64
-	MicroTurnoverLimit        int64
-	MicroMaxEmployees         int
-	Rates                     []VATRateOption
+	AsOf                      string          `json:"as_of"`
+	VATStandardBP             int             `json:"vat_standard_bp"`
+	VATReducedFoodBP          int             `json:"vat_reduced_food_bp"`
+	VATReducedMediaBP         int             `json:"vat_reduced_media_bp"`
+	VATZeroBP                 int             `json:"vat_zero_bp"`
+	CorpTaxRateBP             int             `json:"corp_tax_rate_bp"`
+	VATRegistrationTurnover   int64           `json:"vat_registration_turnover_cents"`
+	VATQuarterlyTurnoverLimit int64           `json:"vat_quarterly_turnover_limit_cents"`
+	VATAnnualTurnoverLimit    int64           `json:"vat_annual_turnover_limit_cents"`
+	VATCashBasisTurnoverLimit int64           `json:"vat_cash_basis_turnover_limit_cents"`
+	AuditBalanceSheetLimit    int64           `json:"audit_balance_sheet_limit_cents"`
+	AuditTurnoverLimit        int64           `json:"audit_turnover_limit_cents"`
+	AuditMaxEmployees         int             `json:"audit_max_employees"`
+	MicroBalanceSheetLimit    int64           `json:"micro_balance_sheet_limit_cents"`
+	MicroTurnoverLimit        int64           `json:"micro_turnover_limit_cents"`
+	MicroMaxEmployees         int             `json:"micro_max_employees"`
+	Rates                     []VATRateOption `json:"rates"`
 }
 
 // CurrentRates returns the Finnish tax rate table effective for asOf.

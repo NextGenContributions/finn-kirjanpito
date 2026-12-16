@@ -71,8 +71,10 @@ func (s *Server) handleVATDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
 		return
 	}
+	pageContext := s.newBaseView(r, "vat.detail_title", "vat")
+	setPageContextSummary(&pageContext, fmt.Sprintf("%s, net payable %d cents, filed=%t", sum.Period, sum.NetPayableCents, sum.IsFiled))
 	s.render(w, r, http.StatusOK, "vat_detail.html", vatDetailView{
-		baseView: s.newBaseView(r, "vat.detail_title", "vat"),
+		baseView: pageContext,
 		Summary:  sum,
 	})
 }

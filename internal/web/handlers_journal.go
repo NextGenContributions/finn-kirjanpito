@@ -141,7 +141,7 @@ func (s *Server) handleJournalNew(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseMultipartForm(12 << 20)
+	_ = r.ParseMultipartForm(maxMultipartMemory)
 	dateStr := strings.TrimSpace(r.FormValue("date"))
 	desc := strings.TrimSpace(r.FormValue("description"))
 	memo := strings.TrimSpace(r.FormValue("memo"))
@@ -311,7 +311,7 @@ func (s *Server) handleJournalVoucher(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	_ = r.ParseMultipartForm(12 << 20)
+	_ = r.ParseMultipartForm(maxMultipartMemory)
 	f, header, fileErr := r.FormFile("receipt")
 	if fileErr != nil || header == nil || header.Filename == "" {
 		s.renderJournalDetail(w, r, http.StatusUnprocessableEntity, id, "err.upload")
@@ -361,6 +361,7 @@ func (s *Server) renderJournalDetail(w http.ResponseWriter, r *http.Request, sta
 		Vouchers:    vouchers,
 		Today:       todayISO(),
 	}
+	setPageContextSummary(&view.baseView, fmt.Sprintf("%s, %s", detail.Date, detail.Description))
 	if errKey != "" {
 		view.ErrorMsg = i18n.T(lang, errKey)
 	}

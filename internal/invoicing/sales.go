@@ -23,6 +23,8 @@ var (
 	ErrEUCustomerVATNumberRequired = errors.New("EU B2B sales require a customer VAT number")
 	// ErrInvalidStatusTransition indicates an illegal state change (e.g., editing a finalised invoice).
 	ErrInvalidStatusTransition = errors.New("invalid invoice status transition")
+	// ErrCompanyChanged indicates company settings changed since they were loaded.
+	ErrCompanyChanged = errors.New("company settings changed; reload and retry")
 )
 
 // SalesLineInput represents one input line on a sales invoice.
@@ -93,17 +95,17 @@ type SalesInvoiceDetail struct {
 
 // CompanyProfile holds company fields needed for posting decisions, settings, and printable invoices.
 type CompanyProfile struct {
-	Name          string
-	BusinessID    string
-	VATNumber     string
-	VATRegistered bool
-	VATPeriod     string
-	FYStartMonth  int
-	Address       string
-	Email         string
-	IBAN          string
-	BankName      string
-	DefaultLang   string
+	Name          string `json:"name"`
+	BusinessID    string `json:"business_id"`
+	VATNumber     string `json:"vat_number"`
+	VATRegistered bool   `json:"vat_registered"`
+	VATPeriod     string `json:"vat_period"`
+	FYStartMonth  int    `json:"fy_start_month"`
+	Address       string `json:"address"`
+	Email         string `json:"email"`
+	IBAN          string `json:"iban"`
+	BankName      string `json:"bank_name"`
+	DefaultLang   string `json:"default_lang"`
 }
 
 // LoadCompanyProfile loads the singleton company record.
@@ -125,6 +127,15 @@ func LoadCompanyProfile(ctx context.Context, q ledger.Querier) (CompanyProfile, 
 
 // UpdateCompanyProfile validates and persists updated company settings and logs the change to audit_log.
 func UpdateCompanyProfile(ctx context.Context, db *sql.DB, p CompanyProfile, userID *int64) error {
+	return updateCompanyProfile(ctx, db, p, nil, userID)
+}
+
+// UpdateCompanyProfileIfUnchanged refuses to overwrite a concurrently edited profile.
+func UpdateCompanyProfileIfUnchanged(ctx context.Context, db *sql.DB, p, expected CompanyProfile, userID *int64) error {
+	return updateCompanyProfile(ctx, db, p, &expected, userID)
+}
+
+func updateCompanyProfile(ctx context.Context, db *sql.DB, p CompanyProfile, expected *CompanyProfile, userID *int64) error {
 	p.Name = strings.TrimSpace(p.Name)
 	p.BusinessID = strings.TrimSpace(p.BusinessID)
 	p.VATNumber = strings.TrimSpace(p.VATNumber)
@@ -155,16 +166,36 @@ func UpdateCompanyProfile(ctx context.Context, db *sql.DB, p CompanyProfile, use
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(
-		ctx,
-		`UPDATE company
+	query := `UPDATE company
 		 SET name = ?, business_id = ?, vat_number = ?, vat_registered = ?, vat_period = ?,
 		     fy_start_month = ?, address = ?, email = ?, iban = ?, bank_name = ?
-		 WHERE id = 1`,
+		 WHERE id = 1`
+	args := []any{
 		p.Name, p.BusinessID, p.VATNumber, vatRegInt, p.VATPeriod,
 		p.FYStartMonth, p.Address, p.Email, p.IBAN, p.BankName,
-	); err != nil {
+	}
+	if expected != nil {
+		query += ` AND name = ? AND business_id = ? AND vat_number = ? AND vat_registered = ?
+		 AND vat_period = ? AND fy_start_month = ? AND address = ? AND email = ? AND iban = ? AND bank_name = ?`
+		expectedVAT := 0
+		if expected.VATRegistered {
+			expectedVAT = 1
+		}
+		args = append(args, expected.Name, expected.BusinessID, expected.VATNumber, expectedVAT,
+			expected.VATPeriod, expected.FYStartMonth, expected.Address, expected.Email, expected.IBAN, expected.BankName)
+	}
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
 		return fmt.Errorf("update company: %w", err)
+	}
+	if expected != nil {
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("check company update: %w", err)
+		}
+		if changed != 1 {
+			return ErrCompanyChanged
+		}
 	}
 
 	if p.BankName != "" {

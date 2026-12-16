@@ -12,12 +12,12 @@ import (
 
 // Period represents a monthly, quarterly, or annual Finnish VAT reporting period.
 type Period struct {
-	Code      string   // e.g. "2026-03", "2026-Q1", "2026"
-	Kind      string   // "monthly", "quarterly", "annual"
-	StartDate string   // YYYY-MM-DD
-	EndDate   string   // YYYY-MM-DD
-	DueDate   string   // YYYY-MM-DD
-	Months    []string // covered YYYY-MM periods for period_locks
+	Code      string   `json:"code"`       // e.g. "2026-03", "2026-Q1", "2026"
+	Kind      string   `json:"kind"`       // "monthly", "quarterly", "annual"
+	StartDate string   `json:"start_date"` // YYYY-MM-DD
+	EndDate   string   `json:"end_date"`   // YYYY-MM-DD
+	DueDate   string   `json:"due_date"`   // YYYY-MM-DD
+	Months    []string `json:"months"`     // covered YYYY-MM periods for period_locks
 }
 
 // ListPeriodsForYears returns all VAT periods for the given years (ordered newest first).

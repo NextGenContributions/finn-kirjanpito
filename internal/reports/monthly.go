@@ -10,24 +10,24 @@ import (
 
 // MonthlyPLRow represents one line in the 12-month P&L table.
 type MonthlyPLRow struct {
-	Key          string
-	HeadingFI    string
-	HelperEN     string
-	MonthlyCents [12]int64
-	TotalCents   int64
-	IsSubtotal   bool
-	IsTotal      bool
+	Key          string    `json:"key"`
+	HeadingFI    string    `json:"heading_fi"`
+	HelperEN     string    `json:"helper_en"`
+	MonthlyCents [12]int64 `json:"monthly_cents"`
+	TotalCents   int64     `json:"total_cents"`
+	IsSubtotal   bool      `json:"is_subtotal"`
+	IsTotal      bool      `json:"is_total"`
 }
 
 // MonthlyPLReport holds the 12-month profit and loss breakdown for one financial year.
 type MonthlyPLReport struct {
-	Year       int
-	StartDate  string
-	EndDate    string
-	Months     [12]string
-	Rows       []MonthlyPLRow
-	NetProfits [12]int64
-	TotalNet   int64
+	Year       int            `json:"year"`
+	StartDate  string         `json:"start_date"`
+	EndDate    string         `json:"end_date"`
+	Months     [12]string     `json:"months"`
+	Rows       []MonthlyPLRow `json:"rows"`
+	NetProfits [12]int64      `json:"net_profits_cents"`
+	TotalNet   int64          `json:"total_net_cents"`
 }
 
 // MonthlyPL computes a 12-column monthly P&L table for the financial year starting in fyYear / fyStartMonth.

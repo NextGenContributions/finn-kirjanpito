@@ -8,20 +8,35 @@ import (
 	"net/http"
 	"time"
 
+	embeddedDocs "github.com/nextgencontributions/finn-kirjanpito/docs"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/agent"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/config"
+	settingscrypto "github.com/nextgencontributions/finn-kirjanpito/internal/crypto"
+	docindex "github.com/nextgencontributions/finn-kirjanpito/internal/docs"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/mcp"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tools"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/websearch"
 )
 
 // Server wires HTTP routes, templates, DB access, and authentication state.
 type Server struct {
-	cfg       config.Config
-	db        *sql.DB
-	version   string
-	templates *pageTemplates
-	limiter   *auth.RateLimiter
-	fileStore *files.Store
-	handler   http.Handler
+	cfg               config.Config
+	db                *sql.DB
+	version           string
+	templates         *pageTemplates
+	limiter           *auth.RateLimiter
+	fileStore         *files.Store
+	docsIndex         *docindex.Index
+	tools             *tools.Registry
+	memory            *agent.MemoryStore
+	agentStore        *agent.Store
+	assistantLimiter  *assistantRateLimiter
+	assistant         *agent.Agent
+	agentAttachments  *agent.AttachmentStore
+	webSearchSettings *websearch.SettingsStore
+	handler           http.Handler
 }
 
 // NewServer constructs a configured HTTP Server ready to serve requests.
@@ -34,16 +49,44 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 		version = "dev"
 	}
 
-	s := &Server{
-		cfg:       cfg,
-		db:        db,
-		version:   version,
-		templates: tmpls,
-		limiter:   auth.NewRateLimiter(auth.DefaultMaxLoginAttempts, auth.DefaultLoginWindow),
-		fileStore: files.NewStore(cfg.DataDir),
+	helpFS, err := HelpFS()
+	if err != nil {
+		return nil, err
 	}
+	docsIndex, err := docindex.NewIndex(embeddedDocs.FS, helpFS)
+	if err != nil {
+		return nil, err
+	}
+	webSearchSettings := &websearch.SettingsStore{
+		DB: db, Box: settingscrypto.SecretBox{DataDir: cfg.DataDir, Key: cfg.SettingsEncryptionKey},
+	}
+	webSearch := websearch.NewService(webSearchSettings)
+	s := &Server{
+		cfg:               cfg,
+		db:                db,
+		version:           version,
+		templates:         tmpls,
+		limiter:           auth.NewRateLimiter(auth.DefaultMaxLoginAttempts, auth.DefaultLoginWindow),
+		fileStore:         files.NewStore(cfg.DataDir),
+		docsIndex:         docsIndex,
+		tools:             tools.NewRegistry(webSearch),
+		memory:            agent.NewMemoryStore(cfg.DataDir, db),
+		agentStore:        agent.NewStore(db),
+		assistantLimiter:  newAssistantRateLimiter(),
+		agentAttachments:  agent.NewAttachmentStore(cfg.DataDir, db),
+		webSearchSettings: webSearchSettings,
+	}
+	s.assistant = agent.New(s.agentStore, &agent.SettingsStore{
+		DB: db, Box: settingscrypto.SecretBox{DataDir: cfg.DataDir, Key: cfg.SettingsEncryptionKey},
+	}, s.memory, s.tools)
+	s.assistant.Tools.DocsIndex = docsIndex
+	s.assistant.Tools.FileStore = s.fileStore
+	s.assistant.Tools.DataDir = cfg.DataDir
+	s.assistant.Tools.WebSearch = webSearch
+	s.assistant.Attachments = s.agentAttachments
 
 	mux := http.NewServeMux()
+	mux.Handle("/mcp", mcp.New(db, s.tools, docsIndex, s.fileStore, cfg.DataDir, version, embeddedDocs.FS, helpFS))
 
 	staticSub, err := fs.Sub(embeddedFS, "static")
 	if err != nil {
@@ -57,6 +100,7 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.HandleFunc("POST /lang", s.handleLang)
+	mux.HandleFunc("POST /theme", s.handleTheme)
 
 	mux.HandleFunc("GET /setup", s.handleSetupGet)
 	mux.HandleFunc("POST /setup", s.handleSetupPost)
@@ -156,6 +200,41 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 
 	// Settings, period locks, retention, backup & audit log
 	mux.HandleFunc("GET /settings", s.requireAuth(s.handleSettingsGet))
+	mux.HandleFunc("GET /settings/assistant", s.requireAuth(s.handleAssistantSettingsGet))
+	mux.HandleFunc("POST /settings/assistant/memory", s.requireAuth(s.handleAssistantMemoryPost))
+	mux.HandleFunc("POST /settings/assistant/config", s.requireAuth(s.handleAssistantSettingsPost))
+	mux.HandleFunc("POST /settings/assistant/test-llm", s.requireAuth(s.handleAssistantTestLLM))
+	mux.HandleFunc("POST /settings/assistant/test-search", s.requireAuth(s.handleAssistantTestWeb))
+	mux.HandleFunc("POST /settings/assistant/test-scrape", s.requireAuth(s.handleAssistantTestWeb))
+	mux.HandleFunc("GET /assistant", s.requireAuth(s.handleAssistantIndex))
+	mux.HandleFunc("POST /assistant", s.requireAuth(s.handleAssistantCreate))
+	mux.HandleFunc("GET /assistant/{id}", s.requireAuth(s.handleAssistantConversationPage))
+	mux.HandleFunc("POST /assistant/{id}/message", s.requireAuth(s.handleAssistantMessage))
+	mux.HandleFunc("POST /assistant/{id}/confirm", s.requireAuth(s.handleAssistantConfirm))
+	mux.HandleFunc("POST /assistant/{id}/cancel-confirm", s.requireAuth(s.handleAssistantCancelConfirm))
+	mux.HandleFunc("POST /assistant/{id}/rename", s.requireAuth(s.handleAssistantRename))
+	mux.HandleFunc("POST /assistant/{id}/delete", s.requireAuth(s.handleAssistantDelete))
+	mux.HandleFunc("POST /assistant/{id}/attachments", s.requireAuth(s.handleAssistantConversationUpload))
+	mux.HandleFunc("GET /assistant/library", s.requireAuth(s.handleAssistantLibrary))
+	mux.HandleFunc("GET /assistant/library/{id}", s.requireAuth(s.handleAssistantLibraryFile))
+	mux.HandleFunc("DELETE /assistant/library/{id}", s.requireAuth(s.handleAssistantLibraryDelete))
+	mux.HandleFunc("POST /assistant/library/{id}/delete", s.requireAuth(s.handleAssistantLibraryDelete))
+	mux.HandleFunc("GET /assistant/api/conversations", s.requireAuth(s.handleAgentConversations))
+	mux.HandleFunc("POST /assistant/api/conversations", s.requireAuth(s.handleAgentCreateConversation))
+	mux.HandleFunc("GET /assistant/api/conversations/{id}", s.requireAuth(s.handleAgentConversation))
+	mux.HandleFunc("PATCH /assistant/api/conversations/{id}", s.requireAuth(s.handleAgentRenameConversation))
+	mux.HandleFunc("DELETE /assistant/api/conversations/{id}", s.requireAuth(s.handleAgentDeleteConversation))
+	mux.HandleFunc("POST /assistant/api/conversations/{id}/messages", s.requireAuth(s.handleAssistantMessage))
+	mux.HandleFunc("POST /assistant/api/conversations/{id}/confirm", s.requireAuth(s.handleAssistantConfirm))
+	mux.HandleFunc("POST /assistant/api/conversations/{id}/cancel-confirm", s.requireAuth(s.handleAssistantCancelConfirm))
+	mux.HandleFunc("GET /assistant/api/attachments", s.requireAuth(s.handleAgentAttachments))
+	mux.HandleFunc("POST /assistant/api/attachments", s.requireAuth(s.handleAgentUpload))
+	mux.HandleFunc("GET /assistant/api/attachments/{id}", s.requireAuth(s.handleAgentAttachment))
+	mux.HandleFunc("DELETE /assistant/api/attachments/{id}", s.requireAuth(s.handleAgentDeleteAttachment))
+	mux.HandleFunc("GET /settings/tokens", s.requireAuth(s.handleTokensGet))
+	mux.HandleFunc("POST /settings/tokens", s.requireAuth(s.handleTokensCreate))
+	mux.HandleFunc("POST /settings/tokens/revoke-all", s.requireAuth(s.handleTokensRevokeAll))
+	mux.HandleFunc("POST /settings/tokens/{id}/revoke", s.requireAuth(s.handleTokensRevoke))
 	mux.HandleFunc("POST /settings/company", s.requireAuth(s.handleSettingsCompanyPost))
 	mux.HandleFunc("POST /settings/language", s.requireAuth(s.handleSettingsLanguagePost))
 	mux.HandleFunc("POST /settings/users", s.requireAuth(s.handleSettingsUsersPost))

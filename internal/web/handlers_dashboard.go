@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/bank"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
@@ -243,8 +244,10 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		false,
 	)...)
 
-	var unmatchedBankCount int
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM bank_transactions WHERE matched_type = ''`).Scan(&unmatchedBankCount)
+	unmatchedBankCount, err := bank.CountUnmatchedTransactions(ctx, s.db)
+	if err != nil {
+		slog.Error("count unmatched bank transactions", "error", err)
+	}
 	if unmatchedBankCount > 0 {
 		view.Attention = append(view.Attention, attentionItem{
 			TextKey: "dashboard.att_unmatched_bank",

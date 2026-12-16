@@ -2,12 +2,18 @@ package web
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/agent"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
@@ -52,6 +58,8 @@ func loadTemplates() (*pageTemplates, error) {
 		"EqInt64Ptr": func(p *int64, v int64) bool {
 			return p != nil && *p == v
 		},
+		"assistantMarkdown":    assistantMarkdown,
+		"assistantAttachments": assistantAttachments,
 		"otherLang": func(lang string) string {
 			if i18n.Normalize(lang) == i18n.LangFI {
 				return i18n.LangEN
@@ -95,6 +103,9 @@ func loadTemplates() (*pageTemplates, error) {
 		"help_index.html",
 		"help_article.html",
 		"settings.html",
+		"assistant.html",
+		"settings_assistant.html",
+		"settings_tokens.html",
 		"settings_locks.html",
 		"settings_retention.html",
 		"settings_backup.html",
@@ -121,16 +132,23 @@ func loadTemplates() (*pageTemplates, error) {
 }
 
 type baseView struct {
-	Lang          string
-	TitleKey      string
-	Version       string
-	CSRFToken     string
-	Authenticated bool
-	UserName      string
-	UserRole      string
-	ActiveNav     string
-	CurrentPath   string
-	ErrorMsg      string
+	Lang             string
+	Theme            string
+	DefaultVATBP     int
+	PageContext      agent.PageContext
+	PageContextJSON  string
+	TitleKey         string
+	Version          string
+	CSRFToken        string
+	Authenticated    bool
+	IsAdmin          bool
+	AssistantEnabled bool
+	IsPrint          bool
+	UserName         string
+	UserRole         string
+	ActiveNav        string
+	CurrentPath      string
+	ErrorMsg         string
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
@@ -142,13 +160,134 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name
 	}
 
 	var buf bytes.Buffer
-	if err := tmpl.ExecuteTemplate(&buf, "layout.html", data); err != nil {
+	templateName := "layout.html"
+	fragment := r.Header.Get("X-FK-Fragment") == "main"
+	if fragment {
+		templateName = "main-fragment"
+	}
+	if err := tmpl.ExecuteTemplate(&buf, templateName, data); err != nil {
 		slog.Error("render template failed", "template", name, "error", err)
 		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
 		return
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if fragment {
+		page := pageContextForRequest(r, i18n.DetectLang(r), "")
+		if carrier, ok := data.(interface {
+			fragmentPageContext() agent.PageContext
+		}); ok {
+			page = carrier.fragmentPageContext()
+		}
+		contextJSON, err := json.Marshal(page)
+		if err != nil {
+			slog.Error("encode fragment page context", "error", err)
+			http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("X-FK-Page-Context", base64.RawURLEncoding.EncodeToString(contextJSON))
+		w.Header().Set("X-FK-Page-Resource", page.Resource)
+	}
 	w.WriteHeader(status)
 	_, _ = buf.WriteTo(w)
+}
+
+func pageContextForRequest(r *http.Request, lang, title string) agent.PageContext {
+	path := r.URL.Path
+	resource := "dashboard"
+	switch {
+	case strings.HasPrefix(path, "/sales"):
+		resource = "sales"
+	case strings.HasPrefix(path, "/purchases"):
+		resource = "purchases"
+	case strings.HasPrefix(path, "/journal"):
+		resource = "journal"
+	case strings.HasPrefix(path, "/vat"):
+		resource = "vat"
+	case strings.HasPrefix(path, "/bank"):
+		resource = "bank"
+	case strings.HasPrefix(path, "/accounts"):
+		resource = "accounts"
+	case strings.HasPrefix(path, "/contacts"):
+		resource = "contacts"
+	case strings.HasPrefix(path, "/reports"):
+		resource = "reports"
+	case strings.HasPrefix(path, "/year-end"):
+		resource = "yearend"
+	case strings.HasPrefix(path, "/deadlines"):
+		resource = "deadlines"
+	case strings.HasPrefix(path, "/help"), path == "/glossary":
+		resource = "help"
+	case strings.HasPrefix(path, "/settings"):
+		resource = "settings"
+	case strings.HasPrefix(path, "/assistant"):
+		resource = "assistant"
+	}
+	if title == "" {
+		titleKey := map[string]string{
+			"dashboard": "dashboard.title", "sales": "sales.title", "purchases": "purchases.title",
+			"journal": "journal.title", "vat": "vat.title", "bank": "bank.title",
+			"accounts": "accounts.title", "contacts": "contacts.title", "yearend": "yearend.title",
+			"deadlines": "deadlines.title", "help": "help.title", "settings": "settings.title",
+			"assistant": "assistant.title",
+		}[resource]
+		if strings.HasPrefix(path, "/reports/income-statement") {
+			titleKey = "reports.is_title"
+		} else if strings.HasPrefix(path, "/reports/balance-sheet") {
+			titleKey = "reports.bs_title"
+		} else if strings.HasPrefix(path, "/reports/monthly-pl") {
+			titleKey = "reports.monthly_title"
+		} else if strings.HasPrefix(path, "/reports") {
+			titleKey = "reports.tb_title"
+		}
+		if titleKey != "" {
+			title = i18n.T(lang, titleKey)
+		} else {
+			title = path
+		}
+	}
+	page := agent.PageContext{
+		Route: r.URL.RequestURI(), Title: title, Resource: resource,
+		Summary: title + " (" + path + ")",
+	}
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	for i := 1; i < len(parts); i++ {
+		if resource == "vat" || resource == "yearend" {
+			break
+		}
+		if id, err := strconv.ParseInt(parts[i], 10, 64); err == nil && id > 0 {
+			page.EntityID = &id
+			break
+		}
+	}
+	switch {
+	case resource == "vat" && len(parts) > 1:
+		page.Period = parts[1]
+	case resource == "yearend" && len(parts) > 1 && len(parts[1]) == 4:
+		page.Period = parts[1]
+	}
+	if utf8.RuneCountInString(page.Summary) > 300 {
+		page.Summary = string([]rune(page.Summary)[:300])
+	}
+	return page
+}
+
+func setPageContextSummary(view *baseView, summary string) {
+	if view == nil {
+		return
+	}
+	if utf8.RuneCountInString(summary) > 300 {
+		summary = string([]rune(summary)[:300])
+	}
+	view.PageContext.Summary = summary
+	encoded, err := json.Marshal(view.PageContext)
+	if err != nil {
+		slog.Error("encode page context summary", "error", err)
+		return
+	}
+	view.PageContextJSON = string(encoded)
+}
+
+func (v baseView) fragmentPageContext() agent.PageContext {
+	return v.PageContext
 }

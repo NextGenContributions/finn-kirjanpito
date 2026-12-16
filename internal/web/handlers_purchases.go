@@ -106,7 +106,7 @@ func (s *Server) handlePurchasesNew(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePurchasesCreate(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseMultipartForm(12 << 20)
+	_ = r.ParseMultipartForm(maxMultipartMemory)
 	in, lineForms, parseErr := parsePurchaseForm(r)
 	if parseErr != nil {
 		view := s.buildPurchasesFormViewFromInput(r, in, lineForms, "purchases.err_invalid")
@@ -175,7 +175,7 @@ func (s *Server) handlePurchasesVoucher(w http.ResponseWriter, r *http.Request) 
 		http.NotFound(w, r)
 		return
 	}
-	_ = r.ParseMultipartForm(12 << 20)
+	_ = r.ParseMultipartForm(maxMultipartMemory)
 	f, header, fileErr := r.FormFile("receipt")
 	if fileErr != nil || header == nil || header.Filename == "" {
 		s.renderPurchaseDetail(w, r, http.StatusUnprocessableEntity, id, "err.upload")
@@ -286,6 +286,7 @@ func (s *Server) renderPurchaseDetail(w http.ResponseWriter, r *http.Request, st
 		Voucher:  voucher,
 		Today:    todayISO(),
 	}
+	setPageContextSummary(&view.baseView, fmt.Sprintf("%s, %s, status=%s, gross=%s", inv.InvoiceRef, inv.SupplierName, inv.Status, money.FormatEUR(inv.TotalGrossCents, lang)))
 	if errKey != "" {
 		view.ErrorMsg = i18n.T(lang, errKey)
 	}

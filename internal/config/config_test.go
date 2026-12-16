@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoadFrom(t *testing.T) {
 	t.Run("requires DATA_DIR", func(t *testing.T) {
@@ -60,6 +63,18 @@ func TestLoadFrom(t *testing.T) {
 		env := map[string]string{"DATA_DIR": "/tmp/fk", "COOKIE_SECURE": "maybe"}
 		if _, err := LoadFrom(func(k string) (string, bool) { v, ok := env[k]; return v, ok }); err == nil {
 			t.Fatal("expected error for invalid COOKIE_SECURE")
+		}
+	})
+
+	t.Run("validates settings encryption key", func(t *testing.T) {
+		env := map[string]string{"DATA_DIR": "/tmp/fk", "SETTINGS_ENCRYPTION_KEY": "too-short"}
+		if _, err := LoadFrom(func(k string) (string, bool) { v, ok := env[k]; return v, ok }); err == nil ||
+			!strings.Contains(err.Error(), "SETTINGS_ENCRYPTION_KEY") {
+			t.Fatalf("invalid key error = %v", err)
+		}
+		env["SETTINGS_ENCRYPTION_KEY"] = strings.Repeat("a", 64)
+		if _, err := LoadFrom(func(k string) (string, bool) { v, ok := env[k]; return v, ok }); err != nil {
+			t.Fatalf("valid hex key rejected: %v", err)
 		}
 	})
 }

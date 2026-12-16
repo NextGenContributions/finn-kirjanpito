@@ -114,14 +114,14 @@ type EntryFilter struct {
 
 // TrialBalanceRow represents one account row in a trial balance report.
 type TrialBalanceRow struct {
-	AccountID    int64
-	Code         string
-	NameFI       string
-	NameEN       string
-	Type         string
-	DebitCents   int64
-	CreditCents  int64
-	BalanceCents int64
+	AccountID    int64  `json:"account_id"`
+	Code         string `json:"code"`
+	NameFI       string `json:"name_fi"`
+	NameEN       string `json:"name_en"`
+	Type         string `json:"type"`
+	DebitCents   int64  `json:"debit_cents"`
+	CreditCents  int64  `json:"credit_cents"`
+	BalanceCents int64  `json:"balance_cents"`
 }
 
 // Name returns the account name in the requested language.

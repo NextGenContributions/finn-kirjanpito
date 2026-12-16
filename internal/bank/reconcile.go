@@ -147,6 +147,10 @@ func ListTransactions(ctx context.Context, q ledger.Querier, filter string) ([]T
 		where = "WHERE matched_type = ''"
 	case "matched":
 		where = "WHERE matched_type != ''"
+	case "matched_only":
+		where = "WHERE matched_type NOT IN ('', 'ignored')"
+	case "ignored":
+		where = "WHERE matched_type = 'ignored'"
 	}
 
 	query := fmt.Sprintf(`
@@ -484,6 +488,15 @@ func IgnoreTxn(ctx context.Context, db *sql.DB, txnID int64, reason string, user
 		return fmt.Errorf("commit ignore bank txn: %w", err)
 	}
 	return nil
+}
+
+// CountUnmatchedTransactions returns the number of bank rows needing reconciliation.
+func CountUnmatchedTransactions(ctx context.Context, q ledger.Querier) (int, error) {
+	var count int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM bank_transactions WHERE matched_type = ''`).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count unmatched bank transactions: %w", err)
+	}
+	return count, nil
 }
 
 // GetReconcileStatus computes account 1910 ledger balance and compares it with the latest

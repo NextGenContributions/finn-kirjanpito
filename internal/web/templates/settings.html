@@ -9,6 +9,10 @@
 
   <nav class="subnav" aria-label="{{T .Lang "settings.title"}}">
     <a href="/settings" class="btn btn-sm btn-primary">{{T .Lang "settings.tab_general"}}</a>
+    <a href="/settings/assistant" class="btn btn-sm btn-ghost">{{T .Lang "assistant.settings"}}</a>
+    <a href="/settings/tokens" class="btn btn-sm btn-ghost">{{T .Lang "tokens.title"}}</a>
+    <a href="/settings/tokens" class="btn btn-sm btn-ghost">{{T .Lang "tokens.title"}}</a>
+    <a href="/settings/assistant" class="btn btn-sm btn-ghost">{{T .Lang "assistant.settings"}}</a>
     <a href="/settings/locks" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_locks"}}</a>
     <a href="/settings/retention" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_retention"}}</a>
     {{if .IsAdmin}}
@@ -20,6 +24,23 @@
   {{if .SuccessMsg}}
   <div class="alert alert-success" role="status">{{.SuccessMsg}}</div>
   {{end}}
+
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "theme.appearance"}}</h2>
+    <form method="post" action="/theme" class="form-inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="next" value="/settings">
+      <div class="field">
+        <label for="set-theme">{{T .Lang "theme.appearance"}}</label>
+        <select id="set-theme" name="theme">
+          <option value="system"{{if eq .Theme "system"}} selected{{end}}>{{T .Lang "theme.system"}}</option>
+          <option value="light"{{if eq .Theme "light"}} selected{{end}}>{{T .Lang "theme.light"}}</option>
+          <option value="dark"{{if eq .Theme "dark"}} selected{{end}}>{{T .Lang "theme.dark"}}</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "common.save"}}</button>
+    </form>
+  </section>
 
   <section class="card stack-md">
     <h2 class="section-title">{{T .Lang "settings.lang_title"}}</h2>

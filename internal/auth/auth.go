@@ -48,6 +48,7 @@ type User struct {
 	Name      string
 	Role      string
 	CreatedAt string
+	Theme     string
 }
 
 // Session represents an active user session with its bound CSRF token.
@@ -157,9 +158,9 @@ func Authenticate(ctx context.Context, db *sql.DB, email, password string) (User
 	var hash string
 	err := db.QueryRowContext(
 		ctx,
-		`SELECT id, email, name, password_hash, role, created_at FROM users WHERE email = ?`,
+		`SELECT id, email, name, password_hash, role, created_at, theme FROM users WHERE email = ?`,
 		email,
-	).Scan(&u.ID, &u.Email, &u.Name, &hash, &u.Role, &u.CreatedAt)
+	).Scan(&u.ID, &u.Email, &u.Name, &hash, &u.Role, &u.CreatedAt, &u.Theme)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrInvalidCredentials
@@ -229,14 +230,14 @@ func lookupSessionAt(ctx context.Context, db *sql.DB, rawToken string, now time.
 	err := db.QueryRowContext(
 		ctx,
 		`SELECT s.token_hash, s.user_id, s.csrf_token, s.expires_at, s.last_seen_at,
-		        u.id, u.email, u.name, u.role, u.created_at
+		        u.id, u.email, u.name, u.role, u.created_at, u.theme
 		 FROM sessions s
 		 JOIN users u ON u.id = s.user_id
 		 WHERE s.token_hash = ?`,
 		tokenHash,
 	).Scan(
 		&s.TokenHash, &s.UserID, &s.CSRFToken, &expStr, &lastSeenStr,
-		&s.User.ID, &s.User.Email, &s.User.Name, &s.User.Role, &s.User.CreatedAt,
+		&s.User.ID, &s.User.Email, &s.User.Name, &s.User.Role, &s.User.CreatedAt, &s.User.Theme,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

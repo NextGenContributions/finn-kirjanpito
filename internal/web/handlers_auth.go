@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
 type loginView struct {
@@ -20,18 +22,33 @@ type loginView struct {
 func (s *Server) newBaseView(r *http.Request, titleKey, activeNav string) baseView {
 	lang := i18n.DetectLang(r)
 	bv := baseView{
-		Lang:        lang,
-		TitleKey:    titleKey,
-		Version:     s.version,
-		CSRFToken:   csrfFromContext(r.Context()),
-		ActiveNav:   activeNav,
-		CurrentPath: r.URL.RequestURI(),
+		Lang:         lang,
+		Theme:        themeFromCookie(r),
+		DefaultVATBP: tax.CurrentRates(time.Now().UTC()).VATStandardBP,
+		TitleKey:     titleKey,
+		Version:      s.version,
+		CSRFToken:    csrfFromContext(r.Context()),
+		ActiveNav:    activeNav,
+		CurrentPath:  r.URL.RequestURI(),
+		PageContext:  pageContextForRequest(r, lang, i18n.T(lang, titleKey)),
+		IsPrint:      strings.HasSuffix(r.URL.Path, "/print") || strings.HasSuffix(r.URL.Path, "/pack"),
+	}
+	pageJSON, err := json.Marshal(bv.PageContext)
+	if err != nil {
+		slog.Error("encode page context", "error", err)
+	} else {
+		bv.PageContextJSON = string(pageJSON)
 	}
 	if sess, ok := sessionFromContext(r.Context()); ok {
 		bv.Authenticated = true
 		bv.UserName = sess.User.Name
 		bv.UserRole = sess.User.Role
+		bv.IsAdmin = sess.User.Role == "admin"
+		bv.Theme = sess.User.Theme
 		bv.CSRFToken = sess.CSRFToken
+		if err := s.db.QueryRowContext(r.Context(), `SELECT enabled FROM agent_settings WHERE id = 1`).Scan(&bv.AssistantEnabled); err != nil {
+			slog.Error("load assistant enabled state", "error", err)
+		}
 	}
 	return bv
 }
@@ -146,6 +163,7 @@ func (s *Server) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.setSessionCookie(w, rawToken)
+	s.setThemeCookie(w, u.Theme)
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 

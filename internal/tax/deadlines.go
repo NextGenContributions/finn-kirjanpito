@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 )
 
 // ErrVATDeadlineMustBeFiledFromReturn prevents closing a VAT deadline without locking its period.
@@ -217,26 +219,8 @@ func GenerateDeadlines(vatRegistered bool, vatPeriod string, fyStartMonth int, n
 // upserts them into the deadlines table while preserving existing done/open status, prunes stale
 // generated rows, and returns the sorted list from the database.
 func SyncDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadline, error) {
-	var vatRegInt, fyStartMonth int
-	var vatPeriod string
-	err := db.QueryRowContext(
-		ctx,
-		`SELECT vat_registered, vat_period, fy_start_month FROM company WHERE id = 1`,
-	).Scan(&vatRegInt, &vatPeriod, &fyStartMonth)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("load company for deadlines: %w", err)
-	}
-
-	euMonths, err := loadEUSalesMonths(ctx, db)
-	if err != nil {
-		return nil, err
-	}
-
-	generated, err := GenerateDeadlines(vatRegInt == 1, vatPeriod, fyStartMonth, now, euMonths)
-	if err != nil {
+	generated, err := generateCurrentDeadlines(ctx, db, now)
+	if err != nil || generated == nil {
 		return nil, err
 	}
 
@@ -269,6 +253,50 @@ func SyncDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadline, 
 	}
 
 	return ListDeadlines(ctx, db)
+}
+
+// PreviewDeadlines computes the current schedule without modifying the persisted deadlines.
+func PreviewDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadline, error) {
+	generated, err := generateCurrentDeadlines(ctx, db, now)
+	if err != nil || generated == nil {
+		return nil, err
+	}
+	existing, err := ListDeadlines(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	byPeriod := make(map[string]Deadline, len(existing))
+	for _, d := range existing {
+		byPeriod[d.Kind+"|"+d.Period] = d
+	}
+	for i := range generated {
+		if d, ok := byPeriod[generated[i].Kind+"|"+generated[i].Period]; ok {
+			generated[i].ID, generated[i].Status, generated[i].DoneAt = d.ID, d.Status, d.DoneAt
+		}
+	}
+	return generated, nil
+}
+
+func generateCurrentDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadline, error) {
+	var vatRegInt, fyStartMonth int
+	var vatPeriod string
+	err := db.QueryRowContext(
+		ctx,
+		`SELECT vat_registered, vat_period, fy_start_month FROM company WHERE id = 1`,
+	).Scan(&vatRegInt, &vatPeriod, &fyStartMonth)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("load company for deadlines: %w", err)
+	}
+
+	euMonths, err := loadEUSalesMonths(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+
+	return GenerateDeadlines(vatRegInt == 1, vatPeriod, fyStartMonth, now, euMonths)
 }
 
 func loadEUSalesMonths(ctx context.Context, db *sql.DB) ([]string, error) {
@@ -362,6 +390,15 @@ func ListDeadlines(ctx context.Context, db *sql.DB) ([]Deadline, error) {
 
 // ToggleDeadline flips a deadline between 'open' and 'done' and writes an audit_log entry.
 func ToggleDeadline(ctx context.Context, db *sql.DB, id int64, userID *int64) (Deadline, error) {
+	return setDeadlineStatus(ctx, db, id, nil, userID)
+}
+
+// SetDeadlineStatus sets a non-VAT deadline to the requested status.
+func SetDeadlineStatus(ctx context.Context, db *sql.DB, id int64, done bool, userID *int64) (Deadline, error) {
+	return setDeadlineStatus(ctx, db, id, &done, userID)
+}
+
+func setDeadlineStatus(ctx context.Context, db *sql.DB, id int64, done *bool, userID *int64) (Deadline, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return Deadline{}, fmt.Errorf("begin toggle deadline: %w", err)
@@ -378,6 +415,12 @@ func ToggleDeadline(ctx context.Context, db *sql.DB, id int64, userID *int64) (D
 	}
 	if d.Kind == "vat" {
 		return Deadline{}, ErrVATDeadlineMustBeFiledFromReturn
+	}
+	if done != nil && *done == (d.Status == "done") {
+		if err := tx.Commit(); err != nil {
+			return Deadline{}, fmt.Errorf("commit deadline status: %w", err)
+		}
+		return d, nil
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -397,11 +440,7 @@ func ToggleDeadline(ctx context.Context, db *sql.DB, id int64, userID *int64) (D
 		}
 	}
 
-	if _, err := tx.ExecContext(
-		ctx,
-		`INSERT INTO audit_log (at, user_id, action, entity, entity_id, detail) VALUES (?, ?, ?, 'deadlines', ?, ?)`,
-		now, userID, action, id, d.Kind+" "+d.Period,
-	); err != nil {
+	if err := ledger.WriteAudit(ctx, tx, userID, action, "deadlines", &id, d.Kind+" "+d.Period); err != nil {
 		return Deadline{}, fmt.Errorf("audit toggle deadline: %w", err)
 	}
 

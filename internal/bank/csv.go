@@ -4,6 +4,7 @@ package bank
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -140,6 +141,8 @@ func MarkDuplicateWarnings(ctx context.Context, q ledger.Querier, rows []ParsedR
 		).Scan(&exists)
 		if err == nil && exists == 1 {
 			out[i].IsDuplicate = true
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("check duplicate bank row %d: %w", out[i].RowNum, err)
 		}
 	}
 	return out, nil

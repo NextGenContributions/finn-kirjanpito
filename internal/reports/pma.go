@@ -10,11 +10,11 @@ import (
 
 // PMAAccountAmount represents one account contributing to a PMA statement line.
 type PMAAccountAmount struct {
-	AccountID   int64
-	Code        string
-	NameFI      string
-	NameEN      string
-	AmountCents int64
+	AccountID   int64  `json:"account_id"`
+	Code        string `json:"code"`
+	NameFI      string `json:"name_fi"`
+	NameEN      string `json:"name_en"`
+	AmountCents int64  `json:"amount_cents"`
 }
 
 // Name returns the account name in the requested language.
@@ -27,49 +27,49 @@ func (a PMAAccountAmount) Name(lang string) string {
 
 // PMALine represents one statutory line in the Finnish PMA income statement or balance sheet.
 type PMALine struct {
-	Key         string
-	HeadingFI   string
-	HelperEN    string
-	AmountCents int64
-	IsSubtotal  bool
-	IsTotal     bool
-	Accounts    []PMAAccountAmount
+	Key         string             `json:"key"`
+	HeadingFI   string             `json:"heading_fi"`
+	HelperEN    string             `json:"helper_en"`
+	AmountCents int64              `json:"amount_cents"`
+	IsSubtotal  bool               `json:"is_subtotal"`
+	IsTotal     bool               `json:"is_total"`
+	Accounts    []PMAAccountAmount `json:"accounts"`
 }
 
 // IncomeStatementReport holds the Finnish PMA micro-company income statement (Tuloslaskelma).
 type IncomeStatementReport struct {
-	FromDate              string
-	ToDate                string
-	TurnoverCents         int64
-	OtherIncomeCents      int64
-	MaterialsCents        int64
-	StaffCostsCents       int64
-	DepreciationCents     int64
-	OtherExpensesCents    int64
-	OperatingProfitCents  int64
-	FinancialIncomeCents  int64
-	FinancialExpenseCents int64
-	FinancialNetCents     int64
-	PreTaxProfitCents     int64
-	IncomeTaxesCents      int64
-	NetProfitCents        int64
-	Lines                 []PMALine
+	FromDate              string    `json:"from_date"`
+	ToDate                string    `json:"to_date"`
+	TurnoverCents         int64     `json:"turnover_cents"`
+	OtherIncomeCents      int64     `json:"other_income_cents"`
+	MaterialsCents        int64     `json:"materials_cents"`
+	StaffCostsCents       int64     `json:"staff_costs_cents"`
+	DepreciationCents     int64     `json:"depreciation_cents"`
+	OtherExpensesCents    int64     `json:"other_expenses_cents"`
+	OperatingProfitCents  int64     `json:"operating_profit_cents"`
+	FinancialIncomeCents  int64     `json:"financial_income_cents"`
+	FinancialExpenseCents int64     `json:"financial_expense_cents"`
+	FinancialNetCents     int64     `json:"financial_net_cents"`
+	PreTaxProfitCents     int64     `json:"pre_tax_profit_cents"`
+	IncomeTaxesCents      int64     `json:"income_taxes_cents"`
+	NetProfitCents        int64     `json:"net_profit_cents"`
+	Lines                 []PMALine `json:"lines"`
 }
 
 // BalanceSheetReport holds the Finnish PMA micro-company balance sheet (Tase).
 type BalanceSheetReport struct {
-	AsOfDate                  string
-	AssetLines                []PMALine
-	EquityLines               []PMALine
-	LiabilityLines            []PMALine
-	TotalAssetsCents          int64
-	TotalEquityCents          int64
-	TotalLiabilitiesCents     int64
-	TotalEquityAndLiabilities int64
-	ShareCapitalCents         int64
-	RetainedEarningsCents     int64
-	CurrentPeriodProfitCents  int64
-	Balanced                  bool
+	AsOfDate                  string    `json:"as_of_date"`
+	AssetLines                []PMALine `json:"asset_lines"`
+	EquityLines               []PMALine `json:"equity_lines"`
+	LiabilityLines            []PMALine `json:"liability_lines"`
+	TotalAssetsCents          int64     `json:"total_assets_cents"`
+	TotalEquityCents          int64     `json:"total_equity_cents"`
+	TotalLiabilitiesCents     int64     `json:"total_liabilities_cents"`
+	TotalEquityAndLiabilities int64     `json:"total_equity_and_liabilities_cents"`
+	ShareCapitalCents         int64     `json:"share_capital_cents"`
+	RetainedEarningsCents     int64     `json:"retained_earnings_cents"`
+	CurrentPeriodProfitCents  int64     `json:"current_period_profit_cents"`
+	Balanced                  bool      `json:"balanced"`
 }
 
 // PMAIncomeStatement computes the micro-company income statement for [fromDate, toDate],

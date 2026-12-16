@@ -31,7 +31,13 @@ Most Finnish accounting tools assume you already speak Finnish accounting (*kirj
 - **8-step Year-End closing** — Pre-close checks, fixed asset register with idempotent straight-line depreciation, P&L closing entry (`2090`/`2080`), PMA notes editor, full-year period lock, and a printable statements pack with Form 6B and PRH filing dates.
 - **Compliance deadline calendar** — Deterministic VAT, Form 6B, PRH financial statements, and EU sales list dates shifted for weekends and Finnish public holidays.
 - **Built-in Help Centre & Glossary** — 9 bilingual EN/FI articles plus a Finnish↔English accounting glossary.
+- **Dark mode** — Light, dark, and system themes, with per-user preference and a pre-paint theme initialization to avoid flashes.
+- **Bookkeeping Assistant (v1.2.0)** — Optional, administrator-configured chat with tool-assisted bookkeeping, per-user conversations and memory, attachment handling, explicit confirmation tokens, and in-chat page refresh.
+- **Help and documentation search** — Assistant tools search and read the embedded help, glossary, guides, and approved research documents.
+- **MCP server and API tokens (v1.2.0)** — Authenticated `/mcp` endpoint for external clients; create scoped, revocable read/write bearer tokens under Settings → API Tokens.
+- **Companion agent skill** — Import [`skills/finn-kirjanpito/SKILL.md`](skills/finn-kirjanpito/SKILL.md) into a compatible agent for MCP setup and guarded workflows.
 - **Operations, backups & retention** — Daily automatic SQLite `VACUUM INTO` backups (14 kept), admin `.zip` backup download (DB + receipts), KPL 2:10 retention schedule (`+6y` vouchers / `+10y` statements), `reset-password` and `healthcheck` CLI subcommands.
+- **Maintenance guide** — [`docs/maintenance-compliance.md`](docs/maintenance-compliance.md) explains how to verify statutory changes, update rates and references, and extend regression tests.
 
 ---
 
@@ -74,6 +80,7 @@ All configuration is via environment variables (see [`.env.example`](.env.exampl
 | `PORT` | No | `8080` | HTTP listen port (`1`–`65535`). |
 | `BASE_URL` | No | — | Public base URL (e.g. `https://books.example.fi`). |
 | `COOKIE_SECURE` | No | `false` | Set `true` when served behind HTTPS so session cookies carry the `Secure` attribute. Keep `false` on plain HTTP `localhost`. |
+| `SETTINGS_ENCRYPTION_KEY` | No | Generated `DATA_DIR/secret.key` | Optional stable encryption key for stored LLM and web-search credentials. Supply 32 bytes as 64 hex characters or standard base64; keep it outside backups and source control. |
 
 ---
 
@@ -81,6 +88,7 @@ All configuration is via environment variables (see [`.env.example`](.env.exampl
 
 - **TLS / Reverse proxy (Caddy example) & hardening**: [docs/self-hosting.md](docs/self-hosting.md)
 - **Deploy, updates (`docker compose pull`), backups, restore, `reset-password` CLI & troubleshooting**: [docs/runbook.md](docs/runbook.md)
+- **Assistant setup, MCP tokens, proxy streaming, and assistant-data recovery**: [docs/self-hosting.md](docs/self-hosting.md) and [docs/runbook.md](docs/runbook.md)
 
 ---
 
@@ -129,6 +137,7 @@ internal/
 scripts/bump-version.sh     SemVer bump + CHANGELOG + git commit & tag script
 .github/workflows/          CI, weekly dependency/patch release, and tag release workflows
 docs/                       Spec, architecture, runbook, self-hosting, release process, research, ADRs
+skills/finn-kirjanpito/     Companion agent skill for MCP onboarding and safe workflows
 ```
 
 ---

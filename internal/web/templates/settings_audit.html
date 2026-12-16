@@ -10,6 +10,8 @@
 
   <nav class="subnav" aria-label="{{T .Lang "settings.title"}}">
     <a href="/settings" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_general"}}</a>
+    <a href="/settings/assistant" class="btn btn-sm btn-ghost">{{T .Lang "assistant.settings"}}</a>
+    <a href="/settings/tokens" class="btn btn-sm btn-ghost">{{T .Lang "tokens.title"}}</a>
     <a href="/settings/locks" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_locks"}}</a>
     <a href="/settings/retention" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_retention"}}</a>
     <a href="/settings/backup" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_backup"}}</a>
@@ -25,6 +27,7 @@
             <th>{{T .Lang "common.id"}}</th>
             <th>{{T .Lang "settings.audit_at"}}</th>
             <th>{{T .Lang "settings.audit_user"}}</th>
+            <th>{{T .Lang "settings.audit_source"}}</th>
             <th>{{T .Lang "settings.audit_action"}}</th>
             <th>{{T .Lang "settings.audit_entity"}}</th>
             <th>{{T .Lang "settings.audit_detail"}}</th>
@@ -36,6 +39,7 @@
             <td>{{.ID}}</td>
             <td>{{.At}}</td>
             <td>{{if .UserEmail}}{{.UserEmail}}{{else}}—{{end}}</td>
+            <td>{{if and (eq .ActorSource "agent") .ConversationID}}<a href="/assistant?c={{.ConversationID}}">{{end}}<span class="pill">{{if eq .ActorSource "mcp"}}MCP{{if .TokenName}}: {{.TokenName}}{{end}}{{else if eq .ActorSource "agent"}}{{T $.Lang "settings.audit_source_agent"}}{{else if eq .ActorSource "cli"}}CLI{{else}}{{T $.Lang "settings.audit_source_web"}}{{end}}</span>{{if and (eq .ActorSource "agent") .ConversationID}}</a>{{end}}</td>
             <td><code>{{.Action}}</code></td>
             <td>{{.Entity}}{{if .EntityID}} #{{DerefInt64 .EntityID}}{{end}}</td>
             <td>{{.Detail}}</td>

@@ -1,0 +1,101 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head"><h1 class="page-title">{{T .Lang "assistant.settings"}}</h1></div>
+  <nav class="subnav" aria-label="{{T .Lang "settings.title"}}">
+    <a href="/settings" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_general"}}</a>
+    <a href="/settings/assistant" class="btn btn-sm btn-primary">{{T .Lang "assistant.settings"}}</a>
+    <a href="/settings/tokens" class="btn btn-sm btn-ghost">{{T .Lang "tokens.title"}}</a>
+    <a href="/settings/locks" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_locks"}}</a>
+    <a href="/settings/retention" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_retention"}}</a>
+    <a href="/settings/backup" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_backup"}}</a>
+    <a href="/settings/audit" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_audit"}}</a>
+  </nav>
+  {{if .Saved}}<div class="alert alert-success" role="status">{{T .Lang "assistant.settings_saved"}}</div>{{end}}
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "assistant.memory"}}</h2>
+    <p>{{T .Lang "assistant.memory_help"}}</p>
+    <form method="post" action="/settings/assistant/memory" class="stack-md">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field">
+        <label for="assistant-memory">{{T .Lang "assistant.memory"}}</label>
+        <textarea id="assistant-memory" name="memory" rows="12" data-memory-editor>{{.Memory}}</textarea>
+        <span><span data-memory-count>{{.Bytes}}</span> / 4096 {{T .Lang "assistant.memory_bytes"}}</span>
+      </div>
+      <div class="btn-group">
+        <button type="submit" class="btn btn-primary">{{T .Lang "common.save"}}</button>
+        <button type="submit" name="clear" value="1" class="btn btn-ghost">{{T .Lang "assistant.memory_clear"}}</button>
+      </div>
+    </form>
+  </section>
+  {{if .IsAdmin}}
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "assistant.provider_settings"}}</h2>
+    <form method="post" action="/settings/assistant/config" class="stack-md">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <label class="check-row"><input type="checkbox" name="enabled" value="1" {{if .LLM.Enabled}}checked{{end}}> {{T .Lang "assistant.enabled"}}</label>
+      <div class="form-grid">
+        <div class="field">
+          <label for="assistant-provider">{{T .Lang "assistant.provider"}}</label>
+          <select id="assistant-provider" name="provider">
+            <option value="openrouter" {{if eq .LLM.Provider "openrouter"}}selected{{end}}>OpenRouter</option>
+            <option value="requesty" {{if eq .LLM.Provider "requesty"}}selected{{end}}>Requesty</option>
+            <option value="openai" {{if eq .LLM.Provider "openai"}}selected{{end}}>OpenAI</option>
+            <option value="custom" {{if eq .LLM.Provider "custom"}}selected{{end}}>{{T .Lang "assistant.custom_provider"}}</option>
+          </select>
+        </div>
+        <div class="field"><label for="assistant-base-url">{{T .Lang "assistant.base_url"}}</label><input id="assistant-base-url" name="base_url" type="url" value="{{.LLM.BaseURL}}" autocomplete="url"></div>
+        <div class="field"><label for="assistant-model">{{T .Lang "assistant.model"}}</label><input id="assistant-model" name="model" value="{{.LLM.Model}}"></div>
+        <div class="field">
+          <label for="assistant-api-style">{{T .Lang "assistant.api_style"}}</label>
+          <select id="assistant-api-style" name="api_style">
+            <option value="chat_completions" {{if eq .LLM.APIStyle "chat_completions"}}selected{{end}}>Chat Completions</option>
+            <option value="responses" {{if eq .LLM.APIStyle "responses"}}selected{{end}}>Responses</option>
+          </select>
+        </div>
+        <div class="field"><label for="assistant-max-output">{{T .Lang "assistant.max_output_tokens"}}</label><input id="assistant-max-output" name="max_output_tokens" type="number" min="256" max="16384" value="{{.LLM.MaxOutputTokens}}" required></div>
+        <div class="field">
+          <label for="assistant-api-key">{{T .Lang "assistant.api_key"}}</label>
+          <input id="assistant-api-key" name="api_key" type="password" autocomplete="new-password" value="">
+          <span class="pill">{{if .LLM.APIKeyUnreadable}}{{T .Lang "assistant.key_unreadable"}}{{else if .LLM.APIKeySet}}{{.LLM.APIKeyHint}}{{else}}{{T .Lang "assistant.key_missing"}}{{end}}</span>
+          {{if .LLM.APIKeySet}}<label><input type="checkbox" name="clear_api_key" value="1"> {{T .Lang "assistant.clear_key"}}</label>{{end}}
+        </div>
+      </div>
+      <fieldset class="stack-md">
+        <legend class="section-title">{{T .Lang "assistant.web_search_settings"}}</legend>
+        <label class="check-row"><input type="checkbox" name="web_search_enabled" value="1" {{if .Search.Enabled}}checked{{end}}> {{T .Lang "assistant.web_search_enabled"}}</label>
+        <div class="form-grid">
+          <div class="field">
+            <label for="assistant-search-provider">{{T .Lang "assistant.search_provider"}}</label>
+            <select id="assistant-search-provider" name="search_provider">
+              <option value="duckduckgo" {{if eq .Search.Provider "duckduckgo"}}selected{{end}}>DuckDuckGo</option>
+              <option value="searxng" {{if eq .Search.Provider "searxng"}}selected{{end}}>SearXNG</option>
+              <option value="brave" {{if eq .Search.Provider "brave"}}selected{{end}}>Brave Search</option>
+            </select>
+          </div>
+          <div class="field"><label for="assistant-searxng">{{T .Lang "assistant.searxng_url"}}</label><input id="assistant-searxng" name="searxng_base_url" type="url" value="{{.Search.SearXNGBaseURL}}"></div>
+          <div class="field">
+            <label for="assistant-brave-key">{{T .Lang "assistant.brave_key"}}</label>
+            <input id="assistant-brave-key" name="brave_api_key" type="password" autocomplete="new-password" value="">
+            <span class="pill">{{if .Search.BraveKeyUnreadable}}{{T .Lang "assistant.key_unreadable"}}{{else if .Search.BraveKeySet}}{{.Search.BraveKeyHint}}{{else}}{{T .Lang "assistant.key_missing"}}{{end}}</span>
+            {{if .Search.BraveKeySet}}<label><input type="checkbox" name="clear_brave_key" value="1"> {{T .Lang "assistant.clear_key"}}</label>{{end}}
+          </div>
+          <div class="field">
+            <label for="assistant-firecrawl-key">{{T .Lang "assistant.firecrawl_key"}}</label>
+            <input id="assistant-firecrawl-key" name="firecrawl_api_key" type="password" autocomplete="new-password" value="">
+            <span class="pill">{{if .Search.FirecrawlKeyUnreadable}}{{T .Lang "assistant.key_unreadable"}}{{else if .Search.FirecrawlKeySet}}{{.Search.FirecrawlKeyHint}}{{else}}{{T .Lang "assistant.key_missing"}}{{end}}</span>
+            {{if .Search.FirecrawlKeySet}}<label><input type="checkbox" name="clear_firecrawl_key" value="1"> {{T .Lang "assistant.clear_key"}}</label>{{end}}
+          </div>
+        </div>
+      </fieldset>
+      <div class="btn-group">
+        <button type="submit" class="btn btn-primary">{{T .Lang "common.save"}}</button>
+        <button type="button" class="btn btn-ghost" data-settings-test-llm>{{T .Lang "assistant.test_connection"}}</button>
+        <button type="button" class="btn btn-ghost" data-settings-test-search>{{T .Lang "assistant.test_search"}}</button>
+        <button type="button" class="btn btn-ghost" data-settings-test-scrape>{{T .Lang "assistant.test_scrape"}}</button>
+      </div>
+      <p class="muted fk-chat-settings-status" data-settings-test-result role="status" aria-live="polite"></p>
+    </form>
+  </section>
+  {{end}}
+</section>
+{{end}}

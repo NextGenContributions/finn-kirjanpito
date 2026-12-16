@@ -1,0 +1,137 @@
+{{define "content"}}
+{{if not .AssistantEnabled}}
+<section class="card assistant-empty">
+  <h1 class="page-title">{{T .Lang "assistant.disabled_title"}}</h1>
+  <p>{{T .Lang "assistant.disabled_message"}}</p>
+  {{if .IsAdmin}}<a class="btn btn-primary" href="/settings/assistant">{{T .Lang "assistant.settings"}}</a>{{end}}
+</section>
+{{else}}
+<section class="assistant-page" data-assistant-page{{if .Conversation}} data-conversation-id="{{.Conversation.ID}}"{{end}} data-csrf="{{.CSRFToken}}"
+  data-you-label="{{T .Lang "assistant.you"}}" data-name-label="{{T .Lang "assistant.name"}}"
+  data-error-label="{{T .Lang "assistant.stream_error"}}" data-reconnect-label="{{T .Lang "assistant.reconnect"}}"
+  data-open-label="{{T .Lang "assistant.open_result"}}" data-confirm-label="{{T .Lang "assistant.confirm"}}"
+  data-cancel-label="{{T .Lang "common.cancel"}}"
+  data-tool-success-label="{{T .Lang "assistant.tool_success"}}" data-tool-error-label="{{T .Lang "assistant.tool_error"}}"
+  data-preview-label="{{T .Lang "assistant.preview_download"}}" data-delete-label="{{T .Lang "assistant.delete"}}" data-attach-label="{{T .Lang "assistant.attach"}}"
+  data-empty-library-label="{{T .Lang "assistant.library_empty"}}">
+  <header class="page-head assistant-heading">
+    <h1 class="page-title">{{T .Lang "assistant.title"}}</h1>
+    <a class="btn btn-ghost" href="/settings/assistant">{{T .Lang "assistant.memory_link"}}</a>
+  </header>
+  <div class="assistant-layout">
+    <aside class="card assistant-sidebar" aria-label="{{T .Lang "assistant.conversations"}}">
+      <form method="post" action="/assistant">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-primary assistant-new">{{T .Lang "assistant.new_conversation"}}</button>
+      </form>
+      <nav class="assistant-conversations">
+        {{range .Conversations}}
+        <a class="assistant-conversation{{if and $.Conversation (eq $.Conversation.ID .ID)}} is-active{{end}}" data-conversation-id="{{.ID}}" href="/assistant/{{.ID}}">
+          <strong>{{.Title}}</strong>
+          {{if .LastMessagePreview}}<span>{{.LastMessagePreview}}</span>{{end}}
+        </a>
+        {{else}}
+        <p class="muted">{{T $.Lang "assistant.no_conversations"}}</p>
+        {{end}}
+      </nav>
+    </aside>
+    <div class="assistant-workspace">
+      <nav class="assistant-tabs" aria-label="{{T .Lang "assistant.workspace"}}">
+        <button type="button" class="btn btn-sm btn-primary" data-assistant-tab="chat" aria-pressed="true">{{T .Lang "assistant.chat_tab"}}</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-assistant-tab="library" aria-pressed="false">{{T .Lang "assistant.library_tab"}}</button>
+      </nav>
+      <section class="card assistant-chat" data-assistant-panel="chat">
+        {{if .Conversation}}
+        <header class="assistant-chat-head">
+          <h2 class="section-title">{{.Conversation.Title}}</h2>
+          <div class="btn-group">
+            <form method="post" action="/assistant/{{.Conversation.ID}}/rename" class="assistant-rename">
+              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+              <label class="sr-only" for="assistant-title">{{T .Lang "assistant.rename"}}</label>
+              <input id="assistant-title" name="title" value="{{.Conversation.Title}}" maxlength="120">
+              <button type="submit" class="btn btn-sm btn-ghost">{{T .Lang "assistant.rename"}}</button>
+            </form>
+            <form method="post" action="/assistant/{{.Conversation.ID}}/delete">
+              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+              <button type="submit" class="btn btn-sm btn-ghost">{{T .Lang "assistant.delete"}}</button>
+            </form>
+          </div>
+        </header>
+        <div class="assistant-transcript" data-assistant-transcript aria-live="polite">
+          {{range .Messages}}
+            {{if eq .Role "user"}}
+            <article class="assistant-message assistant-message-user"><h3>{{T $.Lang "assistant.you"}}</h3><div>{{assistantMarkdown .Content}}</div>
+              {{range assistantAttachments .ContentParts}}<a class="assistant-attachment-chip" href="/assistant/api/attachments/{{.ID}}" target="_blank" rel="noopener">{{.Filename}}</a>{{end}}
+            </article>
+            {{else if eq .Role "assistant"}}
+            {{if .Content}}<article class="assistant-message assistant-message-agent"><h3>{{T $.Lang "assistant.name"}}</h3><div>{{assistantMarkdown .Content}}</div></article>{{end}}
+            {{range .ToolCalls}}
+              {{if eq .Status "awaiting_confirmation"}}
+              <article class="assistant-tool-row" data-call-id="{{.ID}}">
+                <strong>{{.Name}}</strong><p>{{T $.Lang "assistant.confirmation_pending"}}</p>
+              </article>
+              {{end}}
+            {{end}}
+            {{else if eq .Role "tool"}}
+            <article class="assistant-tool-row">
+              <strong>{{.ToolName}}</strong>
+              <p>{{if .ToolSummary}}{{.ToolSummary}}{{else}}{{printf "%s" .ToolArgs}}{{end}}</p>
+              {{if .ToolLink}}<a href="{{.ToolLink}}">{{T $.Lang "assistant.open_result"}}</a>{{end}}
+            </article>
+            {{end}}
+          {{end}}
+          {{range .Pending}}
+          <article class="assistant-confirmation">
+            <strong>{{T $.Lang "assistant.confirmation_pending"}}</strong>
+            <p>{{.Summary}}</p>
+            <button type="button" class="btn btn-primary" data-confirm-token="{{.Token}}">{{T $.Lang "assistant.confirm"}}</button>
+            <button type="button" class="btn btn-ghost" data-cancel-confirm-token="{{.Token}}">{{T $.Lang "common.cancel"}}</button>
+          </article>
+          {{end}}
+        </div>
+        <div class="assistant-live-error" data-assistant-error role="alert" hidden></div>
+        <div class="assistant-composer-wrap">
+          <div class="assistant-attached" data-assistant-attached aria-live="polite"></div>
+          <form class="assistant-composer" data-assistant-composer>
+            <label class="sr-only" for="assistant-message">{{T .Lang "assistant.message_label"}}</label>
+            <textarea id="assistant-message" name="message" rows="3" maxlength="32768" required placeholder="{{T .Lang "assistant.message_placeholder"}}"></textarea>
+            <div class="assistant-composer-actions">
+              <label class="btn btn-ghost assistant-attach">
+                {{T .Lang "assistant.attach"}}
+                <input type="file" data-assistant-file accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.csv,.md">
+              </label>
+              <button type="submit" class="btn btn-primary">{{T .Lang "assistant.send"}}</button>
+            </div>
+          </form>
+        </div>
+        {{else}}
+        <div class="assistant-empty">
+          <h2 class="section-title">{{T .Lang "assistant.welcome"}}</h2>
+          <p>{{T .Lang "assistant.start_conversation"}}</p>
+        </div>
+        {{end}}
+      </section>
+      <section class="card assistant-library" data-assistant-panel="library" hidden>
+        <h2 class="section-title">{{T .Lang "assistant.library_title"}}</h2>
+        {{if .Attachments}}
+        <ul class="assistant-library-list">
+          {{range .Attachments}}
+          <li data-library-item="{{.ID}}">
+            <div><strong>{{.Filename}}</strong><span>{{.MIME}} · {{.Size}} bytes</span></div>
+            <div class="btn-group">
+              <a class="btn btn-sm btn-ghost" href="/assistant/library/{{.ID}}" target="_blank" rel="noopener">{{T $.Lang "assistant.preview_download"}}</a>
+              {{if $.Conversation}}<button type="button" class="btn btn-sm btn-ghost" data-library-attach="{{.ID}}">{{T $.Lang "assistant.attach"}}</button>{{end}}
+              <button type="button" class="btn btn-sm btn-ghost" data-library-delete="{{.ID}}">{{T $.Lang "assistant.delete"}}</button>
+            </div>
+          </li>
+          {{end}}
+        </ul>
+        {{else}}
+        <p class="muted">{{T .Lang "assistant.library_empty"}}</p>
+        {{end}}
+      </section>
+    </div>
+  </div>
+</section>
+{{end}}
+{{end}}

@@ -19,6 +19,9 @@ services:
       DATA_DIR: /data
       COOKIE_SECURE: "true"   # if you serve over HTTPS (put it behind a TLS proxy)
       BASE_URL: "https://books.example.fi"
+      # Optional: 32 random bytes encoded as 64 hex characters or standard base64.
+      # Store in a secret manager; do not put the value in source control.
+      SETTINGS_ENCRYPTION_KEY: ""
     volumes: ["./data:/data"]
 ```
 
@@ -34,6 +37,12 @@ bank account). Then work through the onboarding checklist on the dashboard.
 
 Put it behind HTTPS before exposing it: the session cookie is only `Secure` when
 `COOKIE_SECURE=true` and your proxy terminates TLS.
+
+`SETTINGS_ENCRYPTION_KEY` is optional. When unset, the application generates
+`DATA_DIR/secret.key` with restricted file permissions. The setting is validated at startup and
+must decode to exactly 32 bytes (64 hex characters or standard base64). Keep the environment
+secret or generated key in a separate secret backup; the downloadable backup ZIP deliberately
+omits `secret.key`.
 
 ## Update (the routine security update)
 
@@ -51,21 +60,43 @@ Pin `v1.x.y` in compose if you want to decide when to upgrade.
 
 - The app writes a consistent copy of the database to `DATA_DIR/backups/` daily and keeps 14.
 - Manual: **Settings → Backup** (admin) streams a zip with the database snapshot + all
-  attachments.
+  attachments, assistant memory, and `agent_files`.
 - Off-host copy: add a cron/timer that rsyncs `DATA_DIR/backups` to another machine or object
   storage. A backup on the same disk is not a backup.
+- Include `DATA_DIR/files/`, `DATA_DIR/memory/`, and `DATA_DIR/agent_files/` in any custom backup
+  routine; these contain receipts, per-user assistant memory, and private assistant uploads.
+- Preserve `DATA_DIR/secret.key` separately, or preserve the exact `SETTINGS_ENCRYPTION_KEY`.
 
 ### Restore
 
 ```bash
 docker compose stop
 cp data/backups/finn-kirjanpito-YYYYMMDD-HHMMSS.db data/finn-kirjanpito.db
-# attachments are under data/files/ — restore the whole data dir if you took a full backup
+# For a ZIP backup, extract its database and restore files/, memory/, and agent_files/ under DATA_DIR.
+# Restore secret.key separately (or configure the same SETTINGS_ENCRYPTION_KEY).
 docker compose start
 curl -fsS http://localhost:8080/healthz
 ```
 
 Check after restore: dashboard cash balance, last invoice number, latest VAT period.
+
+If the matching `secret.key`/`SETTINGS_ENCRYPTION_KEY` is unavailable, the application will show
+saved provider keys as unreadable rather than failing to start. Re-enter the LLM, Brave Search,
+and Firecrawl credentials under **Settings → Assistant**; do not copy the missing old key into
+logs or chat.
+
+## Assistant and MCP operations
+
+Configure the optional Bookkeeping Assistant under **Settings → Assistant**. Chat and web-search
+credentials are encrypted at rest; provider requests leave the host only when the assistant and
+relevant search features are enabled. Create scoped API tokens under **Settings → API Tokens** and
+configure MCP clients to call `https://books.example.fi/mcp` with a Bearer token. Store tokens as
+client-side secrets and revoke them promptly if exposed.
+
+The chat uses SSE. Configure the reverse proxy not to buffer the response and set read/send
+timeouts long enough for a multi-tool turn. For nginx, use `proxy_buffering off` and
+`proxy_read_timeout 240s`; Caddy's equivalent is `flush_interval -1`. See
+[self-hosting.md](self-hosting.md#sse-proxy-buffering).
 
 ## Reset a password
 
@@ -76,6 +107,10 @@ docker compose exec finn-kirjanpito /finn-kirjanpito reset-password \
 
 or, outside Docker, the same subcommand on the binary with `DATA_DIR` pointing at the data
 directory. It refuses to run if the email does not exist.
+
+Password reset revokes browser sessions, not API tokens. After a compromise, sign in
+and use **Settings → API Tokens → Revoke all my tokens**; an administrator can also
+revoke individual tokens owned by other users. There is no `--revoke-tokens` CLI flag.
 
 ## Troubleshooting
 

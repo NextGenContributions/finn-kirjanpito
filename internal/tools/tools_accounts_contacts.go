@@ -1,0 +1,190 @@
+package tools
+
+import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
+	"modernc.org/sqlite"
+)
+
+func (r *Registry) registerAccountsContacts() {
+	const contactFields = `"type":{"type":"string","enum":["customer","supplier"]},"name":{"type":"string","minLength":1,"maxLength":200},"business_id":{"type":"string"},"vat_number":{"type":"string"},"email":{"type":"string"},"address":{"type":"string"},"iban":{"type":"string"}`
+	tools := []Tool{
+		{Name: "accounts_list", Description: "List chart of accounts with balances", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"include_archived":{"type":"boolean"},"type":{"type":"string","enum":["asset","liability","equity","income","expense"]}}}`),
+			Handler: func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+				var a struct {
+					IncludeArchived bool   `json:"include_archived"`
+					Type            string `json:"type"`
+				}
+				if err := json.Unmarshal(raw, &a); err != nil {
+					return toolError("invalid_arguments", err.Error())
+				}
+				accounts, err := ledger.ListAccounts(ctx, cc.DB, a.IncludeArchived)
+				if err != nil {
+					return domainError(err)
+				}
+				out := make([]map[string]any, 0, len(accounts))
+				for _, account := range accounts {
+					if a.Type != "" && a.Type != account.Type {
+						continue
+					}
+					out = append(out, map[string]any{"id": account.ID, "code": account.Code, "name_fi": account.NameFI, "name_en": account.NameEN, "type": account.Type, "pma_group": account.PMAGroup, "is_vat_account": account.IsVATAccount, "is_bank": account.IsBank, "is_system": account.IsSystem, "archived": account.Archived, "balance_cents": account.BalanceCents, "balance_eur": money.FormatEUR(account.BalanceCents, cc.Lang)})
+				}
+				return ToolResult{Data: map[string]any{"accounts": out}, Summary: fmt.Sprintf("Found %d accounts", len(out))}
+			}},
+		{Name: "account_create", Description: "Create a custom account", Mode: ModeWrite, DirtyKeys: []string{"accounts"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code","name_fi","name_en","type"],"properties":{"code":{"type":"string","minLength":1},"name_fi":{"type":"string","minLength":1},"name_en":{"type":"string","minLength":1},"type":{"type":"string","enum":["asset","liability","equity","income","expense"]},"pma_group":{"type":"string"}}}`),
+			Handler: func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+				var a struct {
+					Code     string `json:"code"`
+					NameFI   string `json:"name_fi"`
+					NameEN   string `json:"name_en"`
+					Type     string `json:"type"`
+					PMAGroup string `json:"pma_group"`
+				}
+				if err := json.Unmarshal(raw, &a); err != nil {
+					return toolError("invalid_arguments", err.Error())
+				}
+				id, err := ledger.CreateAccount(ctx, cc.DB, ledger.CreateAccountInput{Code: a.Code, NameFI: a.NameFI, NameEN: a.NameEN, Type: a.Type, PMAGroup: a.PMAGroup}, &cc.User.ID)
+				if err != nil {
+					return domainError(err)
+				}
+				account, err := ledger.GetAccountByID(ctx, cc.DB, id)
+				if err != nil {
+					return domainError(err)
+				}
+				return ToolResult{Data: map[string]any{"id": id, "account": map[string]any{"id": account.ID, "code": account.Code, "name_fi": account.NameFI, "name_en": account.NameEN, "type": account.Type, "pma_group": account.PMAGroup, "is_vat_account": account.IsVATAccount, "is_bank": account.IsBank, "is_system": account.IsSystem, "archived": account.Archived}}, Summary: "Created account " + a.Code, Link: "/accounts"}
+			}},
+		{Name: "account_archive", Description: "Archive or restore a custom account", Mode: ModeWrite, DirtyKeys: []string{"accounts"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["account_id","archived"],"properties":{"account_id":{"type":"integer","minimum":1},"archived":{"type":"boolean"}}}`),
+			Handler: func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+				var a struct {
+					ID       int64 `json:"account_id"`
+					Archived bool  `json:"archived"`
+				}
+				if err := json.Unmarshal(raw, &a); err != nil {
+					return toolError("invalid_arguments", err.Error())
+				}
+				if err := ledger.ArchiveAccount(ctx, cc.DB, a.ID, a.Archived, &cc.User.ID); err != nil {
+					return domainError(err)
+				}
+				return ToolResult{Data: map[string]any{"account_id": a.ID, "archived": a.Archived}, Summary: "Updated account", Link: "/accounts"}
+			}},
+		{Name: "contacts_list", Description: "List customers and suppliers", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"type":{"type":"string","enum":["all","customer","supplier"]}}}`),
+			Handler: func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+				var a struct{ Type string }
+				if err := json.Unmarshal(raw, &a); err != nil {
+					return toolError("invalid_arguments", err.Error())
+				}
+				contacts, err := invoicing.ListContacts(ctx, cc.DB, a.Type)
+				if err != nil {
+					return domainError(err)
+				}
+				out := make([]map[string]any, 0, len(contacts))
+				for _, contact := range contacts {
+					out = append(out, contactData(contact))
+				}
+				return ToolResult{Data: map[string]any{"contacts": out}, Summary: fmt.Sprintf("Found %d contacts", len(out))}
+			}},
+		{Name: "contact_get", Description: "Get a contact", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["contact_id"],"properties":{"contact_id":{"type":"integer","minimum":1}}}`),
+			Handler: func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+				var a struct {
+					ID int64 `json:"contact_id"`
+				}
+				if err := json.Unmarshal(raw, &a); err != nil {
+					return toolError("invalid_arguments", err.Error())
+				}
+				contact, err := invoicing.GetContact(ctx, cc.DB, a.ID)
+				if err != nil {
+					return domainError(err)
+				}
+				return ToolResult{Data: map[string]any{"contact": contactData(contact)}, Summary: "Read contact", Link: "/contacts"}
+			}},
+	}
+	for _, update := range []bool{false, true} {
+		name, required, extra := "contact_create", `["type","name"]`, ""
+		if update {
+			name, required, extra = "contact_update", `["contact_id","type","name"]`, `"contact_id":{"type":"integer","minimum":1},`
+		}
+		tools = append(tools, Tool{
+			Name: name, Description: "Save a customer or supplier", Mode: ModeWrite, DirtyKeys: []string{"contacts"},
+			InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":` + required + `,"properties":{` + extra + contactFields + `}}`),
+			Handler: func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+				var a struct {
+					ID         int64  `json:"contact_id"`
+					Type       string `json:"type"`
+					Name       string `json:"name"`
+					BusinessID string `json:"business_id"`
+					VATNumber  string `json:"vat_number"`
+					Email      string `json:"email"`
+					Address    string `json:"address"`
+					IBAN       string `json:"iban"`
+				}
+				if err := json.Unmarshal(raw, &a); err != nil {
+					return toolError("invalid_arguments", err.Error())
+				}
+				input := invoicing.ContactInput{Type: a.Type, Name: a.Name, BusinessID: a.BusinessID, VATNumber: a.VATNumber, Email: a.Email, Address: a.Address, IBAN: a.IBAN}
+				var err error
+				if update {
+					err = invoicing.UpdateContact(ctx, cc.DB, a.ID, input, &cc.User.ID)
+				} else {
+					a.ID, err = invoicing.CreateContact(ctx, cc.DB, input, &cc.User.ID)
+				}
+				if err != nil {
+					return domainError(err)
+				}
+				contact, err := invoicing.GetContact(ctx, cc.DB, a.ID)
+				if err != nil {
+					return domainError(err)
+				}
+				return ToolResult{Data: map[string]any{"id": a.ID, "contact": contactData(contact)}, Summary: "Saved contact " + contact.Name, Link: "/contacts"}
+			},
+		})
+	}
+	for _, tool := range tools {
+		if err := r.Register(tool); err != nil {
+			panic(err)
+		}
+	}
+}
+
+func contactData(contact invoicing.Contact) map[string]any {
+	return map[string]any{"id": contact.ID, "type": contact.Type, "name": contact.Name, "business_id": contact.BusinessID, "vat_number": contact.VATNumber, "email": contact.Email, "address": contact.Address, "iban": contact.IBAN}
+}
+
+func domainError(err error) ToolResult {
+	var sqliteErr *sqlite.Error
+	if errors.As(err, &sqliteErr) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, driver.ErrBadConn) {
+		slog.Error("tool database error", "error", err)
+		return toolError("internal_error", "Internal database error")
+	}
+	result := toolError("domain_error", err.Error())
+	switch {
+	case errors.Is(err, ledger.ErrUnbalanced):
+		result.ErrorCode, result.ErrorHint = "unbalanced_entry", "Ensure debits equal credits and both totals are positive."
+	case errors.Is(err, ledger.ErrPeriodLocked):
+		result.ErrorCode, result.ErrorHint = "period_locked", "Post a correction in an open period or have an admin unlock the period."
+	case errors.Is(err, ledger.ErrAlreadyReversed):
+		result.ErrorCode, result.ErrorHint = "already_reversed", "The entry has already been reversed."
+	case errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired):
+		result.ErrorCode, result.ErrorHint = "eu_vat_number_required", "Select a customer with a valid EU VAT number."
+	case errors.Is(err, invoicing.ErrInvalidStatusTransition):
+		result.ErrorCode, result.ErrorHint = "invalid_status_transition", "Only drafts can be edited; use a credit or reversal for posted invoices."
+	case errors.Is(err, tax.ErrVATDeadlineMustBeFiledFromReturn):
+		result.ErrorCode, result.ErrorHint = "vat_deadline_via_return", "File VAT deadlines using vat_period_mark_filed."
+	case errors.Is(err, reports.ErrAssetHasDepreciations):
+		result.ErrorCode, result.ErrorHint = "asset_has_depreciations", "Record a disposal date instead of deleting a depreciated asset."
+	case errors.Is(err, files.ErrFileTooLarge), errors.Is(err, files.ErrUnsupportedType):
+		result.ErrorCode, result.ErrorHint = "invalid_voucher_file", "Use a PDF, JPG or PNG up to 10 MB."
+	}
+	return result
+}

@@ -2,6 +2,8 @@
 package config
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -11,10 +13,11 @@ import (
 
 // Config holds the application configuration loaded from the environment.
 type Config struct {
-	DataDir      string
-	Port         string
-	BaseURL      string
-	CookieSecure bool
+	DataDir               string
+	Port                  string
+	BaseURL               string
+	CookieSecure          bool
+	SettingsEncryptionKey string
 }
 
 // Load reads configuration from process environment variables.
@@ -49,12 +52,26 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("invalid COOKIE_SECURE %q: %w", cookieSecureRaw, err)
 	}
 
+	settingsKey, _ := lookup("SETTINGS_ENCRYPTION_KEY")
+	settingsKey = strings.TrimSpace(settingsKey)
+	if settingsKey != "" && !validSettingsEncryptionKey(settingsKey) {
+		return Config{}, errors.New("invalid SETTINGS_ENCRYPTION_KEY: provide 32 bytes as 64 hexadecimal characters or standard base64")
+	}
 	return Config{
-		DataDir:      dataDir,
-		Port:         strconv.Itoa(portNum),
-		BaseURL:      baseURL,
-		CookieSecure: cookieSecure,
+		DataDir:               dataDir,
+		Port:                  strconv.Itoa(portNum),
+		BaseURL:               baseURL,
+		CookieSecure:          cookieSecure,
+		SettingsEncryptionKey: settingsKey,
 	}, nil
+}
+
+func validSettingsEncryptionKey(value string) bool {
+	if decoded, err := hex.DecodeString(value); err == nil && len(decoded) == 32 {
+		return true
+	}
+	decoded, err := base64.StdEncoding.DecodeString(value)
+	return err == nil && len(decoded) == 32
 }
 
 // Addr returns the TCP listen address in ":PORT" form.

@@ -1,0 +1,32 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head"><h1 class="page-title">{{T .Lang "tokens.title"}}</h1></div>
+  <nav class="subnav" aria-label="{{T .Lang "settings.title"}}">
+    <a href="/settings" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_general"}}</a>
+    <a href="/settings/assistant" class="btn btn-sm btn-ghost">{{T .Lang "assistant.settings"}}</a>
+    <a href="/settings/tokens" class="btn btn-sm btn-primary">{{T .Lang "tokens.title"}}</a>
+    <a href="/settings/locks" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_locks"}}</a>
+    <a href="/settings/retention" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_retention"}}</a>
+    <a href="/settings/backup" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_backup"}}</a>
+    <a href="/settings/audit" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_audit"}}</a>
+  </nav>
+  {{if .RawToken}}<div class="alert alert-success" role="status"><p>{{T .Lang "tokens.once"}}</p><code>{{.RawToken}}</code></div>{{end}}
+  <section class="card stack-md">
+    <p>{{T .Lang "tokens.description"}}</p>
+    <form method="post" action="/settings/tokens" class="stack-md">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field"><label for="token-name">{{T .Lang "tokens.name"}}</label><input id="token-name" name="name" maxlength="200" required></div>
+      <div class="field"><label for="token-scope">{{T .Lang "tokens.scope"}}</label><select id="token-scope" name="scope"><option value="read">{{T .Lang "tokens.read"}}</option><option value="write">{{T .Lang "tokens.write"}}</option></select></div>
+      <div class="field"><label for="token-expiry">{{T .Lang "tokens.expiry"}}</label><select id="token-expiry" name="expires_in_days"><option value="0">{{T .Lang "tokens.never"}}</option><option value="30">{{T .Lang "tokens.days30"}}</option><option value="90">{{T .Lang "tokens.days90"}}</option><option value="365">{{T .Lang "tokens.days365"}}</option></select></div>
+      <button class="btn btn-primary" type="submit">{{T .Lang "tokens.create"}}</button>
+    </form>
+  </section>
+  <section class="card stack-md">
+    <p>{{T .Lang "tokens.reset_note"}}</p>
+    <form method="post" action="/settings/tokens/revoke-all"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit" class="btn btn-danger btn-sm">{{T .Lang "tokens.revoke_all"}}</button></form>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>{{T .Lang "tokens.name"}}</th><th>{{T .Lang "tokens.owner"}}</th><th>{{T .Lang "tokens.prefix"}}</th><th>{{T .Lang "tokens.scope"}}</th><th>{{T .Lang "tokens.created"}}</th><th>{{T .Lang "tokens.last_used"}}</th><th>{{T .Lang "tokens.expiry"}}</th><th>{{T .Lang "tokens.revoked"}}</th><th>{{T .Lang "common.actions"}}</th></tr></thead><tbody>
+      {{range .Tokens}}<tr><td>{{.Name}}</td><td>{{.User.Email}}</td><td><code>fk_{{.Prefix}}_…</code></td><td>{{if eq .Scope "read"}}{{T $.Lang "tokens.read"}}{{else}}{{T $.Lang "tokens.write"}}{{end}}</td><td>{{.CreatedAt}}</td><td>{{if .LastUsedAt.Valid}}{{.LastUsedAt.String}}{{else}}—{{end}}</td><td>{{if .ExpiresAt.Valid}}{{.ExpiresAt.String}}{{else}}—{{end}}</td><td>{{if .RevokedAt.Valid}}{{.RevokedAt.String}}{{else}}—{{end}}</td><td>{{if not .RevokedAt.Valid}}<form method="post" action="/settings/tokens/{{.ID}}/revoke"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "tokens.revoke"}}</button></form>{{end}}</td></tr>{{end}}
+    </tbody></table></div>
+  </section>
+</section>
+{{end}}

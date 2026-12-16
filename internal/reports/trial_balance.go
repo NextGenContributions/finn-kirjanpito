@@ -11,12 +11,12 @@ import (
 
 // TrialBalanceReport wraps ledger trial balance totals as of a given cutoff date.
 type TrialBalanceReport struct {
-	AsOfDate         string
-	Rows             []ledger.TrialBalanceRow
-	TotalDebitCents  int64
-	TotalCreditCents int64
-	NetSumCents      int64
-	Balanced         bool
+	AsOfDate         string                   `json:"as_of_date"`
+	Rows             []ledger.TrialBalanceRow `json:"rows"`
+	TotalDebitCents  int64                    `json:"total_debit_cents"`
+	TotalCreditCents int64                    `json:"total_credit_cents"`
+	NetSumCents      int64                    `json:"net_sum_cents"`
+	Balanced         bool                     `json:"balanced"`
 }
 
 // BuildTrialBalance computes per-account debit/credit totals and natural balances up to asOfDate

@@ -29,30 +29,30 @@ var (
 
 // Asset represents a fixed asset row in the assets register.
 type Asset struct {
-	ID                    int64
-	Name                  string
-	AcquiredDate          string
-	CostCents             int64
-	UsefulLifeYears       int
-	SalvageCents          int64
-	AccountID             int64
-	DepreciationAccountID int64
-	DisposedDate          string
-	CreatedAt             string
+	ID                    int64  `json:"id"`
+	Name                  string `json:"name"`
+	AcquiredDate          string `json:"acquired_date"`
+	CostCents             int64  `json:"cost_cents"`
+	UsefulLifeYears       int    `json:"useful_life_years"`
+	SalvageCents          int64  `json:"salvage_cents"`
+	AccountID             int64  `json:"account_id"`
+	DepreciationAccountID int64  `json:"depreciation_account_id"`
+	DisposedDate          string `json:"disposed_date"`
+	CreatedAt             string `json:"created_at"`
 }
 
 // AssetView enriches Asset with account labels, accumulated depreciation, planned year depreciation, and net book value.
 type AssetView struct {
 	Asset
-	AccountCode        string
-	AccountFI          string
-	AccountEN          string
-	DepAccountCode     string
-	PriorDepCents      int64
-	YearDepCents       int64 // posted if DepreciatedForYear, otherwise planned
-	PlannedYearCents   int64
-	NetBookValueCents  int64
-	DepreciatedForYear bool
+	AccountCode        string `json:"account_code"`
+	AccountFI          string `json:"account_fi"`
+	AccountEN          string `json:"account_en"`
+	DepAccountCode     string `json:"dep_account_code"`
+	PriorDepCents      int64  `json:"prior_dep_cents"`
+	YearDepCents       int64  `json:"year_dep_cents"` // posted if DepreciatedForYear, otherwise planned
+	PlannedYearCents   int64  `json:"planned_year_cents"`
+	NetBookValueCents  int64  `json:"net_book_value_cents"`
+	DepreciatedForYear bool   `json:"depreciated_for_year"`
 }
 
 // AccountName returns the asset account name in lang.
@@ -77,33 +77,33 @@ type AssetInput struct {
 
 // YearEndNotes holds PMA statutory notes confirmations for a financial year.
 type YearEndNotes struct {
-	Year                 int
-	AccountingPrinciples string
-	Commitments          string
-	RelatedPartyNotes    string
-	AuditorNote          string
-	EmployeeAvg          int
-	UpdatedAt            string
-	Saved                bool
+	Year                 int    `json:"year"`
+	AccountingPrinciples string `json:"accounting_principles"`
+	Commitments          string `json:"commitments"`
+	RelatedPartyNotes    string `json:"related_party_notes"`
+	AuditorNote          string `json:"auditor_note"`
+	EmployeeAvg          int    `json:"employee_avg"`
+	UpdatedAt            string `json:"updated_at"`
+	Saved                bool   `json:"saved"`
 }
 
 // YearEndStatus captures the real-state ordered year-end checklist and deadlines for a financial year.
 type YearEndStatus struct {
-	Year                     int
-	FYStartDate              string
-	FYEndDate                string
-	Due6B                    string
-	DuePRH                   string
-	MissingReceiptsCount     int
-	UnmatchedBankCount       int
-	UnfiledVATCount          int
-	ManualAccrualsCount      int
-	UndepreciatedAssetsCount int
-	ClosingDone              bool
-	ClosingEntryID           *int64
-	NotesSaved               bool
-	YearLocked               bool
-	Months                   []string
+	Year                     int      `json:"year"`
+	FYStartDate              string   `json:"fy_start_date"`
+	FYEndDate                string   `json:"fy_end_date"`
+	Due6B                    string   `json:"due_6b"`
+	DuePRH                   string   `json:"due_prh"`
+	MissingReceiptsCount     int      `json:"missing_receipts_count"`
+	UnmatchedBankCount       int      `json:"unmatched_bank_count"`
+	UnfiledVATCount          int      `json:"unfiled_vat_count"`
+	ManualAccrualsCount      int      `json:"manual_accruals_count"`
+	UndepreciatedAssetsCount int      `json:"undepreciated_assets_count"`
+	ClosingDone              bool     `json:"closing_done"`
+	ClosingEntryID           *int64   `json:"closing_entry_id"`
+	NotesSaved               bool     `json:"notes_saved"`
+	YearLocked               bool     `json:"year_locked"`
+	Months                   []string `json:"months"`
 }
 
 // CreateAsset inserts a new fixed asset into the asset register.
@@ -437,10 +437,8 @@ func PostYearEndDepreciation(ctx context.Context, db *sql.DB, fyYear int, userID
 		postedCount++
 	}
 
-	if postedCount > 0 {
-		if err := ledger.WriteAudit(ctx, tx, userID, "depreciation_posted", "asset_depreciations", nil, fmt.Sprintf("FY %d (%d assets)", fyYear, postedCount)); err != nil {
-			return 0, err
-		}
+	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_depreciation_posted", "asset_depreciations", nil, fmt.Sprintf("FY %d (%d assets)", fyYear, postedCount)); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit post depreciation: %w", err)
@@ -610,7 +608,7 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 	); err != nil {
 		return 0, fmt.Errorf("insert year_closings: %w", err)
 	}
-	if err := ledger.WriteAudit(ctx, tx, userID, "year_closing_posted", "year_closings", &fyYear64, fmt.Sprintf("FY %d -> entry #%d", fyYear, entryID)); err != nil {
+	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_closing_posted", "year_closings", &fyYear64, fmt.Sprintf("FY %d -> entry #%d", fyYear, entryID)); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -659,7 +657,7 @@ func LockYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64) error 
 	}
 
 	fyYear64 := int64(fyYear)
-	if err := ledger.WriteAudit(ctx, tx, userID, "year_locked", "year_locks", &fyYear64, fmt.Sprintf("FY %d locked", fyYear)); err != nil {
+	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_locked", "year_locks", &fyYear64, fmt.Sprintf("FY %d locked", fyYear)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -747,7 +745,7 @@ func SaveYearEndNotes(ctx context.Context, db *sql.DB, in YearEndNotes, userID *
 	}
 
 	fyYear64 := int64(in.Year)
-	if err := ledger.WriteAudit(ctx, tx, userID, "year_end_notes_saved", "year_end_notes", &fyYear64, fmt.Sprintf("FY %d", in.Year)); err != nil {
+	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_notes_saved", "year_end_notes", &fyYear64, fmt.Sprintf("FY %d", in.Year)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

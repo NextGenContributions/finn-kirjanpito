@@ -83,6 +83,15 @@ func TestParseCSVVariants(t *testing.T) {
 	})
 }
 
+func TestDuplicateWarningsPropagateQueryErrors(t *testing.T) {
+	database := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := MarkDuplicateWarnings(ctx, database, []ParsedRow{{RowNum: 1, Date: "2026-01-01", AmountCents: 100, Description: "test"}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("duplicate check error = %v, want context cancellation", err)
+	}
+}
+
 func TestImportSuggestMatchCreateEntryIgnoreAndBalanceWarning(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := setupTestDB(t)

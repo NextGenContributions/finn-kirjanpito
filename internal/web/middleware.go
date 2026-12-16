@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"runtime/debug"
@@ -38,6 +39,8 @@ type statusWriter struct {
 	http.ResponseWriter
 	status int
 }
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (w *statusWriter) WriteHeader(code int) {
 	w.status = code
@@ -82,13 +85,31 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+const maxMultipartMemory = 13 << 20
+
 // withSessionAndCSRF loads any active session and enforces CSRF on mutating HTTP methods.
 func (s *Server) withSessionAndCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Static assets and healthz do not use sessions or CSRF.
-		if r.URL.Path == "/healthz" || strings.HasPrefix(r.URL.Path, "/static/") {
+		if r.URL.Path == "/healthz" || r.URL.Path == "/mcp" || strings.HasPrefix(r.URL.Path, "/static/") {
 			next.ServeHTTP(w, r)
 			return
+		}
+		// Limit multipart parsing even when CSRF is supplied in the form body.
+		if r.Method == http.MethodPost && (r.URL.Path == "/assistant" || strings.HasPrefix(r.URL.Path, "/assistant/")) {
+			limit := int64(64 << 10)
+			if r.URL.Path == "/assistant/api/attachments" || strings.HasSuffix(r.URL.Path, "/attachments") {
+				limit = 11 << 20
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+		}
+		if isMultipartForm(r) {
+			r.Body = http.MaxBytesReader(w, r.Body, maxMultipartMemory)
+			defer func() {
+				if r.MultipartForm != nil {
+					_ = r.MultipartForm.RemoveAll()
+				}
+			}()
 		}
 
 		ctx := r.Context()
@@ -100,6 +121,9 @@ func (s *Server) withSessionAndCSRF(next http.Handler) http.Handler {
 			if loaded, err := auth.LookupSession(ctx, s.db, c.Value); err == nil {
 				sess = loaded
 				hasSession = true
+				if r.URL.Path != "/theme" && themeFromCookie(r) != sess.User.Theme {
+					s.setThemeCookie(w, sess.User.Theme)
+				}
 				expectedCSRF = sess.CSRFToken
 				ctx = context.WithValue(ctx, ctxKeySession, sess)
 			}
@@ -154,13 +178,17 @@ func extractCSRFToken(r *http.Request) string {
 	if hdr := r.Header.Get("X-CSRF-Token"); hdr != "" {
 		return hdr
 	}
-	ct := r.Header.Get("Content-Type")
-	if strings.HasPrefix(ct, "multipart/form-data") {
-		_ = r.ParseMultipartForm(12 << 20)
+	if isMultipartForm(r) {
+		_ = r.ParseMultipartForm(maxMultipartMemory)
 	} else {
 		_ = r.ParseForm()
 	}
 	return r.FormValue("csrf_token")
+}
+
+func isMultipartForm(r *http.Request) bool {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mediaType == "multipart/form-data"
 }
 
 func generateCSRFCookieToken() (string, error) {

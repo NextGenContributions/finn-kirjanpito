@@ -33,6 +33,33 @@ func setupCompanyDB(t *testing.T, vatRegistered bool) *sql.DB {
 	return sqlDB
 }
 
+func TestCompanyProfileConditionalUpdate(t *testing.T) {
+	database := setupCompanyDB(t, true)
+	ctx := context.Background()
+	original, err := LoadCompanyProfile(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	concurrent := original
+	concurrent.VATPeriod = "annual"
+	if updateErr := UpdateCompanyProfile(ctx, database, concurrent, nil); updateErr != nil {
+		t.Fatal(updateErr)
+	}
+	stale := original
+	stale.Name = "Stale edit"
+	if updateErr := UpdateCompanyProfileIfUnchanged(ctx, database, stale, original, nil); !errors.Is(updateErr, ErrCompanyChanged) {
+		t.Fatalf("stale update: %v", updateErr)
+	}
+	current, err := LoadCompanyProfile(ctx, database)
+	if err != nil || current.VATPeriod != "annual" || current.Name != original.Name {
+		t.Fatalf("company was overwritten: %+v %v", current, err)
+	}
+	stale.VATPeriod = current.VATPeriod
+	if updateErr := UpdateCompanyProfileIfUnchanged(ctx, database, stale, current, nil); updateErr != nil {
+		t.Fatalf("fresh update: %v", updateErr)
+	}
+}
+
 func TestCalcLineRounding(t *testing.T) {
 	// 1.000 * 100.00 € at 25.5% -> net 10000, vat 2550, gross 12550
 	net, vat, gross, err := CalcLine(1000, 100_00, 2550)

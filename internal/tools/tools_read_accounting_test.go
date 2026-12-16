@@ -1,0 +1,99 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+)
+
+func TestAccountingReadToolsAndVATFiling(t *testing.T) {
+	database, err := db.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = database.Close() })
+	_, err = database.Exec(`INSERT INTO company (id, name, business_id, vat_registered, vat_period, fy_start_month, created_at) VALUES (1, 'Test Oy', '1234567-8', 1, 'quarterly', 1, '2026-01-01')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID, err := auth.CreateUser(context.Background(), database, "accounting@example.com", "Accountant", "sufficiently long password", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc := CallContext{DB: database, Scope: "read", User: auth.User{ID: userID, Role: "admin"}, Actor: ledger.AuditActor{Source: "mcp", ConversationID: "test"}}
+	r := NewRegistry()
+	call := func(name, args string) ToolResult {
+		t.Helper()
+		return r.Execute(context.Background(), cc, name, json.RawMessage(args))
+	}
+	for _, tc := range []struct{ name, args, key string }{
+		{"company_get", `{}`, "business_id"},
+		{"period_locks_list", `{}`, "locks"},
+		{"audit_log_list", `{}`, "entries"},
+		{"vat_periods_list", `{"years":[2026]}`, "periods"},
+		{"vat_return_export_csv", `{"period":"2026-Q1"}`, "csv_content"},
+		{"report_trial_balance", `{}`, "report"},
+		{"report_income_statement", `{}`, "report"},
+		{"report_balance_sheet", `{}`, "report"},
+		{"report_monthly_pl", `{"fy_year":2026}`, "report"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := call(tc.name, tc.args)
+			if result.IsError {
+				t.Fatalf("call: %+v", result)
+			}
+			data, ok := result.Data.(map[string]any)
+			if !ok || data[tc.key] == nil {
+				t.Fatalf("missing %s: %+v", tc.key, result)
+			}
+			if invalid := call(tc.name, `{"unknown":true}`); invalid.ErrorCode != "invalid_arguments" {
+				t.Fatalf("unknown field: %+v", invalid)
+			}
+		})
+	}
+	csv := call("report_monthly_pl", `{"fy_year":2026,"format":"csv"}`)
+	if csv.IsError || !strings.Contains(csv.Data.(map[string]any)["csv_content"].(string), "2026") {
+		t.Fatalf("CSV report: %+v", csv)
+	}
+	if result := call("report_balance_sheet", `{"as_of_date":"2026-02-30"}`); result.ErrorCode != "invalid_arguments" {
+		t.Fatalf("invalid date: %+v", result)
+	}
+	if result := call("vat_return_export_csv", `{"period":"2026-Q5"}`); result.ErrorCode != "invalid_arguments" {
+		t.Fatalf("invalid period: %+v", result)
+	}
+	cc.User.Role = "member"
+	if result := call("audit_log_list", `{}`); result.ErrorCode != "admin_required" {
+		t.Fatalf("audit access: %+v", result)
+	}
+	cc.User.Role = "admin"
+	if result := call("vat_period_mark_filed", `{"period":"2026-Q1"}`); result.ErrorCode != "insufficient_scope" {
+		t.Fatalf("write scope: %+v", result)
+	}
+	cc.Scope = "write"
+	if result := call("vat_period_mark_filed", `{"period":"2026-Q1"}`); result.ConfirmRequired == nil {
+		t.Fatalf("confirmation: %+v", result)
+	}
+	locks, err := ledger.ListPeriodLocks(context.Background(), database)
+	if err != nil || len(locks) != 0 {
+		t.Fatalf("unconfirmed locks: %+v %v", locks, err)
+	}
+	cc.Confirmed = true
+	result := call("vat_period_mark_filed", `{"period":"2026-Q1"}`)
+	if result.IsError || !reflect.DeepEqual(result.DirtyKeys, []string{"vat", "deadlines", "dashboard", "settings", "yearend"}) {
+		t.Fatalf("file: %+v", result)
+	}
+	locks, err = ledger.ListPeriodLocks(context.Background(), database)
+	if err != nil || len(locks) != 3 {
+		t.Fatalf("filed locks: %+v %v", locks, err)
+	}
+	var source, conversation string
+	if err := database.QueryRow(`SELECT actor_source, conversation_id FROM audit_log WHERE action = 'vat_period_filed'`).Scan(&source, &conversation); err != nil || source != "mcp" || conversation != "test" {
+		t.Fatalf("audit: %s %s %v", source, conversation, err)
+	}
+}

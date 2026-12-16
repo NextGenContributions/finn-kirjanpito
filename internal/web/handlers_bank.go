@@ -78,7 +78,7 @@ func (s *Server) renderBankList(w http.ResponseWriter, r *http.Request, status i
 }
 
 func (s *Server) handleBankPreview(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseMultipartForm(10 << 20); err != nil {
+	if err := r.ParseMultipartForm(maxMultipartMemory); err != nil {
 		s.renderBankList(w, r, http.StatusUnprocessableEntity, "unmatched", "bank.err_csv")
 		return
 	}
@@ -120,7 +120,7 @@ func (s *Server) handleBankImport(w http.ResponseWriter, r *http.Request) {
 	filename := strings.TrimSpace(r.FormValue("filename"))
 
 	if strings.TrimSpace(csvData) == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		if err := r.ParseMultipartForm(10 << 20); err == nil {
+		if err := r.ParseMultipartForm(maxMultipartMemory); err == nil {
 			if f, header, fErr := r.FormFile("csv_file"); fErr == nil && header != nil {
 				defer f.Close()
 				if raw, rErr := io.ReadAll(io.LimitReader(f, 5<<20)); rErr == nil {
