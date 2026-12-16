@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-16
+
+### Added
+- **VAT start date (`AlvAlkaa`)**: the setup wizard now asks for the date the company became VAT-liable / started bookkeeping, and Settings → Company lets you change it. VAT periods that ended before that date are no longer listed as returns, MCP `vat_periods_list` results or deadlines, and 6B/PRH reminders are skipped for financial years that ended before it. Modelled on Kitsas (kitupiikki), which anchors its VAT periods on `AlvAlkaa` rather than a fixed lookback.
+- Leaving the field empty keeps the previous behaviour (previous + current calendar year), so existing installations are unchanged until they set it.
+
 ## [1.4.0] - 2026-12-16
 
 ### Fixed
