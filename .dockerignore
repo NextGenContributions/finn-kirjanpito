@@ -17,7 +17,6 @@ finn-kirjanpito
 *.swp
 *.swo
 *~
-docs/
 scripts/
 README.md
 CHANGELOG.md
