@@ -25,30 +25,15 @@ type pageTemplates struct {
 
 func loadTemplates() (*pageTemplates, error) {
 	funcs := template.FuncMap{
-		"T":            i18n.T,
-		"FormatEUR":    money.FormatEUR,
-		"FormatAmount": money.FormatAmount,
-		"FormatQty":    invoicing.FormatQtyMilli,
-		"FormatVATRate": func(bp int, lang string) string {
-			switch bp {
-			case 2550:
-				if lang == i18n.LangFI {
-					return "25,5 %"
-				}
-				return "25.5 %"
-			case 1350:
-				if lang == i18n.LangFI {
-					return "13,5 %"
-				}
-				return "13.5 %"
-			case 1400:
-				return "14 %"
-			case 1000:
-				return "10 %"
-			default:
-				return "0 %"
-			}
-		},
+		"T":             i18n.T,
+		"FormatEUR":     money.FormatEUR,
+		"FormatAmount":  money.FormatAmount,
+		"FormatQty":     invoicing.FormatQtyMilli,
+		"FormatVATRate": formatVATRate,
+		"RateValidOn":   rateValidOn,
+		"FormatPct":     formatPctBP,
+		"VATCodeKey":    vatCodeKey,
+		"PrintNoteKey":  printNoteKey,
 		"DerefInt64": func(p *int64) int64 {
 			if p == nil {
 				return 0
@@ -110,6 +95,11 @@ func loadTemplates() (*pageTemplates, error) {
 		"settings_audit.html",
 	}
 
+	partialBytes, err := fs.ReadFile(embeddedFS, "templates/partials.html")
+	if err != nil {
+		return nil, err
+	}
+
 	pages := make(map[string]*template.Template, len(pageNames))
 	for _, name := range pageNames {
 		pageBytes, err := fs.ReadFile(embeddedFS, "templates/"+name)
@@ -119,6 +109,9 @@ func loadTemplates() (*pageTemplates, error) {
 		tmpl, err := template.New("layout.html").Funcs(funcs).Parse(string(layoutBytes))
 		if err != nil {
 			return nil, fmt.Errorf("parse layout for %s: %w", name, err)
+		}
+		if _, err := tmpl.Parse(string(partialBytes)); err != nil {
+			return nil, fmt.Errorf("parse partials for %s: %w", name, err)
 		}
 		if _, err := tmpl.Parse(string(pageBytes)); err != nil {
 			return nil, fmt.Errorf("parse template %s: %w", name, err)

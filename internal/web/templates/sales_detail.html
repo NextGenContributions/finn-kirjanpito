@@ -10,6 +10,7 @@
         <span>{{.Invoice.CustomerName}}</span>
         <span aria-hidden="true">·</span>
         <span>{{.Invoice.Date}}</span>
+        {{if ne .Invoice.VATDate .Invoice.Date}}<span aria-hidden="true">·</span><span>{{T .Lang "vatform.vat_date"}}: {{.Invoice.VATDate}}</span>{{end}}
         <span aria-hidden="true">·</span>
         {{if eq .Invoice.Status "paid"}}<span class="badge badge-success">{{T .Lang "sales.status_paid"}}</span>
         {{else if eq .Invoice.Status "sent"}}<span class="badge badge-warn">{{T .Lang "sales.status_sent"}}</span>
@@ -30,6 +31,9 @@
 
   {{if and .Invoice.VATScopeReason (ne .Invoice.Status "draft")}}
   <p class="why-box">{{T .Lang "sales.outside_vat"}}</p>
+  {{end}}
+  {{if and .Invoice.Legacy (eq .Invoice.Status "draft")}}
+  <p class="alert alert-warn">{{T .Lang "vat.err_draft_review"}}</p>
   {{end}}
   {{if eq .Invoice.Status "draft"}}
   <section class="card">
@@ -67,14 +71,7 @@
           <label for="sd-due">{{T .Lang "common.due_date"}}</label>
           <input id="sd-due" type="date" name="due_date" value="{{.DraftForm.DueDate}}" required>
         </div>
-        <div class="field field-full">
-          <label for="sd-treat">{{T .Lang "sales.vat_treatment"}}</label>
-          <select id="sd-treat" name="vat_treatment" data-vat-treatment>
-            <option value="domestic"{{if eq .DraftForm.VATTreatment "domestic"}} selected{{end}}>{{T .Lang "sales.treat_domestic"}}</option>
-            <option value="eu_b2b"{{if eq .DraftForm.VATTreatment "eu_b2b"}} selected{{end}}>{{T .Lang "sales.treat_eu_b2b"}}</option>
-            <option value="exempt"{{if eq .DraftForm.VATTreatment "exempt"}} selected{{end}}>{{T .Lang "sales.treat_exempt"}}</option>
-          </select>
-        </div>
+        {{template "vat_fields" (.DraftForm.VATFields "sd")}}
       </div>
 
       <div class="table-wrap">
@@ -85,6 +82,7 @@
               <th>{{T .Lang "common.qty"}}</th>
               <th>{{T .Lang "common.unit_price"}}</th>
               <th>{{T .Lang "common.vat_rate"}}</th>
+              <th>{{T .Lang "vatform.line_code"}}</th>
               <th class="num">{{T .Lang "common.net"}}</th>
               <th class="num">{{T .Lang "common.vat"}}</th>
               <th class="num">{{T .Lang "common.gross"}}</th>
@@ -98,13 +96,9 @@
               <td><input type="text" name="line_qty" value="{{.Qty}}" data-line-qty required></td>
               <td><input type="text" name="line_unit_price" value="{{.UnitPrice}}" data-line-price required></td>
               <td>
-                <select name="line_vat_rate_bp" data-line-rate>
-                  {{$lineRate := .VATRateBP}}
-                  {{range $.VATRates}}
-                  <option value="{{.BasisPoints}}"{{if eq $lineRate .BasisPoints}} selected{{end}}>{{FormatVATRate .BasisPoints $.Lang}}</option>
-                  {{end}}
-                </select>
+                <select name="line_vat_rate_bp" data-line-rate>{{template "rate_options" ($.DraftForm.RateSelect .VATRateBP)}}</select>
               </td>
+              <td>{{template "line_vat_fields" ($.DraftForm.LineCodeSelect .VATCode .ExemptGrounds)}}</td>
               <td class="num" data-line-net>{{FormatEUR 0 $.Lang}}</td>
               <td class="num" data-line-vat>{{FormatEUR 0 $.Lang}}</td>
               <td class="num" data-line-gross>{{FormatEUR 0 $.Lang}}</td>
@@ -145,6 +139,7 @@
             <th class="num">{{T .Lang "common.qty"}}</th>
             <th class="num">{{T .Lang "common.unit_price"}}</th>
             <th class="num">{{T .Lang "common.vat_rate"}}</th>
+            <th>{{T .Lang "vatform.line_code"}}</th>
             <th class="num">{{T .Lang "common.net"}}</th>
             <th class="num">{{T .Lang "common.vat"}}</th>
             <th class="num">{{T .Lang "common.gross"}}</th>
@@ -155,8 +150,9 @@
           <tr>
             <td>{{.Description}}</td>
             <td class="num">{{FormatQty .QtyMilli $.Lang}}</td>
-            <td class="num">{{FormatEUR .UnitPriceCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .UnitPriceCents $.Lang}}{{if eq $.Invoice.PriceBasis "gross"}} <span class="field-hint">{{T $.Lang "vatform.incl_vat"}}</span>{{end}}</td>
             <td class="num">{{FormatVATRate .VATRateBP $.Lang}}</td>
+            <td>{{T $.Lang (VATCodeKey .VATCode)}}{{if .ExemptGrounds}} — {{T $.Lang (printf "exempt.%s" .ExemptGrounds)}}{{end}}</td>
             <td class="num">{{FormatEUR .NetCents $.Lang}}</td>
             <td class="num">{{FormatEUR .VATCents $.Lang}}</td>
             <td class="num"><strong>{{FormatEUR .GrossCents $.Lang}}</strong></td>

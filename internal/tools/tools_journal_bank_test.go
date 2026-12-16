@@ -52,9 +52,9 @@ func TestJournalBankTools(t *testing.T) {
 		}
 		return result.Data.(map[string]any)
 	}
-	names := []string{"journal_entries_list", "journal_entry_get", "journal_entry_create", "journal_entry_reverse", "journal_entry_attach_voucher", "bank_status_get", "bank_import_preview", "bank_import_commit", "bank_transactions_list", "bank_transaction_match_invoice", "bank_transaction_create_entry", "bank_transaction_ignore"}
+	names := []string{"journal_entries_list", "journal_entry_get", "journal_entry_create", "journal_entry_reverse", "journal_entry_attach_voucher", "journal_vat_classify", "bank_status_get", "bank_import_preview", "bank_import_commit", "bank_transactions_list", "bank_transaction_match_invoice", "bank_transaction_create_entry", "bank_transaction_ignore"}
 	// Five Appendix A.1 agent-only tools are deferred until Phase 6.
-	if len(r.List(cc)) != 61 {
+	if len(r.List(cc)) != 62 {
 		t.Fatalf("registered tools: %d", len(r.List(cc)))
 	}
 	for _, name := range names {

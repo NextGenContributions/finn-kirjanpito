@@ -21,9 +21,45 @@ import (
 )
 
 const invoiceIDProperty = `"invoice_id":{"type":"integer","minimum":1}`
-const invoiceLineProperties = `"description":{"type":"string","minLength":1,"maxLength":300},"qty_milli":{"type":"integer","minimum":1},"unit_price_cents":{"type":"integer","minimum":1},"vat_rate_bp":{"type":"integer","enum":[2550,1400,1350,1000,0]}`
-const salesFields = `"contact_id":{"type":"integer","minimum":1},"customer_name":{"type":"string","minLength":1,"maxLength":200},"date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"due_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"vat_treatment":{"type":"string","enum":["domestic","eu_b2b","exempt"]},"notes":{"type":"string","maxLength":1000},"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["description","unit_price_cents","vat_rate_bp"],"properties":{` + invoiceLineProperties + `}}}`
-const purchaseFields = `"contact_id":{"type":"integer","minimum":1},"supplier_name":{"type":"string","minLength":1,"maxLength":200},"invoice_ref":{"type":"string","maxLength":100},"date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"due_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"vat_treatment":{"type":"string","enum":["domestic","reverse_charge","eu_b2b","exempt"]},"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["description","unit_price_cents","vat_rate_bp"],"properties":{` + invoiceLineProperties + `,"account_id":{"type":"integer","minimum":1},"account_code":{"type":"string","minLength":1}}}}`
+
+// enumJSON renders a JSON enum list for tool schemas.
+func enumJSON(values ...[]string) string {
+	var all []string
+	for _, v := range values {
+		all = append(all, v...)
+	}
+	b, err := json.Marshal(all)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+func rateEnumJSON() string {
+	var bps []int
+	for _, r := range tax.AllVATRates() {
+		bps = append(bps, r.BasisPoints)
+	}
+	b, err := json.Marshal(bps)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// legacyTreatments are accepted by the schema so the domain can explain how to choose instead.
+var legacyTreatments = []string{"eu_b2b", "reverse_charge"}
+
+const dateProperty = `{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"}`
+
+var (
+	invoiceLineProperties = `"description":{"type":"string","minLength":1,"maxLength":300},"qty_milli":{"type":"integer","minimum":1},"unit_price_cents":{"type":"integer","minimum":1},"vat_rate_bp":{"type":"integer","enum":` + rateEnumJSON() + `}`
+	expectedTotals        = `,"price_basis":{"type":"string","enum":["net","gross"]},"vat_date":` + dateProperty + `,"expected_total_gross_cents":{"type":"integer","minimum":0},"expected_total_vat_cents":{"type":"integer","minimum":0}`
+	salesFields           = `"contact_id":{"type":"integer","minimum":1},"customer_name":{"type":"string","minLength":1,"maxLength":200},"date":` + dateProperty + `,"due_date":` + dateProperty + `,"vat_treatment":{"type":"string","enum":` + enumJSON(tax.SalesTreatments(), tax.UnsupportedTreatments(), legacyTreatments) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `},"notes":{"type":"string","maxLength":1000}` + expectedTotals + `,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["description","unit_price_cents","vat_rate_bp"],"properties":{` + invoiceLineProperties + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(false), tax.UnsupportedTreatments()) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `}}}}`
+	purchaseVATFields     = `,"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.PurchaseExemptGrounds()) + `},"deductible_pct_bp":{"type":"integer","minimum":0,"maximum":10000}`
+	purchaseFields        = `"contact_id":{"type":"integer","minimum":1},"supplier_name":{"type":"string","minLength":1,"maxLength":200},"invoice_ref":{"type":"string","maxLength":100},"date":` + dateProperty + `,"due_date":` + dateProperty + `,"vat_treatment":{"type":"string","enum":` + enumJSON(tax.PurchaseTreatments(), tax.UnsupportedTreatments(), legacyTreatments) + `}` + purchaseVATFields + expectedTotals +
+		`,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["description","unit_price_cents","vat_rate_bp"],"properties":{` + invoiceLineProperties + `,` + accountChoice + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(true), tax.UnsupportedTreatments()) + `}` + purchaseVATFields + `}}}`
+)
 
 type invoiceLineArgs struct {
 	Description    string `json:"description"`
@@ -32,6 +68,9 @@ type invoiceLineArgs struct {
 	VATRateBP      int    `json:"vat_rate_bp"`
 	AccountID      *int64 `json:"account_id"`
 	AccountCode    string `json:"account_code"`
+	VATCode        string `json:"vat_code"`
+	ExemptGrounds  string `json:"exempt_grounds"`
+	DeductiblePct  *int   `json:"deductible_pct_bp"`
 }
 
 func (l invoiceLineArgs) quantity() int64 {
@@ -42,30 +81,36 @@ func (l invoiceLineArgs) quantity() int64 {
 }
 
 type invoiceArgs struct {
-	ID           int64             `json:"invoice_id"`
-	ContactID    *int64            `json:"contact_id"`
-	CustomerName string            `json:"customer_name"`
-	SupplierName string            `json:"supplier_name"`
-	InvoiceRef   string            `json:"invoice_ref"`
-	Date         string            `json:"date"`
-	DueDate      string            `json:"due_date"`
-	VATTreatment string            `json:"vat_treatment"`
-	Notes        string            `json:"notes"`
-	Lines        []invoiceLineArgs `json:"lines"`
+	ID            int64             `json:"invoice_id"`
+	ContactID     *int64            `json:"contact_id"`
+	CustomerName  string            `json:"customer_name"`
+	SupplierName  string            `json:"supplier_name"`
+	InvoiceRef    string            `json:"invoice_ref"`
+	Date          string            `json:"date"`
+	DueDate       string            `json:"due_date"`
+	VATTreatment  string            `json:"vat_treatment"`
+	VATDate       string            `json:"vat_date"`
+	PriceBasis    string            `json:"price_basis"`
+	ExemptGrounds string            `json:"exempt_grounds"`
+	DeductiblePct *int              `json:"deductible_pct_bp"`
+	ExpectedGross *int64            `json:"expected_total_gross_cents"`
+	ExpectedVAT   *int64            `json:"expected_total_vat_cents"`
+	Notes         string            `json:"notes"`
+	Lines         []invoiceLineArgs `json:"lines"`
 }
 
 func salesData(i invoicing.SalesInvoice, lang string) map[string]any {
-	return map[string]any{"id": i.ID, "number": i.Number, "contact_id": i.ContactID, "customer_name": i.CustomerName, "date": i.Date, "due_date": i.DueDate, "status": i.Status, "notes": i.Notes, "vat_treatment": i.VATTreatment, "vat_scope_reason": i.VATScopeReason, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "total_gross_eur": money.FormatEUR(i.TotalGrossCents, lang), "journal_entry_id": i.JournalEntryID, "created_at": i.CreatedAt}
+	return map[string]any{"id": i.ID, "number": i.Number, "contact_id": i.ContactID, "customer_name": i.CustomerName, "date": i.Date, "due_date": i.DueDate, "status": i.Status, "notes": i.Notes, "vat_treatment": i.VATTreatment, "vat_scenario": i.VATScenario, "vat_date": i.VATDate, "price_basis": i.PriceBasis, "vat_scope_reason": i.VATScopeReason, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "total_gross_eur": money.FormatEUR(i.TotalGrossCents, lang), "journal_entry_id": i.JournalEntryID, "created_at": i.CreatedAt}
 }
 
 func purchaseData(i invoicing.PurchaseInvoice) map[string]any {
-	return map[string]any{"id": i.ID, "supplier_name": i.SupplierName, "contact_id": i.ContactID, "invoice_ref": i.InvoiceRef, "date": i.Date, "due_date": i.DueDate, "vat_treatment": i.VATTreatment, "status": i.Status, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "missing_receipt": i.MissingReceipt(), "journal_entry_id": i.JournalEntryID, "voucher_id": i.VoucherID, "created_at": i.CreatedAt}
+	return map[string]any{"id": i.ID, "supplier_name": i.SupplierName, "contact_id": i.ContactID, "invoice_ref": i.InvoiceRef, "date": i.Date, "due_date": i.DueDate, "vat_treatment": i.VATTreatment, "vat_scenario": i.VATScenario, "vat_date": i.VATDate, "price_basis": i.PriceBasis, "status": i.Status, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "missing_receipt": i.MissingReceipt(), "journal_entry_id": i.JournalEntryID, "voucher_id": i.VoucherID, "created_at": i.CreatedAt}
 }
 
 func salesDetailData(d invoicing.SalesInvoiceDetail, lang string) map[string]any {
 	lines := make([]map[string]any, 0, len(d.Lines))
 	for _, l := range d.Lines {
-		lines = append(lines, map[string]any{"id": l.ID, "invoice_id": l.InvoiceID, "description": l.Description, "qty_milli": l.QtyMilli, "unit_price_cents": l.UnitPriceCents, "vat_rate_bp": l.VATRateBP, "net_cents": l.NetCents, "vat_cents": l.VATCents, "gross_cents": l.GrossCents})
+		lines = append(lines, map[string]any{"id": l.ID, "invoice_id": l.InvoiceID, "description": l.Description, "qty_milli": l.QtyMilli, "unit_price_cents": l.UnitPriceCents, "vat_rate_bp": l.VATRateBP, "vat_code": string(l.VATCode), "exempt_grounds": l.ExemptGrounds, "net_cents": l.NetCents, "vat_cents": l.VATCents, "gross_cents": l.GrossCents})
 	}
 	breakdown := make([]map[string]any, 0, len(d.VATBreakdown))
 	for _, v := range d.VATBreakdown {
@@ -78,10 +123,18 @@ func salesDetailData(d invoicing.SalesInvoiceDetail, lang string) map[string]any
 	return map[string]any{"invoice": salesData(d.SalesInvoice, lang), "lines": lines, "vat_breakdown": breakdown, "contact": contact, "print_url": fmt.Sprintf("/sales/%d/print", d.ID)}
 }
 
+func taxEventsData(events []ledger.TaxEvent) []map[string]any {
+	out := make([]map[string]any, 0, len(events))
+	for _, e := range events {
+		out = append(out, map[string]any{"id": e.ID, "journal_entry_id": e.JournalEntryID, "source_type": e.SourceType, "source_id": e.SourceID, "line_id": e.LineID, "role": e.Role, "treatment": e.Treatment, "jurisdiction": e.Jurisdiction, "rate_bp": e.RateBP, "tax_date": e.TaxDate, "base_cents": e.BaseCents, "vat_cents": e.VATCents, "deductible_cents": e.DeductibleCents, "adjustment_of": e.AdjustmentOf})
+	}
+	return out
+}
+
 func purchaseDetailData(d invoicing.PurchaseInvoiceDetail, voucher any) map[string]any {
 	lines := make([]map[string]any, 0, len(d.Lines))
 	for _, l := range d.Lines {
-		lines = append(lines, map[string]any{"id": l.ID, "invoice_id": l.InvoiceID, "description": l.Description, "account_id": l.AccountID, "account_code": l.AccountCode, "account_name_fi": l.AccountFI, "account_name_en": l.AccountEN, "qty_milli": l.QtyMilli, "unit_price_cents": l.UnitPriceCents, "vat_rate_bp": l.VATRateBP, "net_cents": l.NetCents, "vat_cents": l.VATCents, "gross_cents": l.GrossCents})
+		lines = append(lines, map[string]any{"id": l.ID, "invoice_id": l.InvoiceID, "description": l.Description, "account_id": l.AccountID, "account_code": l.AccountCode, "account_name_fi": l.AccountFI, "account_name_en": l.AccountEN, "qty_milli": l.QtyMilli, "unit_price_cents": l.UnitPriceCents, "vat_rate_bp": l.VATRateBP, "vat_code": string(l.VATCode), "exempt_grounds": l.ExemptGrounds, "net_cents": l.NetCents, "vat_cents": l.VATCents, "gross_cents": l.GrossCents, "deductible_pct_bp": l.DeductiblePctBP, "deductible_vat_cents": l.DeductibleVATCents, "nonrecoverable_vat_cents": l.NonrecoverableVATCents, "cost_cents": l.CostCents()})
 	}
 	var contact any
 	if d.Contact != nil {
@@ -156,7 +209,13 @@ func getSales(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResu
 	if err != nil {
 		return domainError(err)
 	}
-	return ToolResult{Data: salesDetailData(d, cc.Lang), Summary: "Read sales invoice", Link: fmt.Sprintf("/sales/%d", a.ID)}
+	events, err := ledger.ListTaxEvents(ctx, cc.DB, ledger.TaxSourceSalesInvoice, a.ID)
+	if err != nil {
+		return domainError(err)
+	}
+	data := salesDetailData(d, cc.Lang)
+	data["tax_events"] = taxEventsData(events)
+	return ToolResult{Data: data, Summary: "Read sales invoice", Link: fmt.Sprintf("/sales/%d", a.ID)}
 }
 
 func saveSales(update bool) func(context.Context, CallContext, json.RawMessage) ToolResult {
@@ -165,9 +224,10 @@ func saveSales(update bool) func(context.Context, CallContext, json.RawMessage) 
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return toolError("invalid_arguments", err.Error())
 		}
-		in := invoicing.SalesInvoiceInput{ContactID: a.ContactID, CustomerName: a.CustomerName, Date: a.Date, DueDate: a.DueDate, VATTreatment: a.VATTreatment, Notes: a.Notes}
+		in := invoicing.SalesInvoiceInput{ContactID: a.ContactID, CustomerName: a.CustomerName, Date: a.Date, DueDate: a.DueDate, VATTreatment: a.VATTreatment, Notes: a.Notes,
+			VATDate: a.VATDate, PriceBasis: a.PriceBasis, ExemptGrounds: a.ExemptGrounds, ExpectedGrossCents: a.ExpectedGross, ExpectedVATCents: a.ExpectedVAT}
 		for _, l := range a.Lines {
-			in.Lines = append(in.Lines, invoicing.SalesLineInput{Description: l.Description, QtyMilli: l.quantity(), UnitPriceCents: l.UnitPriceCents, VATRateBP: l.VATRateBP})
+			in.Lines = append(in.Lines, invoicing.SalesLineInput{Description: l.Description, QtyMilli: l.quantity(), UnitPriceCents: l.UnitPriceCents, VATRateBP: l.VATRateBP, VATCode: l.VATCode, ExemptGrounds: l.ExemptGrounds})
 		}
 		var err error
 		if update {
@@ -222,13 +282,19 @@ func getPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) ToolR
 	}
 	var voucher any
 	if d.VoucherID != nil {
-		v, err := files.GetVoucher(ctx, cc.DB, *d.VoucherID)
-		if err != nil {
-			return domainError(err)
+		v, vErr := files.GetVoucher(ctx, cc.DB, *d.VoucherID)
+		if vErr != nil {
+			return domainError(vErr)
 		}
 		voucher = voucherData(v)
 	}
-	return ToolResult{Data: purchaseDetailData(d, voucher), Summary: "Read purchase invoice", Link: fmt.Sprintf("/purchases/%d", a.ID)}
+	events, err := ledger.ListTaxEvents(ctx, cc.DB, ledger.TaxSourcePurchaseInvoice, a.ID)
+	if err != nil {
+		return domainError(err)
+	}
+	data := purchaseDetailData(d, voucher)
+	data["tax_events"] = taxEventsData(events)
+	return ToolResult{Data: data, Summary: "Read purchase invoice", Link: fmt.Sprintf("/purchases/%d", a.ID)}
 }
 
 func createPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
@@ -236,7 +302,8 @@ func createPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) To
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
-	in := invoicing.PurchaseInvoiceInput{ContactID: a.ContactID, SupplierName: a.SupplierName, InvoiceRef: a.InvoiceRef, Date: a.Date, DueDate: a.DueDate, VATTreatment: a.VATTreatment}
+	in := invoicing.PurchaseInvoiceInput{ContactID: a.ContactID, SupplierName: a.SupplierName, InvoiceRef: a.InvoiceRef, Date: a.Date, DueDate: a.DueDate, VATTreatment: a.VATTreatment,
+		VATDate: a.VATDate, PriceBasis: a.PriceBasis, ExemptGrounds: a.ExemptGrounds, DeductiblePctBP: a.DeductiblePct, ExpectedGrossCents: a.ExpectedGross, ExpectedVATCents: a.ExpectedVAT}
 	for _, l := range a.Lines {
 		if (l.AccountID == nil) == (l.AccountCode == "") {
 			return toolError("invalid_arguments", "Each line must specify exactly one account_id or account_code")
@@ -251,7 +318,7 @@ func createPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) To
 			}
 			id = account.ID
 		}
-		in.Lines = append(in.Lines, invoicing.PurchaseLineInput{Description: l.Description, AccountID: id, QtyMilli: l.quantity(), UnitPriceCents: l.UnitPriceCents, VATRateBP: l.VATRateBP})
+		in.Lines = append(in.Lines, invoicing.PurchaseLineInput{Description: l.Description, AccountID: id, QtyMilli: l.quantity(), UnitPriceCents: l.UnitPriceCents, VATRateBP: l.VATRateBP, VATCode: l.VATCode, ExemptGrounds: l.ExemptGrounds, DeductiblePctBP: l.DeductiblePct})
 	}
 	id, err := invoicing.CreatePurchaseInvoice(ctx, cc.DB, in, &cc.User.ID)
 	if err != nil {
@@ -261,8 +328,12 @@ func createPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) To
 	if err != nil {
 		return domainError(err)
 	}
+	events, err := ledger.ListTaxEvents(ctx, cc.DB, ledger.TaxSourcePurchaseInvoice, id)
+	if err != nil {
+		return domainError(err)
+	}
 	link := fmt.Sprintf("/purchases/%d", id)
-	return ToolResult{Data: map[string]any{"id": id, "invoice": purchaseData(d.PurchaseInvoice), "journal_entry_id": d.JournalEntryID, "link": link}, Summary: "Created purchase invoice", Link: link}
+	return ToolResult{Data: map[string]any{"id": id, "invoice": purchaseData(d.PurchaseInvoice), "journal_entry_id": d.JournalEntryID, "tax_events": taxEventsData(events), "link": link}, Summary: "Created purchase invoice", Link: link}
 }
 
 func invoiceAction(kind, action string) func(context.Context, CallContext, json.RawMessage) ToolResult {
@@ -290,6 +361,11 @@ func invoiceAction(kind, action string) func(context.Context, CallContext, json.
 				d, err = invoicing.GetSalesInvoice(ctx, cc.DB, a.ID)
 				if err == nil {
 					data["number"], data["journal_entry_id"] = number, d.JournalEntryID
+					events, evErr := ledger.ListTaxEvents(ctx, cc.DB, ledger.TaxSourceSalesInvoice, a.ID)
+					if evErr != nil {
+						return domainError(evErr)
+					}
+					data["tax_events"] = taxEventsData(events)
 					if _, syncErr := tax.SyncDeadlines(ctx, cc.DB, time.Now().UTC()); syncErr != nil {
 						return toolError("deadline_sync_failed", fmt.Sprintf("Invoice %s was finalised, but deadline synchronization failed: %v", number, syncErr))
 					}
@@ -310,6 +386,13 @@ func invoiceAction(kind, action string) func(context.Context, CallContext, json.
 		}
 		if err != nil {
 			return domainError(err)
+		}
+		if rev, ok := data["reversal_entry_id"].(int64); ok {
+			events, evErr := ledger.ListTaxEventsByEntry(ctx, cc.DB, rev)
+			if evErr != nil {
+				return domainError(evErr)
+			}
+			data["tax_events"] = taxEventsData(events)
 		}
 		return ToolResult{Data: data, Summary: "Updated invoice", Link: link}
 	}

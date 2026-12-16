@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
 type journalListView struct {
@@ -33,6 +35,9 @@ type journalLineForm struct {
 	Debit       string
 	Credit      string
 	Description string
+	VATClass    string
+	VATRateBP   int
+	VATBase     string
 }
 
 type journalNewView struct {
@@ -42,6 +47,13 @@ type journalNewView struct {
 	Description string
 	Memo        string
 	Lines       []journalLineForm
+	VATClasses  []string
+	Rates       []tax.VATRateOption
+}
+
+// RateSelect returns the rate options for one journal line on the entry date.
+func (v journalNewView) RateSelect(bp int) rateSelectView {
+	return rateSelectView{Lang: v.Lang, Selected: bp, TaxDate: v.Date, Rates: v.Rates}
 }
 
 type journalDetailView struct {
@@ -50,6 +62,14 @@ type journalDetailView struct {
 	Explanation string
 	Vouchers    []files.Voucher
 	Today       string
+	VATPostings []ledger.VATPosting
+	VATClasses  []string
+	Rates       []tax.VATRateOption
+}
+
+// RateSelect returns the rate options valid on the entry date.
+func (v journalDetailView) RateSelect(bp int) rateSelectView {
+	return rateSelectView{Lang: v.Lang, Selected: bp, TaxDate: v.Detail.Date, Rates: v.Rates}
 }
 
 func (s *Server) handleJournalList(w http.ResponseWriter, r *http.Request) {
@@ -137,6 +157,8 @@ func (s *Server) handleJournalNew(w http.ResponseWriter, r *http.Request) {
 			{},
 			{},
 		},
+		VATClasses: ledger.VATClasses(),
+		Rates:      tax.AllVATRates(),
 	})
 }
 
@@ -150,6 +172,9 @@ func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
 	debits := r.Form["line_debit"]
 	credits := r.Form["line_credit"]
 	lineDescs := r.Form["line_description"]
+	vatClasses := r.Form["line_vat_class"]
+	vatRates := r.Form["line_vat_rate_bp"]
+	vatBases := r.Form["line_vat_base"]
 
 	var lines []ledger.PostingInput
 	var formLines []journalLineForm
@@ -172,11 +197,18 @@ func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
 		if accID == 0 && dStr == "" && cStr == "" {
 			continue
 		}
+		lineVAT, vatForm, vatErr := parseJournalLineVAT(vatClasses, vatRates, vatBases, i)
+		if vatErr != nil {
+			parseErr = vatErr
+		}
 		formLines = append(formLines, journalLineForm{
 			AccountID:   accID,
 			Debit:       dStr,
 			Credit:      cStr,
 			Description: lDesc,
+			VATClass:    vatForm.VATClass,
+			VATRateBP:   vatForm.VATRateBP,
+			VATBase:     vatForm.VATBase,
 		})
 
 		var dCents, cCents int64
@@ -199,6 +231,7 @@ func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
 			DebitCents:  dCents,
 			CreditCents: cCents,
 			Description: lDesc,
+			VAT:         lineVAT,
 		})
 	}
 
@@ -216,19 +249,25 @@ func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
 			Description: desc,
 			Memo:        memo,
 			Lines:       formLines,
+			VATClasses:  ledger.VATClasses(),
+			Rates:       tax.AllVATRates(),
 		}
 		v.ErrorMsg = i18n.T(i18n.DetectLang(r), errKey)
 		s.render(w, r, http.StatusUnprocessableEntity, "journal_new.html", v)
 	}
 
 	if parseErr != nil {
-		renderErr("journal.err_unbalanced")
+		if k := taxErrKey(parseErr); k != "" {
+			renderErr(k)
+		} else {
+			renderErr("journal.err_unbalanced")
+		}
 		return
 	}
 
 	receiptFile, receiptHeader, fileErr := r.FormFile("receipt")
 	hasReceipt := fileErr == nil && receiptHeader != nil && receiptHeader.Filename != ""
-	if fileErr != nil && !errors.Is(fileErr, http.ErrMissingFile) {
+	if fileErr != nil && !errors.Is(fileErr, http.ErrMissingFile) && !errors.Is(fileErr, http.ErrNotMultipart) {
 		renderErr("err.upload")
 		return
 	}
@@ -237,15 +276,21 @@ func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := currentUserID(r)
-	entryID, err := ledger.CreateEntry(r.Context(), s.db, ledger.EntryInput{
-		Date:        dateStr,
-		Description: desc,
-		Memo:        memo,
-		SourceType:  "manual",
-		CreatedBy:   userID,
-		Lines:       lines,
+	entryID, err := s.writeJournalEntry(r, func(tx *sql.Tx) (int64, error) {
+		return tax.PostManualEntry(r.Context(), tx, ledger.EntryInput{
+			Date:        dateStr,
+			Description: desc,
+			Memo:        memo,
+			SourceType:  "manual",
+			CreatedBy:   userID,
+			Lines:       lines,
+		})
 	})
 	if err != nil {
+		if k := taxErrKey(err); k != "" {
+			renderErr(k)
+			return
+		}
 		if errors.Is(err, ledger.ErrPeriodLocked) {
 			renderErr("journal.err_locked")
 			return
@@ -287,14 +332,18 @@ func (s *Server) handleJournalReverse(w http.ResponseWriter, r *http.Request) {
 	}
 	revDate := strings.TrimSpace(r.FormValue("reverse_date"))
 	reason := strings.TrimSpace(r.FormValue("reason"))
-	revID, err := ledger.ReverseEntryDB(r.Context(), s.db, id, revDate, currentUserID(r), reason)
+	revID, err := s.writeJournalEntry(r, func(tx *sql.Tx) (int64, error) {
+		return tax.ReverseEntry(r.Context(), tx, id, revDate, currentUserID(r), reason)
+	})
 	if err != nil {
 		if errors.Is(err, ledger.ErrEntryNotFound) {
 			http.NotFound(w, r)
 			return
 		}
 		errKey := "journal.err_unbalanced"
-		if errors.Is(err, ledger.ErrPeriodLocked) {
+		if k := taxErrKey(err); k != "" {
+			errKey = k
+		} else if errors.Is(err, ledger.ErrPeriodLocked) {
 			errKey = "journal.err_locked"
 		} else if errors.Is(err, ledger.ErrAlreadyReversed) {
 			errKey = "sales.err_transition"
@@ -354,16 +403,126 @@ func (s *Server) renderJournalDetail(w http.ResponseWriter, r *http.Request, sta
 		return
 	}
 	vouchers, _ := files.ListVouchersByEntry(r.Context(), s.db, id)
+	vatPostings, err := ledger.ListEntryVATPostings(r.Context(), s.db, id)
+	if err != nil {
+		slog.Error("list entry VAT postings", "error", err)
+	}
 	view := journalDetailView{
 		baseView:    s.newBaseView(r, "journal.detail_title", "journal"),
 		Detail:      detail,
 		Explanation: ledger.ExplainEntry(detail.Entry, detail.Postings, lang),
 		Vouchers:    vouchers,
 		Today:       todayISO(),
+		VATPostings: vatPostings,
+		VATClasses:  ledger.VATClasses(),
+		Rates:       tax.AllVATRates(),
 	}
 	setPageContextSummary(&view.baseView, fmt.Sprintf("%s, %s", detail.Date, detail.Description))
 	if errKey != "" {
 		view.ErrorMsg = i18n.T(lang, errKey)
 	}
 	s.render(w, r, status, "journal_detail.html", view)
+}
+
+func (s *Server) writeJournalEntry(r *http.Request, write func(*sql.Tx) (int64, error)) (int64, error) {
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin manual entry: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	id, err := write(tx)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit manual entry: %w", err)
+	}
+	return id, nil
+}
+
+func parseJournalLineVAT(classes, rates, bases []string, i int) (*ledger.PostingVAT, journalLineForm, error) {
+	at := func(list []string) string {
+		if i < len(list) {
+			return strings.TrimSpace(list[i])
+		}
+		return ""
+	}
+	form := journalLineForm{VATClass: at(classes), VATBase: at(bases)}
+	if raw := at(rates); raw != "" {
+		bp, err := strconv.Atoi(raw)
+		if err != nil {
+			return nil, form, fmt.Errorf("%w: %w", ledger.ErrVATClassification, err)
+		}
+		form.VATRateBP = bp
+	}
+	if form.VATClass == "" {
+		if form.VATRateBP != 0 || form.VATBase != "" {
+			return nil, form, ledger.ErrVATClassification
+		}
+		return nil, form, nil
+	}
+	v := &ledger.PostingVAT{Class: form.VATClass, RateBP: form.VATRateBP}
+	if form.VATBase != "" {
+		base, err := money.ParseEUR(form.VATBase)
+		if err != nil {
+			return nil, form, fmt.Errorf("%w: %w", ledger.ErrVATClassification, err)
+		}
+		v.BaseCents = base
+	}
+	return v, form, nil
+}
+
+func (s *Server) handleJournalVATClassify(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	postingID, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("posting_id")), 10, 64)
+	if err != nil || postingID <= 0 {
+		s.renderJournalDetail(w, r, http.StatusUnprocessableEntity, id, "vat.err_classification")
+		return
+	}
+	postings, err := ledger.ListEntryVATPostings(r.Context(), s.db, id)
+	if err != nil {
+		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	found := false
+	for _, p := range postings {
+		found = found || p.PostingID == postingID
+	}
+	if !found {
+		http.NotFound(w, r)
+		return
+	}
+	v, _, parseErr := parseJournalLineVAT([]string{r.FormValue("vat_class")}, []string{r.FormValue("vat_rate_bp")}, []string{r.FormValue("vat_base")}, 0)
+	if parseErr != nil || v == nil {
+		s.renderJournalDetail(w, r, http.StatusUnprocessableEntity, id, "vat.err_classification")
+		return
+	}
+	v.Note = strings.TrimSpace(r.FormValue("vat_note"))
+	tx, err := s.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := tax.ClassifyVATPosting(r.Context(), tx, postingID, *v, currentUserID(r)); err != nil {
+		// Release the single SQLite connection before rendering reads.
+		_ = tx.Rollback()
+		errKey := taxErrKey(err)
+		if errors.Is(err, ledger.ErrPeriodLocked) {
+			errKey = "journal.err_locked"
+		} else if errKey == "" {
+			errKey = "vat.err_classification"
+		}
+		s.renderJournalDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/journal/%d", id), http.StatusSeeOther)
 }

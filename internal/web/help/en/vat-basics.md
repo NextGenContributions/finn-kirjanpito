@@ -2,12 +2,16 @@
 
 Value Added Tax (**ALV**) is collected on behalf of the Finnish Tax Administration (Vero). Your company charges VAT on taxable sales and deducts the VAT included in eligible business purchases. The difference is paid to Vero — or refunded if deductible VAT exceeds output VAT.
 
-## Finnish VAT rates in 2026
+## Finnish VAT rates
 
 - **25.5 % (standard rate)**: Default rate for services, consulting, software/SaaS, electronics, and most goods.
-- **13.5 % (reduced rate from 1 Jan 2026)**: Food and restaurant services, books, medicines, passenger transport, hotel accommodation, and cultural or sporting event admissions. (This rate was lowered from 14 % to 13.5 % at the start of 2026.)
+- **13.5 % (reduced rate from 1 Jan 2026)**: Food and restaurant services, books, medicines, passenger transport, hotel accommodation, and cultural or sporting event admissions.
 - **10 % (reduced rate)**: Newspapers and periodicals sold by subscription (lowered to 10 % in 2026) and certain specific services.
 - **0 %**: Exports outside the EU, intra-EU supplies of goods, and **EU B2B reverse-charge** services where the buyer is VAT-registered in another EU country.
+
+The **tax point (VAT date)** decides the rate: 24 % until 31 Aug 2024 and 25.5 % from 1 Sep 2024; 14 % until 31 Dec 2025 and 13.5 % from 1 Jan 2026. Forms suggest today's rates, but every line is checked against the tax point, and credit notes keep the original rate.
+
+Construction or scrap reverse charge, imports, margin schemes, cash-basis VAT, advance invoices and travel-agency sales are **not supported** and are refused — handle them with an accountant. Manual journal lines on VAT accounts (1918/2960) must be classified before the period can be marked filed.
 
 ## Registration threshold (€20,000)
 

@@ -27,26 +27,41 @@ type salesListView struct {
 }
 
 type salesLineForm struct {
-	Description string
-	Qty         string
-	UnitPrice   string
-	VATRateBP   int
+	Description   string
+	Qty           string
+	UnitPrice     string
+	VATRateBP     int
+	VATCode       string
+	ExemptGrounds string
 }
 
 type salesFormView struct {
 	baseView
-	InvoiceID    int64
-	IsEdit       bool
-	Customers    []invoicing.Contact
-	VATRates     []tax.VATRateOption
-	Calendar     tax.Calendar
-	ContactID    int64
-	CustomerName string
-	Date         string
-	DueDate      string
-	VATTreatment string
-	Notes        string
-	Lines        []salesLineForm
+	InvoiceID     int64
+	IsEdit        bool
+	Customers     []invoicing.Contact
+	Calendar      tax.Calendar
+	ContactID     int64
+	CustomerName  string
+	Date          string
+	VATDate       string
+	DueDate       string
+	VATTreatment  string
+	PriceBasis    string
+	ExemptGrounds string
+	ReceiptTotal  string
+	ReceiptVAT    string
+	Notes         string
+	Lines         []salesLineForm
+	VAT           vatChoices
+}
+
+// TaxDate is the date rate options are filtered by: the tax point, else the invoice date.
+func (v salesFormView) TaxDate() string {
+	if v.VATDate != "" {
+		return v.VATDate
+	}
+	return v.Date
 }
 
 type salesDetailView struct {
@@ -54,7 +69,6 @@ type salesDetailView struct {
 	Invoice   invoicing.SalesInvoiceDetail
 	Company   invoicing.CompanyProfile
 	Customers []invoicing.Contact
-	VATRates  []tax.VATRateOption
 	Today     string
 	DraftForm salesFormView
 }
@@ -118,7 +132,9 @@ func (s *Server) handleSalesCreate(w http.ResponseWriter, r *http.Request) {
 	id, err := invoicing.CreateSalesDraft(r.Context(), s.db, in, currentUserID(r))
 	if err != nil {
 		errKey := "sales.err_invalid"
-		if errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired) {
+		if k := taxErrKey(err); k != "" {
+			errKey = k
+		} else if errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired) {
 			errKey = "sales.err_eu_vat_number"
 		}
 		view := s.buildSalesFormViewFromInput(r, 0, false, in, lineForms, errKey)
@@ -155,7 +171,9 @@ func (s *Server) handleSalesUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		errKey := "sales.err_invalid"
-		if errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired) {
+		if k := taxErrKey(err); k != "" {
+			errKey = k
+		} else if errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired) {
 			errKey = "sales.err_eu_vat_number"
 		} else if errors.Is(err, invoicing.ErrInvalidStatusTransition) {
 			errKey = "sales.err_transition"
@@ -179,12 +197,16 @@ func (s *Server) handleSalesFinalise(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		errKey := "sales.err_transition"
-		if errors.Is(err, ledger.ErrPeriodLocked) {
+		if k := taxErrKey(err); k != "" {
+			errKey = k
+		} else if errors.Is(err, ledger.ErrPeriodLocked) {
 			errKey = "journal.err_locked"
 		} else if errors.Is(err, invoicing.ErrInvalidSalesInvoice) {
 			errKey = "sales.err_invalid"
 		} else if errors.Is(err, invoicing.ErrCompanyChanged) {
 			errKey = "sales.err_vat_changed"
+		} else if errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired) {
+			errKey = "sales.err_eu_vat_number"
 		}
 		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
 		return
@@ -261,7 +283,9 @@ func (s *Server) handleSalesCredit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		errKey := "sales.err_transition"
-		if errors.Is(err, ledger.ErrPeriodLocked) {
+		if k := taxErrKey(err); k != "" {
+			errKey = k
+		} else if errors.Is(err, ledger.ErrPeriodLocked) {
 			errKey = "journal.err_locked"
 		}
 		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
@@ -288,12 +312,23 @@ func (s *Server) renderSalesDetail(w http.ResponseWriter, r *http.Request, statu
 
 	draftLines := make([]salesLineForm, 0, len(inv.Lines))
 	for _, l := range inv.Lines {
+		lineCode := l.VATCode
+		if string(lineCode) == inv.VATScenario || lineCode == tax.CodeNotVATLiable ||
+			(lineCode.IsDomesticRated() && (inv.VATScenario == tax.TreatmentDomestic || inv.VATScenario == "")) {
+			lineCode = ""
+		}
 		draftLines = append(draftLines, salesLineForm{
-			Description: l.Description,
-			Qty:         invoicing.FormatQtyMilli(l.QtyMilli, lang),
-			UnitPrice:   money.FormatAmount(l.UnitPriceCents, lang),
-			VATRateBP:   l.VATRateBP,
+			Description:   l.Description,
+			Qty:           invoicing.FormatQtyMilli(l.QtyMilli, lang),
+			UnitPrice:     money.FormatAmount(l.UnitPriceCents, lang),
+			VATRateBP:     l.VATRateBP,
+			VATCode:       string(lineCode),
+			ExemptGrounds: l.ExemptGrounds,
 		})
+	}
+	scenario := inv.VATScenario
+	if scenario == "" {
+		scenario = inv.VATTreatment
 	}
 	if len(draftLines) == 0 {
 		draftLines = append(draftLines, salesLineForm{Qty: "1", VATRateBP: rates.VATStandardBP})
@@ -309,22 +344,23 @@ func (s *Server) renderSalesDetail(w http.ResponseWriter, r *http.Request, statu
 		Invoice:   inv,
 		Company:   comp,
 		Customers: customers,
-		VATRates:  rates.Rates,
 		Today:     todayISO(),
 		DraftForm: salesFormView{
 			baseView:     s.newBaseView(r, "sales.detail_title", "sales"),
 			InvoiceID:    inv.ID,
 			IsEdit:       true,
 			Customers:    customers,
-			VATRates:     rates.Rates,
 			Calendar:     comp.Calendar(),
 			ContactID:    contactID,
 			CustomerName: inv.CustomerName,
 			Date:         inv.Date,
+			VATDate:      inv.VATDate,
 			DueDate:      inv.DueDate,
-			VATTreatment: inv.VATTreatment,
+			VATTreatment: scenario,
+			PriceBasis:   inv.PriceBasis,
 			Notes:        inv.Notes,
 			Lines:        draftLines,
+			VAT:          newVATChoices(false),
 		},
 	}
 	setPageContextSummary(&view.baseView, fmt.Sprintf("%s, %s, status=%s, gross=%s", inv.Number, inv.CustomerName, inv.Status, money.FormatEUR(inv.TotalGrossCents, lang)))
@@ -347,14 +383,15 @@ func (s *Server) buildSalesFormView(r *http.Request, id int64, isEdit bool) sale
 		InvoiceID:    id,
 		IsEdit:       isEdit,
 		Customers:    customers,
-		VATRates:     rates.Rates,
 		Calendar:     comp.Calendar(),
 		Date:         todayISO(),
 		DueDate:      defaultDueDateISO(),
-		VATTreatment: "domestic",
+		VATTreatment: tax.TreatmentDomestic,
+		PriceBasis:   invoicing.PriceBasisNet,
 		Lines: []salesLineForm{
 			{Qty: "1", VATRateBP: defaultRate},
 		},
+		VAT: newVATChoices(false),
 	}
 }
 
@@ -365,8 +402,15 @@ func (s *Server) buildSalesFormViewFromInput(r *http.Request, id int64, isEdit b
 	}
 	v.CustomerName = in.CustomerName
 	v.Date = in.Date
+	v.VATDate = in.VATDate
 	v.DueDate = in.DueDate
 	v.VATTreatment = in.VATTreatment
+	if in.PriceBasis != "" {
+		v.PriceBasis = in.PriceBasis
+	}
+	v.ExemptGrounds = in.ExemptGrounds
+	v.ReceiptTotal = strings.TrimSpace(r.FormValue("receipt_total"))
+	v.ReceiptVAT = strings.TrimSpace(r.FormValue("receipt_vat"))
 	v.Notes = in.Notes
 	if len(lines) > 0 {
 		v.Lines = lines
@@ -386,22 +430,34 @@ func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineFo
 		}
 	}
 	in := invoicing.SalesInvoiceInput{
-		ContactID:    contactID,
-		CustomerName: strings.TrimSpace(r.FormValue("customer_name")),
-		Date:         strings.TrimSpace(r.FormValue("date")),
-		DueDate:      strings.TrimSpace(r.FormValue("due_date")),
-		Notes:        strings.TrimSpace(r.FormValue("notes")),
-		VATTreatment: strings.TrimSpace(r.FormValue("vat_treatment")),
+		ContactID:     contactID,
+		CustomerName:  strings.TrimSpace(r.FormValue("customer_name")),
+		Date:          strings.TrimSpace(r.FormValue("date")),
+		DueDate:       strings.TrimSpace(r.FormValue("due_date")),
+		Notes:         strings.TrimSpace(r.FormValue("notes")),
+		VATTreatment:  strings.TrimSpace(r.FormValue("vat_treatment")),
+		VATDate:       strings.TrimSpace(r.FormValue("vat_date")),
+		PriceBasis:    strings.TrimSpace(r.FormValue("price_basis")),
+		ExemptGrounds: strings.TrimSpace(r.FormValue("exempt_grounds")),
 	}
 
 	descs := r.Form["line_description"]
 	qtys := r.Form["line_qty"]
 	prices := r.Form["line_unit_price"]
 	rates := r.Form["line_vat_rate_bp"]
+	codes := r.Form["line_vat_code"]
+	grounds := r.Form["line_exempt_grounds"]
 
 	n := len(descs)
 	var lineForms []salesLineForm
 	var parseErr error
+	var err error
+	if in.ExpectedGrossCents, err = parseOptionalEUR(r.FormValue("receipt_total")); err != nil {
+		parseErr = err
+	}
+	if in.ExpectedVATCents, err = parseOptionalEUR(r.FormValue("receipt_vat")); err != nil {
+		parseErr = err
+	}
 	for i := 0; i < n; i++ {
 		desc := strings.TrimSpace(descs[i])
 		qtyStr := ""
@@ -412,20 +468,32 @@ func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineFo
 		if i < len(prices) {
 			priceStr = strings.TrimSpace(prices[i])
 		}
-		bp := 2550
+		var bp int
 		if i < len(rates) {
-			if parsedBP, err := strconv.Atoi(strings.TrimSpace(rates[i])); err == nil {
-				bp = parsedBP
+			parsedBP, err := strconv.Atoi(strings.TrimSpace(rates[i]))
+			if err != nil {
+				parseErr = err
 			}
+			bp = parsedBP
+		}
+		code := ""
+		if i < len(codes) {
+			code = strings.TrimSpace(codes[i])
+		}
+		lineGrounds := ""
+		if i < len(grounds) {
+			lineGrounds = strings.TrimSpace(grounds[i])
 		}
 		if desc == "" && priceStr == "" {
 			continue
 		}
 		lineForms = append(lineForms, salesLineForm{
-			Description: desc,
-			Qty:         qtyStr,
-			UnitPrice:   priceStr,
-			VATRateBP:   bp,
+			Description:   desc,
+			Qty:           qtyStr,
+			UnitPrice:     priceStr,
+			VATRateBP:     bp,
+			VATCode:       code,
+			ExemptGrounds: lineGrounds,
 		})
 		qtyMilli, err := invoicing.ParseQtyMilli(qtyStr)
 		if err != nil {
@@ -440,6 +508,8 @@ func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineFo
 			QtyMilli:       qtyMilli,
 			UnitPriceCents: unitCents,
 			VATRateBP:      bp,
+			VATCode:        code,
+			ExemptGrounds:  lineGrounds,
 		})
 	}
 	if len(in.Lines) == 0 && parseErr == nil {

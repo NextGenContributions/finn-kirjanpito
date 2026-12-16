@@ -193,7 +193,7 @@ func TestSalesInvoiceLifecycleNumberingAndTreatments(t *testing.T) {
 		CustomerName: "EU Client GmbH",
 		Date:         "2026-04-10",
 		DueDate:      "2026-04-24",
-		VATTreatment: "eu_b2b",
+		VATTreatment: "eu_services",
 		Lines:        []SalesLineInput{{Description: "SaaS EU", QtyMilli: 1000, UnitPriceCents: 400_00, VATRateBP: 2550}},
 	}, nil)
 	if err != nil {
@@ -219,11 +219,12 @@ func TestSalesInvoiceLifecycleNumberingAndTreatments(t *testing.T) {
 	}
 
 	id2027, err := CreateSalesDraft(ctx, sqlDB, SalesInvoiceInput{
-		CustomerName: "Exempt Client",
-		Date:         "2027-01-05",
-		DueDate:      "2027-01-19",
-		VATTreatment: "exempt",
-		Lines:        []SalesLineInput{{Description: "Exempt service", QtyMilli: 1000, UnitPriceCents: 200_00, VATRateBP: 0}},
+		CustomerName:  "Exempt Client",
+		Date:          "2027-01-05",
+		DueDate:       "2027-01-19",
+		VATTreatment:  "exempt",
+		ExemptGrounds: "health_care",
+		Lines:         []SalesLineInput{{Description: "Exempt service", QtyMilli: 1000, UnitPriceCents: 200_00, VATRateBP: 0}},
 	}, nil)
 	if err != nil {
 		t.Fatalf("CreateSalesDraft 2027: %v", err)
@@ -255,7 +256,7 @@ func TestSalesVATRoundsEachLineAndRequiresEUCustomerVATNumber(t *testing.T) {
 		CustomerName: "Unverified EU customer",
 		Date:         "2026-03-10",
 		DueDate:      "2026-03-24",
-		VATTreatment: "eu_b2b",
+		VATTreatment: "eu_services",
 		Lines:        []SalesLineInput{{Description: "Service", QtyMilli: 1000, UnitPriceCents: 1000, VATRateBP: 0}},
 	}, nil)
 	if !errors.Is(err, ErrEUCustomerVATNumberRequired) {
@@ -310,7 +311,7 @@ func TestPurchaseInvoicesDomesticReverseChargeAndNonVAT(t *testing.T) {
 			InvoiceRef:   "AWS-2026-01",
 			Date:         "2026-05-10",
 			DueDate:      "2026-05-24",
-			VATTreatment: "reverse_charge",
+			VATTreatment: "eu_services",
 			Lines: []PurchaseLineInput{
 				{Description: "Cloud hosting", AccountID: acc6100.ID, QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550},
 			},
@@ -344,29 +345,21 @@ func TestPurchaseInvoicesDomesticReverseChargeAndNonVAT(t *testing.T) {
 		}
 	})
 
-	t.Run("non-VAT-registered company omits 1918 and 2960", func(t *testing.T) {
+	t.Run("non-VAT-registered company cannot silently omit reverse charge", func(t *testing.T) {
 		sqlDB := setupCompanyDB(t, false)
 		acc6100, _ := ledger.GetAccountByCode(ctx, sqlDB, "6100")
 
-		pid, err := CreatePurchaseInvoice(ctx, sqlDB, PurchaseInvoiceInput{
+		_, err := CreatePurchaseInvoice(ctx, sqlDB, PurchaseInvoiceInput{
 			SupplierName: "GitHub",
 			Date:         "2026-05-10",
 			DueDate:      "2026-05-24",
-			VATTreatment: "reverse_charge",
+			VATTreatment: "non_eu_services",
 			Lines: []PurchaseLineInput{
 				{Description: "Copilot", AccountID: acc6100.ID, QtyMilli: 1000, UnitPriceCents: 50_00, VATRateBP: 2550},
 			},
 		}, nil)
-		if err != nil {
-			t.Fatalf("CreatePurchaseInvoice non-VAT: %v", err)
-		}
-		p, _ := GetPurchaseInvoice(ctx, sqlDB, pid)
-		if p.TotalVATCents != 0 || p.TotalGrossCents != 50_00 {
-			t.Fatalf("non-VAT company should have 0 VAT, got %+v", p.PurchaseInvoice)
-		}
-		je, _ := ledger.GetEntry(ctx, sqlDB, *p.JournalEntryID)
-		if len(je.Postings) != 2 {
-			t.Fatalf("expected 2 postings without VAT accounts, got %+v", je.Postings)
+		if !errors.Is(err, ErrInvalidVATDate) {
+			t.Fatalf("unregistered reverse charge: %v", err)
 		}
 	})
 }
@@ -426,9 +419,15 @@ func TestInvoiceVATLiabilityAtTaxPoint(t *testing.T) {
 			t.Fatalf("sale on %s: %+v", tc.date, sale)
 		}
 		pid, err := CreatePurchaseInvoice(ctx, database, PurchaseInvoiceInput{
-			SupplierName: "Supplier", Date: tc.date, DueDate: "2025-10-01", VATTreatment: "reverse_charge",
+			SupplierName: "Supplier", Date: tc.date, DueDate: "2025-10-01", VATTreatment: "non_eu_services",
 			Lines: []PurchaseLineInput{{Description: "SaaS", AccountID: expense.ID, QtyMilli: 1000, UnitPriceCents: 10000, VATRateBP: 2550}},
 		}, nil)
+		if !tc.liable {
+			if !errors.Is(err, ErrInvalidVATDate) {
+				t.Fatalf("reverse charge outside liability on %s: %v", tc.date, err)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

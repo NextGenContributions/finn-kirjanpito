@@ -15,6 +15,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 	"modernc.org/sqlite"
 )
 
@@ -183,6 +184,32 @@ func domainError(err error) ToolResult {
 		result.ErrorCode, result.ErrorHint = "vat_deadline_via_return", "File VAT deadlines using vat_period_mark_filed."
 	case errors.Is(err, reports.ErrAssetHasDepreciations):
 		result.ErrorCode, result.ErrorHint = "asset_has_depreciations", "Record a disposal date instead of deleting a depreciated asset."
+	case errors.Is(err, tax.ErrUnsupportedVATTreatment):
+		result.ErrorCode, result.ErrorHint = "unsupported_vat_treatment", "This VAT scenario is not supported — handle it with an accountant / manual adjustment. Do not retry with another treatment unless it is factually correct."
+	case errors.Is(err, tax.ErrAmbiguousVATTreatment):
+		result.ErrorCode, result.ErrorHint = "ambiguous_vat_treatment", "Choose eu_goods or eu_services for EU B2B, or non_eu_services for services from or to outside the EU."
+	case errors.Is(err, tax.ErrInvalidVATTreatment):
+		result.ErrorCode, result.ErrorHint = "invalid_vat_treatment", "Use a supported vat_treatment or line vat_code."
+	case errors.Is(err, tax.ErrExemptGroundsRequired):
+		result.ErrorCode, result.ErrorHint = "exempt_grounds_required", "Provide exempt_grounds on each exempt line or on the invoice."
+	case errors.Is(err, tax.ErrReverseChargeRateRequired):
+		result.ErrorCode, result.ErrorHint = "reverse_charge_rate_required", "Give the Finnish VAT rate (vat_rate_bp) that applies to the reverse-charge purchase."
+	case errors.Is(err, tax.ErrUnsupportedVATRate):
+		result.ErrorCode, result.ErrorHint = "vat_rate_not_valid_on_tax_date", "Use the VAT rate in force on the tax date (vat_date, else invoice date): 24 % before 2024-09-01, 25.5 % from then; 14 % before 2026-01-01, 13.5 % from then."
+	case errors.Is(err, tax.ErrTaxDateOutOfRange), errors.Is(err, invoicing.ErrInvalidVATDate):
+		result.ErrorCode, result.ErrorHint = "invalid_vat_date", "The tax date must be on or after the bookkeeping start and inside the VAT liability period when VAT applies. Refer reverse charge outside this period to an accountant."
+	case errors.Is(err, invoicing.ErrGrossNetMismatch):
+		result.ErrorCode, result.ErrorHint = "gross_net_mismatch", "The expected totals do not match the computed lines; check amounts, price_basis and rates."
+	case errors.Is(err, invoicing.ErrDraftNeedsReview):
+		result.ErrorCode, result.ErrorHint = "draft_needs_review", "Update the draft with sales_invoice_update_draft (choose VAT treatment) before finalising."
+	case errors.Is(err, ledger.ErrArchivedAccount):
+		result.ErrorCode, result.ErrorHint = "archived_account", "Choose an active account; archived accounts accept no new postings."
+	case errors.Is(err, ledger.ErrAccountRole):
+		result.ErrorCode, result.ErrorHint = "invalid_account_role", "Purchase lines need an expense or asset account, not a control (bank, receivable, payable, VAT or system) account."
+	case errors.Is(err, ledger.ErrVATClassification), errors.Is(err, ledger.ErrAlreadyClassified), errors.Is(err, ledger.ErrManagedVATPosting):
+		result.ErrorCode, result.ErrorHint = "invalid_vat_classification", "Classify only manual postings on VAT accounts: output classes on 2960, input classes on 1918; domestic output and all reverse charges need vat_rate_bp."
+	case errors.Is(err, vat.ErrUnclassifiedVAT):
+		result.ErrorCode, result.ErrorHint = "unclassified_vat_postings", "Classify the listed manual VAT postings with journal_vat_classify before filing."
 	case errors.Is(err, files.ErrFileTooLarge), errors.Is(err, files.ErrUnsupportedType):
 		result.ErrorCode, result.ErrorHint = "invalid_voucher_file", "Use a PDF, JPG or PNG up to 10 MB."
 	}

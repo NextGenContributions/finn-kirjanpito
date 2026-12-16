@@ -4,7 +4,7 @@ A Finnish sales invoice is both a payment request and an accounting voucher. Und
 
 ## Mandatory fields on a Finnish invoice
 
-1. **Date of issue** and **date of supply** (if different from the issue date).
+1. **Date of issue** and **date of supply** (if different from the issue date). Enter the supply date as the **Tax point (VAT date)**; it decides the VAT period and rate.
 2. **Sequential, unique invoice number** with no gaps.
 3. **Supplier details**: Company name, address, **Business ID (Y-tunnus)**, and **VAT number (`FI12345678`)** if VAT-registered.
 4. **Customer details**: Customer name, address, and the customer's **EU VAT number** whenever selling zero-rated EU B2B reverse-charge services.
@@ -14,6 +14,7 @@ A Finnish sales invoice is both a payment request and an accounting voucher. Und
 8. **Mandatory VAT notes when charging 0 %**:
    - **EU B2B services**: *"Käännetty verovelvollisuus / Reverse charge (ALV 44 §, Dir 2006/112/EC Art. 196)"*.
    - **Not VAT-registered**: *"Myyjä ei ole ALV-rekisterissä / Supplier is not VAT-registered (ALV 3 §)"*.
+   - **EU goods, exports and exempt sales** get their own legend; exempt lines must name the exemption grounds. The app prints the legend for each VAT code used.
 
 ## Why numbering must be gap-free
 

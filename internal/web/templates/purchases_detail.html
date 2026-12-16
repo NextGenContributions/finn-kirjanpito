@@ -7,7 +7,8 @@
         <span>{{.Invoice.Date}}</span>
         {{if .Invoice.InvoiceRef}}<span aria-hidden="true">·</span><span>{{.Invoice.InvoiceRef}}</span>{{end}}
         <span aria-hidden="true">·</span>
-        <span>{{.Invoice.VATTreatment}}</span>
+        <span>{{if .Invoice.Legacy}}{{.Invoice.VATTreatment}}{{else}}{{T .Lang (printf "vattreat.purchases.%s" .Invoice.VATScenario)}}{{end}}</span>
+        {{if ne .Invoice.VATDate .Invoice.Date}}<span aria-hidden="true">·</span><span>{{T .Lang "vatform.vat_date"}}: {{.Invoice.VATDate}}</span>{{end}}
         <span aria-hidden="true">·</span>
         {{if eq .Invoice.Status "paid"}}<span class="badge badge-success">{{T .Lang "purchases.status_paid"}}</span>
         {{else if eq .Invoice.Status "reversed"}}<span class="badge badge-danger">{{T .Lang "purchases.status_reversed"}}</span>
@@ -38,9 +39,12 @@
             <th class="num">{{T .Lang "common.qty"}}</th>
             <th class="num">{{T .Lang "common.unit_price"}}</th>
             <th class="num">{{T .Lang "common.vat_rate"}}</th>
+            <th>{{T .Lang "vatform.line_code"}}</th>
             <th class="num">{{T .Lang "common.net"}}</th>
             <th class="num">{{T .Lang "common.vat"}}</th>
-            <th class="num">{{T .Lang "common.gross"}}</th>
+            <th class="num">{{T .Lang "vatform.deductible_vat"}}</th>
+            <th class="num">{{T .Lang "vatform.nonrecoverable_vat"}}</th>
+            <th class="num">{{T .Lang "vatform.supplier_gross"}}</th>
           </tr>
         </thead>
         <tbody>
@@ -49,10 +53,13 @@
             <td>{{.Description}}</td>
             <td>{{.AccountCode}} {{.AccountName $.Lang}}</td>
             <td class="num">{{FormatQty .QtyMilli $.Lang}}</td>
-            <td class="num">{{FormatEUR .UnitPriceCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .UnitPriceCents $.Lang}}{{if eq $.Invoice.PriceBasis "gross"}} <span class="field-hint">{{T $.Lang "vatform.incl_vat"}}</span>{{end}}</td>
             <td class="num">{{FormatVATRate .VATRateBP $.Lang}}</td>
+            <td>{{T $.Lang (VATCodeKey .VATCode)}}{{if .ExemptGrounds}} — {{T $.Lang (printf "exempt.%s" .ExemptGrounds)}}{{end}}{{if and .VATRateBP (ne .DeductiblePctBP 10000)}} ({{FormatPct .DeductiblePctBP $.Lang}}){{end}}</td>
             <td class="num">{{FormatEUR .NetCents $.Lang}}</td>
             <td class="num">{{FormatEUR .VATCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .DeductibleVATCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .NonrecoverableVATCents $.Lang}}</td>
             <td class="num"><strong>{{FormatEUR .GrossCents $.Lang}}</strong></td>
           </tr>
           {{end}}

@@ -27,6 +27,8 @@ var (
 	ErrAmountOverflow = errors.New("journal entry total exceeds supported amount")
 	// ErrEntryNotFound indicates no journal entry matched the requested ID.
 	ErrEntryNotFound = errors.New("journal entry not found")
+	// ErrArchivedAccount indicates a new posting to an archived account.
+	ErrArchivedAccount = errors.New("account is archived and cannot receive new postings")
 )
 
 // PostingInput represents one line in a new journal entry.
@@ -35,6 +37,8 @@ type PostingInput struct {
 	DebitCents  int64
 	CreditCents int64
 	Description string
+	// VAT optionally classifies a manual posting on a VAT account.
+	VAT *PostingVAT
 }
 
 // EntryInput holds parameters to post a balanced journal entry.
@@ -47,6 +51,8 @@ type EntryInput struct {
 	CreatedBy   *int64
 	Reverses    *int64
 	Lines       []PostingInput
+	// TaxEvents are written with the entry in the same transaction.
+	TaxEvents []TaxEventInput
 }
 
 // Entry represents a row in journal_entries.
@@ -173,15 +179,37 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 	if len(input.Lines) < 2 {
 		return 0, ErrTooFewLines
 	}
+	// A different tax point must not bypass a filed period's lock.
+	checkedDates := map[string]bool{input.Date: true}
+	for _, ev := range input.TaxEvents {
+		if !checkedDates[ev.TaxDate] {
+			if _, lockErr := EnsureDateUnlocked(ctx, tx, ev.TaxDate); lockErr != nil {
+				return 0, lockErr
+			}
+			checkedDates[ev.TaxDate] = true
+		}
+	}
 
 	var sumDebit, sumCredit int64
-	for _, line := range input.Lines {
+	accounts := make([]Account, len(input.Lines))
+	for i, line := range input.Lines {
 		if (line.DebitCents <= 0 && line.CreditCents <= 0) || (line.DebitCents > 0 && line.CreditCents > 0) || line.DebitCents < 0 || line.CreditCents < 0 {
 			return 0, ErrInvalidPostingSide
 		}
-		if _, accErr := GetAccountByID(ctx, tx, line.AccountID); accErr != nil {
+		acc, accErr := GetAccountByID(ctx, tx, line.AccountID)
+		if accErr != nil {
 			return 0, accErr
 		}
+		// A reversal must be able to mirror a posting on a since-archived account.
+		if acc.Archived && input.Reverses == nil {
+			return 0, fmt.Errorf("%w: %s", ErrArchivedAccount, acc.Code)
+		}
+		if line.VAT != nil {
+			if _, vatErr := vatClassEvent(acc, line.DebitCents, line.CreditCents, *line.VAT); vatErr != nil {
+				return 0, vatErr
+			}
+		}
+		accounts[i] = acc
 		if line.DebitCents > math.MaxInt64-sumDebit || line.CreditCents > math.MaxInt64-sumCredit {
 			return 0, ErrAmountOverflow
 		}
@@ -220,14 +248,30 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 		return 0, fmt.Errorf("journal entry last insert id: %w", err)
 	}
 
-	for _, line := range input.Lines {
-		if _, err := tx.ExecContext(
+	for i, line := range input.Lines {
+		res, err := tx.ExecContext(
 			ctx,
 			`INSERT INTO postings (entry_id, account_id, debit_cents, credit_cents, description)
 			 VALUES (?, ?, ?, ?, ?)`,
 			entryID, line.AccountID, line.DebitCents, line.CreditCents, strings.TrimSpace(line.Description),
-		); err != nil {
+		)
+		if err != nil {
 			return 0, fmt.Errorf("insert posting: %w", err)
+		}
+		if line.VAT == nil {
+			continue
+		}
+		postingID, err := res.LastInsertId()
+		if err != nil {
+			return 0, fmt.Errorf("posting last insert id: %w", err)
+		}
+		if err := writeVATClassification(ctx, tx, entryID, strings.TrimSpace(input.Date), postingID, accounts[i], line.DebitCents, line.CreditCents, *line.VAT, input.CreatedBy); err != nil {
+			return 0, err
+		}
+	}
+	for _, ev := range input.TaxEvents {
+		if err := insertTaxEvent(ctx, tx, entryID, ev, nil); err != nil {
+			return 0, err
 		}
 	}
 
@@ -317,8 +361,26 @@ func ReverseEntry(ctx context.Context, tx *sql.Tx, entryID int64, reverseDate st
 		return 0, err
 	}
 
-	if _, err := tx.ExecContext(ctx, `UPDATE journal_entries SET reversed_by = ? WHERE id = ?`, revID, entryID); err != nil {
-		return 0, fmt.Errorf("mark original entry reversed: %w", err)
+	if _, updErr := tx.ExecContext(ctx, `UPDATE journal_entries SET reversed_by = ? WHERE id = ?`, revID, entryID); updErr != nil {
+		return 0, fmt.Errorf("mark original entry reversed: %w", updErr)
+	}
+
+	revPostings, err := listPostingsForEntry(ctx, tx, revID)
+	if err != nil {
+		return 0, err
+	}
+	if len(revPostings) != len(postings) {
+		return 0, fmt.Errorf("reversal posting count mismatch for entry %d", entryID)
+	}
+	postingMap := make(map[int64]int64, len(postings))
+	for i := range postings {
+		postingMap[postings[i].ID] = revPostings[i].ID
+	}
+	if err := copyVATClassifications(ctx, tx, orig, revID, postingMap, userID); err != nil {
+		return 0, err
+	}
+	if err := mirrorTaxEvents(ctx, tx, entryID, revID, reverseDate, postingMap); err != nil {
+		return 0, err
 	}
 	return revID, nil
 }

@@ -19,7 +19,9 @@ Kredit  2800 Ostovelat                      100,00 €
 Kredit  2960 Alv-velka                       25,50 €
 ```
 
-Tässä ohjelmistossa valinta **Ulkomaan palvelu — käännetty verovelvollisuus** tai **EU B2B -osto** luo automaattisesti kaikki neljä kirjanpitovientiä ja sijoittaa ne OmaVeron oikeisiin kohtiin. Jos yhtiö **ei** ole ALV-rekisterissä, tarkista Verohallinnon ohjeet ulkomaisten palveluostojen verovelvollisuudesta ennen tilausta.
+Valitse **Tavaroiden yhteisöhankinta**, **Palveluostot EU:sta** tai **Palveluostot EU:n ulkopuolelta**. Anna suoritusperusteen päivänä voimassa oleva Suomen verokanta ja vähennettävä osuus. Loppuosa verosta lisätään kuluun.
+
+Jos yhtiö ei ole ALV-rekisterissä tai suorituspäivä on ALV-velvollisuuden ulkopuolella, ohjelma estää käännetyn verovelvollisuuden mukaisen oston. Tarkista velvoitteet kirjanpitäjältä. Älä kierrä varoitusta merkitsemällä ostoa verottomaksi tai ALV:n ulkopuoliseksi.
 
 ## EU-palvelumyynti yritysasiakkaille (0 %)
 

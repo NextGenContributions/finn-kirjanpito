@@ -84,7 +84,7 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 		CustomerName: "Berlin GmbH",
 		Date:         "2026-05-05",
 		DueDate:      "2026-05-19",
-		VATTreatment: "eu_b2b",
+		VATTreatment: "eu_services",
 		Lines: []invoicing.SalesLineInput{
 			{Description: "EU Service", QtyMilli: 1000, UnitPriceCents: 500_00, VATRateBP: 0},
 		},
@@ -113,7 +113,7 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 		SupplierName: "AWS",
 		Date:         "2026-06-01",
 		DueDate:      "2026-06-15",
-		VATTreatment: "reverse_charge",
+		VATTreatment: "non_eu_services",
 		Lines: []invoicing.PurchaseLineInput{
 			{Description: "Hosting", AccountID: acc6100.ID, QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550},
 		},

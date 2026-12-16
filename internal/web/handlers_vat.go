@@ -92,6 +92,10 @@ func (s *Server) handleVATFile(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, i18n.T(i18n.DetectLang(r), "vat.filing_conflict"), http.StatusConflict)
 			return
 		}
+		if errors.Is(err, vat.ErrUnclassifiedVAT) {
+			http.Error(w, i18n.T(i18n.DetectLang(r), "vat.unclassified_notice"), http.StatusConflict)
+			return
+		}
 		slog.Error("mark vat period filed", "period", period.Code, "error", err)
 		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
 		return

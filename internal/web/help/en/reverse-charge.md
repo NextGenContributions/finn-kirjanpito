@@ -19,7 +19,9 @@ Credit  2800 Trade payables (Ostovelat)    100.00 €
 Credit  2960 VAT payable (Alv-velka)        25.50 €
 ```
 
-In this software, selecting **Foreign service — reverse charge** or **EU B2B reverse charge purchase** automatically creates all four ledger lines and populates both MyTax boxes. If your company is **not** VAT-registered, consult Vero's rules on foreign service purchases — normally non-registered businesses cannot deduct VAT and may still face VAT obligations on certain cross-border service purchases, so verify before ordering.
+Choose **EU acquisition of goods**, **EU purchase of services** or **Services from outside the EU**. Enter the Finnish rate at the tax point and the deductible share. The rest of the tax is added to the expense.
+
+If you are not VAT-registered or the tax point is outside your VAT liability period, the app refuses reverse-charge purchases. Ask an accountant about your obligations. Do not switch to an exempt or out-of-scope purchase to bypass the warning.
 
 ## EU B2B sales invoices (0 % reverse charge)
 

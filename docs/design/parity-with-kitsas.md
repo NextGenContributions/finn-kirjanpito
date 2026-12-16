@@ -186,7 +186,7 @@ Ship safeguards first. **Until the event, reconciliation and confirmation chain 
 |---|---|:---:|---|---|:---:|
 | P0.1 Calendar and history **Status: implemented in this change.** | Separate opening/FY dates from VAT intervals and elections. Preserve completed and outstanding obligations independently of rolling reminders; share schedule and calendar-turnover warnings. | L | `tax/deadlines.go`, `vat/periods.go`, `invoicing/sales.go`, `reports/yearend.go`, `web/handlers_{setup,settings,dashboard,vat}.go`, `tools/tools_{service,read_accounting}.go` | Existing Oy registers 15 Aug: prior 6B remains, Q3 retained but pre-start events excluded, FY checklist agrees. Roll years/change frequency without deleting status. Test concurrent date change, non-calendar turnover and leap February. | Yes |
 | P0.2 Lock and correction invariants | Store independent reasons and FY boundaries. Reject generic reversals for managed sources; constrain non-tax FY adjustments, require authorised reasoned reopen and invalidate affected drafts. | L | `ledger/{locks,entries}.go`, `reports/yearend.go`, `vat/vat.go`, `web/handlers_{settings,journal}.go`, `tools/tools_journal.go` | Run December trace in both lock orders. A VAT-neutral controlled adjustment works before FY seal, VAT changes do not; removing one reason never removes another. Generic payment reversal refused. | Yes |
-| P0.3 Tax facts and safe input | Version line treatments, tax points, rate families, supplier tax, eligibility and linked signed events. Start domestic, qualifying zero/exempt and reviewed EU/non-EU scenarios; explicit refusal for all others. Distinguish net/gross and nonrecoverable cost. | L | `tax/rates.go`, `ledger/tax_events.go`, `invoicing/{sales,purchases,numbering}.go`, `ledger/{accounts,entries}.go`, `web/handlers_{sales,purchases}.go`, `web/static/app.js`, `tools/tools_invoicing.go` | 31 Aug/1 Sep 2024 and 31 Dec 2025/1 Jan 2026 boundaries, mixed rates, gross receipt, partial/no recovery, unsupported scenario and archived/control-account misuse via web/tool. | Yes |
+| P0.3 Tax facts and safe input **Status: implemented.** | Version line treatments, tax points, rate families, supplier tax, eligibility and linked signed events. Start domestic, qualifying zero/exempt and reviewed EU/non-EU scenarios; explicit refusal for all others. Distinguish net/gross and nonrecoverable cost. | L | `tax/rates.go`, `ledger/tax_events.go`, `invoicing/{sales,purchases,numbering}.go`, `ledger/{accounts,entries}.go`, `web/handlers_{sales,purchases}.go`, `web/static/app.js`, `tools/tools_invoicing.go` | 31 Aug/1 Sep 2024 and 31 Dec 2025/1 Jan 2026 boundaries, mixed rates, gross receipt, partial/no recovery, unsupported scenario and archived/control-account misuse via web/tool. | Yes |
 | P0.4 Issuance and credits | Validate applicable fields and VAT identity at issue. Snapshot parties, supply, terms and wording; preserve issued output. Number linked signed credit documents and supplier adjustments without rewriting originals. | L | `invoicing/{sales,purchases,numbering,contacts}.go`, `web/handlers_sales.go`, `web/templates/sales_print.html`, `tools/tools_invoicing.go` | Edit buyer/seller after issue: identical original. Missing required ID blocks issue. Full and partial credit cannot exceed remaining, double-credit or reuse number; locked January credit vs replacement explicitly distinguished. | Yes |
 | P0.5 Evidence before posting | Stage files and draft purchases. Review evidence or valid alternative, actor, reason and tax eligibility; link evidence and posting atomically in DB. Require a support link for manual entries too. | L | `files/store.go`, `invoicing/purchases.go`, `ledger/entries.go`, `web/handlers_{purchases,journal}.go`, `tools/tools_{invoicing,journal}.go` | Missing, mismatched, duplicate and failed uploads leave no unsupported posted deduction; approved internal evidence traceable; retry creates one purchase. | Yes |
 | P0.6 Return engine and controls | Replace status sums with signed events. Version box mapping, leg-by-leg reconciliation, nil semantics, unmatched-event queue and full drilldown. Use one summary for web, tools, dashboard and export. | L | `vat/{vat,events,boxes}.go`, `web/handlers_vat.go`, `web/templates/vat_detail.html`, `tools/tools_{service,read_accounting}.go` | Golden F1–F7 fixtures for enabled boxes, explicit rejection for disabled ones; traces 1–2, same-period credit, purchase reversal, refund, nil vs zero and unclassified tax. | No |
@@ -283,21 +283,21 @@ Status describes **today**, not completion of the proposed work. **Partial** inc
 
 | Check | Today | Acceptance condition | Package |
 |---|---|---|---|
-| L1–2 chart, flags and defaults | Partial | Roles/PMA validated, defaults change prospectively only | P0.3, P1.2 |
+| L1–2 chart, flags and defaults | Partial | Roles/PMA validated, defaults change prospectively only | P0.3 **(Status: implemented)**, P1.2 |
 | L3 voucher identity and numbering | Keep | Unique journal and issued numbers, templates never reuse IDs | P0.4, P2.3 |
 | L4 posting and correction | Partial | Balanced, active, in-period; managed sources stay consistent | P0.2–3 |
 | L5 lock ownership | Partial | Both lock orders, no accidental reopening | P0.2 |
 | L6 opening | Missing | Cutoff, TB, items, prior figures, no new VAT | P1.1 |
 | L7 identity | Partial | Validated party data and dated verification | P0.4, P0.8 |
 | V1–2 liability, frequency, deadlines | Partial | Shared schedule, independent FY calendar, holiday tests | P0.1 |
-| V3 dates, categories and gross input | Partial | Both rate boundaries, preserved historical tax point | P0.3 |
+| V3 dates, categories and gross input | Partial | Both rate boundaries, preserved historical tax point | P0.3 **(Status: implemented)** |
 | V4–5 signed tax and nil | Partial | All three traces pass, no unexplained legs | P0.2–7 |
-| V6, F1/F5 domestic and zero | Partial | 301–303 and 309 traceable; exempt excluded where appropriate | P0.3, P0.6 |
-| V7, F3/F5 EU | Partial | 305–306, 311–314 and non-EU routing distinct | P0.3, P0.6, P0.8 |
-| V7, F2/F7 imports and construction | Missing | 304/310 and 318–320 supported with proof or rejected | P0.3, P2.1 |
-| V8, F4 recoverability | Partial | 307/308 and cost reconcile, including refund | P0.3, P0.6 |
-| V9 cash VAT, advances | Missing | Explicit rejection until deferred-item tests pass | P0.3, P2.1 |
-| V10, F6 margin and relief | Missing | Block unsupported carry/history; no modern relief | P0.3, P2.1, P3.4 |
+| V6, F1/F5 domestic and zero | Partial | 301–303 and 309 traceable; exempt excluded where appropriate | P0.3 **(Status: implemented)**, P0.6 |
+| V7, F3/F5 EU | Partial | 305–306, 311–314 and non-EU routing distinct | P0.3 **(Status: implemented)**, P0.6, P0.8 |
+| V7, F2/F7 imports and construction | Missing | 304/310 and 318–320 supported with proof or rejected | P0.3 **(Status: implemented)**, P2.1 |
+| V8, F4 recoverability | Partial | 307/308 and cost reconcile, including refund | P0.3 **(Status: implemented)**, P0.6 |
+| V9 cash VAT, advances | Missing | Explicit rejection until deferred-item tests pass | P0.3 **(Status: implemented)**, P2.1 |
+| V10, F6 margin and relief | Missing | Block unsupported carry/history; no modern relief | P0.3 **(Status: implemented)**, P2.1, P3.4 |
 | V11–13 return and replacement | Partial | Reproducible revisions, truthful status and external evidence | P0.1, P0.7 |
 | V14 settlement, payment instructions | Missing | Settlement net agrees, verified beneficiary, refund branch | P0.7, P1.3 |
 | V14 Ilmoitin and live bridge | Blocked | Official file validation separate from submission approval | P2.8, P3.3 |

@@ -2,12 +2,16 @@
 
 Arvonlisävero (**ALV**) on kulutusvero, jota yritys kerää myyntiensä yhteydessä Verohallinnolle ja vähentää liiketoimintaan liittyvistä ostoistaan. Myyntien ja ostojen verojen erotus maksetaan Verohallinnolle — tai palautetaan yritykselle, jos vähennettävä vero on suurempi kuin myynneistä suoritettava vero.
 
-## Suomen ALV-kannat vuonna 2026
+## Suomen ALV-kannat
 
 - **25,5 % (yleinen verokanta)**: Oletusverokanta palveluille, konsultoinnille, SaaS-palveluille, elektroniikalle ja useimmille tavaroille.
-- **13,5 % (alennettu verokanta 1.1.2026 alkaen)**: Elintarvikkeet, ravintolapalvelut, kirjat, lääkkeet, henkilökuljetukset, majoituspalvelut sekä kulttuuri- ja urheilutapahtumien pääsymaksut. (Aiempi 14 % alennettu verokanta laskettiin 13,5 prosenttiin vuoden 2026 alussa.)
+- **13,5 % (alennettu verokanta 1.1.2026 alkaen)**: Elintarvikkeet, ravintolapalvelut, kirjat, lääkkeet, henkilökuljetukset, majoituspalvelut sekä kulttuuri- ja urheilutapahtumien pääsymaksut.
 - **10 % (alennettu verokanta)**: Tilatut sanoma- ja aikakauslehdet (laskettiin 10 prosenttiin vuonna 2026) sekä tietyt erikseen säädetyt palvelut.
 - **0 %**: Tavaran vienti EU:n ulkopuolelle, EU-tavarakauppa sekä **käännetyn verovelvollisuuden EU-palvelumyynti** arvonlisäverovelvolliselle EU-yritykselle.
+
+Verokannan ratkaisee **veron suoritusperuste (toimituspäivä)**: yleinen verokanta oli 24 % 31.8.2024 asti ja on 25,5 % 1.9.2024 alkaen; 14 % kanta on voimassa 31.12.2025 asti ja 13,5 % 1.1.2026 alkaen. Lomakkeet ehdottavat kuluvan päivän kantoja, mutta jokainen rivi tarkistetaan suoritusperusteen mukaan, ja hyvityslasku käyttää aina alkuperäistä kantaa.
+
+Rakentamis- ja romukaupan käännetty verovelvollisuus, tavaroiden maahantuonti, marginaaliverotus, maksuperusteinen ALV, ennakkolaskut ja matkatoimistojen marginaalijärjestelmä **eivät ole tuettuja**, ja ne torjutaan — hoida ne tilitoimiston kanssa. ALV-tileille (1918/2960) tehdyt muistiotositteen rivit on luokiteltava ennen kuin kausi voidaan merkitä ilmoitetuksi.
 
 ## Rekisteröintiraja (20 000 €)
 

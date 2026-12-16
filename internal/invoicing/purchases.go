@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -21,11 +22,18 @@ var (
 
 // PurchaseLineInput represents one input line on a purchase invoice.
 type PurchaseLineInput struct {
-	Description    string
-	AccountID      int64
-	QtyMilli       int64
+	Description string
+	AccountID   int64
+	QtyMilli    int64
+	// UnitPriceCents is net or VAT-inclusive according to the invoice PriceBasis.
+	// Reverse-charge lines carry no supplier VAT, so their price is always the net amount.
 	UnitPriceCents int64
 	VATRateBP      int
+	// VATCode optionally overrides the invoice scenario for this line (see tax.LineCodes).
+	VATCode       string
+	ExemptGrounds string
+	// DeductiblePctBP overrides the invoice deductible share (0–10000); nil inherits it.
+	DeductiblePctBP *int
 }
 
 // PurchaseInvoiceInput holds fields for creating a purchase invoice.
@@ -35,8 +43,22 @@ type PurchaseInvoiceInput struct {
 	InvoiceRef   string
 	Date         string
 	DueDate      string
-	VATTreatment string // "domestic", "reverse_charge", "eu_b2b", "exempt"
-	Lines        []PurchaseLineInput
+	// VATTreatment is the purchase scenario (tax.PurchaseTreatments); lines may override it.
+	VATTreatment string
+	// VATDate is the tax point; empty defaults to Date.
+	VATDate string
+	// PriceBasis is "net" (default) or "gross" (receipt amounts include VAT).
+	PriceBasis string
+	// ExemptGrounds is the default grounds code for exempt lines.
+	ExemptGrounds string
+	// DeductiblePctBP is the deductible share of VAT in basis points; nil means 100 %.
+	DeductiblePctBP *int
+	// ExpectedGrossCents/ExpectedVATCents optionally cross-check the receipt total
+	// and the VAT charged by the supplier against the computed lines.
+	ExpectedGrossCents *int64
+	ExpectedVATCents   *int64
+	Lines              []PurchaseLineInput
+	coarseTreatment    string
 }
 
 // PurchaseLine represents a stored purchase_invoice_lines row.
@@ -51,10 +73,20 @@ type PurchaseLine struct {
 	QtyMilli       int64
 	UnitPriceCents int64
 	VATRateBP      int
+	VATCode        tax.VATCode
+	ExemptGrounds  string
 	NetCents       int64
-	VATCents       int64
-	GrossCents     int64
+	// VATCents is the assessed VAT: charged by the supplier, or self-assessed under reverse charge.
+	VATCents int64
+	// GrossCents is the amount payable to the supplier.
+	GrossCents             int64
+	DeductiblePctBP        int
+	DeductibleVATCents     int64
+	NonrecoverableVATCents int64
 }
+
+// CostCents is the amount debited to the expense or asset account.
+func (l PurchaseLine) CostCents() int64 { return l.NetCents + l.NonrecoverableVATCents }
 
 // AccountName returns the line's expense/asset account name in lang.
 func (l PurchaseLine) AccountName(lang string) string {
@@ -73,6 +105,9 @@ type PurchaseInvoice struct {
 	Date            string
 	DueDate         string
 	VATTreatment    string
+	VATDate         string
+	VATScenario     string
+	PriceBasis      string
 	Status          string // "unpaid", "paid", "reversed"
 	TotalNetCents   int64
 	TotalVATCents   int64
@@ -81,6 +116,9 @@ type PurchaseInvoice struct {
 	VoucherID       *int64
 	CreatedAt       string
 }
+
+// Legacy reports whether the purchase was booked before per-line VAT classification.
+func (p PurchaseInvoice) Legacy() bool { return p.VATScenario == "" }
 
 // MissingReceipt reports whether this purchase has no attached voucher.
 func (p PurchaseInvoice) MissingReceipt() bool {
@@ -95,10 +133,12 @@ type PurchaseInvoiceDetail struct {
 }
 
 // CreatePurchaseInvoice creates a purchase invoice, its lines, and posts the corresponding double-entry
-// journal entry atomically:
-//   - domestic (VAT-registered): Dr expense (net), Dr 1918 (VAT), Cr 2800 (gross)
-//   - reverse_charge / eu_b2b (VAT-registered): Dr expense (net), Dr 1918 (self-assessed VAT), Cr 2800 (net), Cr 2960 (self-assessed VAT)
-//   - exempt or not VAT-registered: Dr expense (net), Cr 2800 (net)
+// journal entry and tax events atomically:
+//   - domestic: Dr expense (net + nonrecoverable VAT), Dr 1918 (deductible VAT), Cr 2800 (supplier gross)
+//   - reverse charge (eu_goods, eu_services, non_eu_services): Dr expense (net + nonrecoverable),
+//     Dr 1918 (deductible self-assessed VAT), Cr 2800 (net), Cr 2960 (self-assessed VAT)
+//   - exempt or out-of-scope: Dr expense (net), Cr 2800 (net)
+//   - domestic buyer outside VAT liability: Dr expense (supplier gross), Cr 2800 (supplier gross)
 func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceInput, userID *int64) (int64, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -106,7 +146,7 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	norm, lines, netSum, vatSum, grossSum, comp, err := preparePurchaseInvoice(ctx, tx, in)
+	norm, lines, netSum, vatSum, grossSum, err := preparePurchaseInvoice(ctx, tx, in)
 	if err != nil {
 		return 0, err
 	}
@@ -116,9 +156,11 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 		ctx,
 		`INSERT INTO purchase_invoices (
 			supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment, status,
+			vat_date, vat_scenario, price_basis,
 			total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, voucher_id, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'unpaid', ?, ?, ?, NULL, NULL, ?)`,
-		norm.SupplierName, norm.ContactID, norm.InvoiceRef, norm.Date, norm.DueDate, norm.VATTreatment,
+		) VALUES (?, ?, ?, ?, ?, ?, 'unpaid', ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`,
+		norm.SupplierName, norm.ContactID, norm.InvoiceRef, norm.Date, norm.DueDate, norm.coarseTreatment,
+		norm.VATDate, norm.VATTreatment, norm.PriceBasis,
 		netSum, vatSum, grossSum, now,
 	)
 	if err != nil {
@@ -130,57 +172,66 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 	}
 
 	var postings []ledger.PostingInput
+	var events []ledger.TaxEventInput
+	var deductible, reverseVAT int64
 	for _, l := range lines {
-		if _, insErr := tx.ExecContext(
+		lineRes, insErr := tx.ExecContext(
 			ctx,
 			`INSERT INTO purchase_invoice_lines (
-				invoice_id, description, account_id, qty_milli, unit_price_cents, vat_rate_bp, net_cents, vat_cents, gross_cents
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			invID, l.Description, l.AccountID, l.QtyMilli, l.UnitPriceCents, l.VATRateBP, l.NetCents, l.VATCents, l.GrossCents,
-		); insErr != nil {
+				invoice_id, description, account_id, qty_milli, unit_price_cents, vat_rate_bp, vat_code, exempt_grounds,
+				net_cents, vat_cents, gross_cents, deductible_pct_bp, deductible_vat_cents, nonrecoverable_vat_cents
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			invID, l.Description, l.AccountID, l.QtyMilli, l.UnitPriceCents, l.VATRateBP, l.VATCode, l.ExemptGrounds,
+			l.NetCents, l.VATCents, l.GrossCents, l.DeductiblePctBP, l.DeductibleVATCents, l.NonrecoverableVATCents,
+		)
+		if insErr != nil {
 			return 0, fmt.Errorf("insert purchase line: %w", insErr)
+		}
+		lineID, idErr := lineRes.LastInsertId()
+		if idErr != nil {
+			return 0, fmt.Errorf("purchase line id: %w", idErr)
 		}
 		postings = append(postings, ledger.PostingInput{
 			AccountID:   l.AccountID,
-			DebitCents:  l.NetCents,
+			DebitCents:  l.CostCents(),
 			Description: l.Description,
 		})
+		deductible += l.DeductibleVATCents
+		ev := ledger.TaxEventInput{
+			SourceType: ledger.TaxSourcePurchaseInvoice, SourceID: invID, LineID: lineID,
+			Treatment: string(l.VATCode), Jurisdiction: l.VATCode.Jurisdiction(), RateBP: l.VATRateBP, TaxDate: norm.VATDate,
+			BaseCents: l.NetCents, VATCents: l.VATCents, DeductibleCents: l.DeductibleVATCents,
+		}
+		if l.VATCode.IsReverseCharge() {
+			reverseVAT += l.VATCents
+			out := ev
+			out.Role, out.DeductibleCents = ledger.TaxRoleReverseOutput, 0
+			ev.Role = ledger.TaxRoleReverseInput
+			events = append(events, out, ev)
+			continue
+		}
+		ev.Role = ledger.TaxRoleInput
+		events = append(events, ev)
 	}
 
-	acc2800, err := ledger.GetAccountByCode(ctx, tx, "2800")
+	if deductible > 0 {
+		acc1918, accErr := ledger.RequirePostingAccount(ctx, tx, "1918")
+		if accErr != nil {
+			return 0, accErr
+		}
+		postings = append(postings, ledger.PostingInput{AccountID: acc1918.ID, DebitCents: deductible, Description: norm.SupplierName})
+	}
+	acc2800, err := ledger.RequirePostingAccount(ctx, tx, "2800")
 	if err != nil {
 		return 0, err
 	}
-	acc1918, err := ledger.GetAccountByCode(ctx, tx, "1918")
-	if err != nil {
-		return 0, err
-	}
-	acc2960, err := ledger.GetAccountByCode(ctx, tx, "2960")
-	if err != nil {
-		return 0, err
-	}
-
-	isReverseCharge := norm.VATTreatment == "reverse_charge" || norm.VATTreatment == "eu_b2b"
-	if comp.Calendar().VATLiable(norm.Date) && vatSum > 0 {
-		postings = append(postings, ledger.PostingInput{
-			AccountID:   acc1918.ID,
-			DebitCents:  vatSum,
-			Description: norm.SupplierName,
-		})
-	}
-
-	postings = append(postings, ledger.PostingInput{
-		AccountID:   acc2800.ID,
-		CreditCents: grossSum,
-		Description: norm.SupplierName,
-	})
-
-	if comp.Calendar().VATLiable(norm.Date) && isReverseCharge && vatSum > 0 {
-		postings = append(postings, ledger.PostingInput{
-			AccountID:   acc2960.ID,
-			CreditCents: vatSum,
-			Description: norm.SupplierName + " (reverse charge)",
-		})
+	postings = append(postings, ledger.PostingInput{AccountID: acc2800.ID, CreditCents: grossSum, Description: norm.SupplierName})
+	if reverseVAT > 0 {
+		acc2960, accErr := ledger.RequirePostingAccount(ctx, tx, "2960")
+		if accErr != nil {
+			return 0, accErr
+		}
+		postings = append(postings, ledger.PostingInput{AccountID: acc2960.ID, CreditCents: reverseVAT, Description: norm.SupplierName + " (reverse charge)"})
 	}
 
 	desc := fmt.Sprintf("Purchase — %s", norm.SupplierName)
@@ -195,6 +246,7 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 		SourceID:    &srcID,
 		CreatedBy:   userID,
 		Lines:       postings,
+		TaxEvents:   events,
 	})
 	if err != nil {
 		return 0, err
@@ -339,7 +391,7 @@ func ReversePurchaseInvoice(ctx context.Context, db *sql.DB, id int64, reverseDa
 	if strings.TrimSpace(reason) == "" {
 		reason = fmt.Sprintf("Reverse purchase — %s", detail.SupplierName)
 	}
-	revID, err := ledger.ReverseEntry(ctx, tx, *detail.JournalEntryID, reverseDate, userID, reason)
+	revID, err := tax.ReverseEntry(ctx, tx, *detail.JournalEntryID, reverseDate, userID, reason)
 	if err != nil {
 		return 0, err
 	}
@@ -365,6 +417,7 @@ func GetPurchaseInvoice(ctx context.Context, q ledger.Querier, id int64) (Purcha
 func ListPurchaseInvoices(ctx context.Context, q ledger.Querier, statusFilter string) ([]PurchaseInvoice, error) {
 	query := `
 		SELECT id, supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment, status,
+		       vat_date, vat_scenario, price_basis,
 		       total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, voucher_id, created_at
 		FROM purchase_invoices`
 	var args []any
@@ -386,9 +439,13 @@ func ListPurchaseInvoices(ctx context.Context, q ledger.Querier, statusFilter st
 		var cid, jeID, vID sql.NullInt64
 		if scanErr := rows.Scan(
 			&p.ID, &p.SupplierName, &cid, &p.InvoiceRef, &p.Date, &p.DueDate, &p.VATTreatment, &p.Status,
+			&p.VATDate, &p.VATScenario, &p.PriceBasis,
 			&p.TotalNetCents, &p.TotalVATCents, &p.TotalGrossCents, &jeID, &vID, &p.CreatedAt,
 		); scanErr != nil {
 			return nil, fmt.Errorf("scan purchase invoice: %w", scanErr)
+		}
+		if p.VATDate == "" {
+			p.VATDate = p.Date
 		}
 		p.ContactID = nullInt64Ptr(cid)
 		p.JournalEntryID = nullInt64Ptr(jeID)
@@ -407,11 +464,13 @@ func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Pu
 	err := q.QueryRowContext(
 		ctx,
 		`SELECT id, supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment, status,
+		        vat_date, vat_scenario, price_basis,
 		        total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, voucher_id, created_at
 		 FROM purchase_invoices WHERE id = ?`,
 		id,
 	).Scan(
 		&d.ID, &d.SupplierName, &cid, &d.InvoiceRef, &d.Date, &d.DueDate, &d.VATTreatment, &d.Status,
+		&d.VATDate, &d.VATScenario, &d.PriceBasis,
 		&d.TotalNetCents, &d.TotalVATCents, &d.TotalGrossCents, &jeID, &vID, &d.CreatedAt,
 	)
 	if err != nil {
@@ -423,6 +482,9 @@ func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Pu
 	d.ContactID = nullInt64Ptr(cid)
 	d.JournalEntryID = nullInt64Ptr(jeID)
 	d.VoucherID = nullInt64Ptr(vID)
+	if d.VATDate == "" {
+		d.VATDate = d.Date
+	}
 	if d.ContactID != nil {
 		if c, cErr := GetContact(ctx, q, *d.ContactID); cErr == nil {
 			d.Contact = &c
@@ -432,7 +494,8 @@ func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Pu
 	rows, err := q.QueryContext(
 		ctx,
 		`SELECT l.id, l.invoice_id, l.description, l.account_id, a.code, a.name_fi, a.name_en,
-		        l.qty_milli, l.unit_price_cents, l.vat_rate_bp, l.net_cents, l.vat_cents, l.gross_cents
+		        l.qty_milli, l.unit_price_cents, l.vat_rate_bp, l.vat_code, l.exempt_grounds, l.net_cents, l.vat_cents, l.gross_cents,
+		        l.deductible_pct_bp, l.deductible_vat_cents, l.nonrecoverable_vat_cents
 		 FROM purchase_invoice_lines l
 		 JOIN accounts a ON a.id = l.account_id
 		 WHERE l.invoice_id = ?
@@ -448,9 +511,14 @@ func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Pu
 		var l PurchaseLine
 		if scanErr := rows.Scan(
 			&l.ID, &l.InvoiceID, &l.Description, &l.AccountID, &l.AccountCode, &l.AccountFI, &l.AccountEN,
-			&l.QtyMilli, &l.UnitPriceCents, &l.VATRateBP, &l.NetCents, &l.VATCents, &l.GrossCents,
+			&l.QtyMilli, &l.UnitPriceCents, &l.VATRateBP, &l.VATCode, &l.ExemptGrounds, &l.NetCents, &l.VATCents, &l.GrossCents,
+			&l.DeductiblePctBP, &l.DeductibleVATCents, &l.NonrecoverableVATCents,
 		); scanErr != nil {
 			return PurchaseInvoiceDetail{}, fmt.Errorf("scan purchase line: %w", scanErr)
+		}
+		if l.VATCode == "" && d.VATTreatment != "exempt" {
+			// Legacy rows recorded the full VAT on 1918 when VAT applied.
+			l.DeductibleVATCents = l.VATCents
 		}
 		d.Lines = append(d.Lines, l)
 	}
@@ -460,34 +528,48 @@ func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Pu
 	return d, nil
 }
 
-func preparePurchaseInvoice(ctx context.Context, tx *sql.Tx, in PurchaseInvoiceInput) (PurchaseInvoiceInput, []PurchaseLine, int64, int64, int64, CompanyProfile, error) {
+func preparePurchaseInvoice(ctx context.Context, tx *sql.Tx, in PurchaseInvoiceInput) (PurchaseInvoiceInput, []PurchaseLine, int64, int64, int64, error) {
+	fail := func(err error) (PurchaseInvoiceInput, []PurchaseLine, int64, int64, int64, error) {
+		return PurchaseInvoiceInput{}, nil, 0, 0, 0, err
+	}
 	in.SupplierName = strings.TrimSpace(in.SupplierName)
 	in.InvoiceRef = strings.TrimSpace(in.InvoiceRef)
 	in.Date = strings.TrimSpace(in.Date)
 	in.DueDate = strings.TrimSpace(in.DueDate)
 	in.VATTreatment = strings.TrimSpace(in.VATTreatment)
 	if in.VATTreatment == "" {
-		in.VATTreatment = "domestic"
+		in.VATTreatment = tax.TreatmentDomestic
 	}
-	if in.VATTreatment != "domestic" && in.VATTreatment != "reverse_charge" && in.VATTreatment != "eu_b2b" && in.VATTreatment != "exempt" {
-		return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, fmt.Errorf("%w: invalid vat_treatment %q", ErrInvalidPurchaseInvoice, in.VATTreatment)
+	if err := tax.CheckTreatment(true, in.VATTreatment); err != nil {
+		return fail(err)
+	}
+	basis, err := normalizePriceBasis(in.PriceBasis)
+	if err != nil {
+		return fail(fmt.Errorf("%w: %w", ErrInvalidPurchaseInvoice, err))
+	}
+	in.PriceBasis = basis
+	headerPct := 10000
+	if in.DeductiblePctBP != nil {
+		headerPct = *in.DeductiblePctBP
+	}
+	if headerPct < 0 || headerPct > 10000 {
+		return fail(fmt.Errorf("%w: deductible share must be 0–100 %%", ErrInvalidPurchaseInvoice))
 	}
 
-	invDate, err := time.Parse("2006-01-02", in.Date)
-	if err != nil {
-		return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, ledger.ErrInvalidDate
+	if _, parseErr := time.Parse("2006-01-02", in.Date); parseErr != nil {
+		return fail(ledger.ErrInvalidDate)
 	}
 	if _, dueErr := time.Parse("2006-01-02", in.DueDate); dueErr != nil {
-		return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, fmt.Errorf("%w: invalid due date", ErrInvalidPurchaseInvoice)
+		return fail(fmt.Errorf("%w: invalid due date", ErrInvalidPurchaseInvoice))
 	}
 
 	if in.ContactID != nil && *in.ContactID > 0 {
 		c, cErr := GetContact(ctx, tx, *in.ContactID)
 		if cErr != nil {
-			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, cErr
+			return fail(cErr)
 		}
 		if c.Type != "supplier" {
-			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, fmt.Errorf("%w: contact is not a supplier", ErrInvalidPurchaseInvoice)
+			return fail(fmt.Errorf("%w: contact is not a supplier", ErrInvalidPurchaseInvoice))
 		}
 		if in.SupplierName == "" {
 			in.SupplierName = c.Name
@@ -496,78 +578,102 @@ func preparePurchaseInvoice(ctx context.Context, tx *sql.Tx, in PurchaseInvoiceI
 		in.ContactID = nil
 	}
 	if in.SupplierName == "" {
-		return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, fmt.Errorf("%w: supplier name is required", ErrInvalidPurchaseInvoice)
+		return fail(fmt.Errorf("%w: supplier name is required", ErrInvalidPurchaseInvoice))
 	}
 	if len(in.Lines) == 0 {
-		return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, fmt.Errorf("%w: at least one line is required", ErrInvalidPurchaseInvoice)
+		return fail(fmt.Errorf("%w: at least one line is required", ErrInvalidPurchaseInvoice))
 	}
 
 	comp, err := LoadCompanyProfile(ctx, tx)
 	if err != nil {
-		return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, err
+		return fail(err)
 	}
+	if in.VATDate, err = resolveVATDate(comp.Calendar(), in.Date, in.VATDate); err != nil {
+		return fail(err)
+	}
+	taxDate, _ := time.Parse(time.DateOnly, in.VATDate)
+	liable := comp.Calendar().VATLiable(in.VATDate)
 
-	isReverseCharge := in.VATTreatment == "reverse_charge" || in.VATTreatment == "eu_b2b"
 	var lines []PurchaseLine
-	var netSum, vatSum, grossSum int64
+	var codes []tax.VATCode
+	var netSum, vatSum, grossSum, supplierVAT int64
 	for _, li := range in.Lines {
 		desc := strings.TrimSpace(li.Description)
 		if desc == "" || li.AccountID <= 0 || li.QtyMilli <= 0 || li.UnitPriceCents < 0 {
-			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, fmt.Errorf("%w: invalid purchase line", ErrInvalidPurchaseInvoice)
+			return fail(fmt.Errorf("%w: invalid purchase line", ErrInvalidPurchaseInvoice))
 		}
-		if _, accErr := ledger.GetAccountByID(ctx, tx, li.AccountID); accErr != nil {
-			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, accErr
+		acc, accErr := ledger.GetAccountByID(ctx, tx, li.AccountID)
+		if accErr != nil {
+			return fail(accErr)
 		}
-
-		var bp int
-		var net, vat, gross int64
-		switch {
-		case !comp.Calendar().VATLiable(in.Date) || in.VATTreatment == "exempt":
-			bp = 0
-			net, vat, gross, err = CalcLine(li.QtyMilli, li.UnitPriceCents, 0)
-		case isReverseCharge:
-			bp = li.VATRateBP
-			if bp <= 0 {
-				bp = tax.CurrentRates(invDate).VATStandardBP
-			} else if !tax.IsValidVATRateBP(bp, invDate) {
-				return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, fmt.Errorf("%w: invalid VAT rate", ErrInvalidPurchaseInvoice)
-			}
-			net, vat, _, err = CalcLine(li.QtyMilli, li.UnitPriceCents, bp)
-			// Supplier bills €0 VAT; payable (gross) equals net while self-assessed VAT is booked on 1918/2960.
-			gross = net
-		default:
-			bp = li.VATRateBP
-			if !tax.IsValidVATRateBP(bp, invDate) {
-				return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, fmt.Errorf("%w: invalid VAT rate", ErrInvalidPurchaseInvoice)
-			}
-			net, vat, gross, err = CalcLine(li.QtyMilli, li.UnitPriceCents, bp)
+		if roleErr := ledger.CheckCostAccount(acc); roleErr != nil {
+			return fail(roleErr)
 		}
-		if err != nil {
-			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, err
+		pct := headerPct
+		if li.DeductiblePctBP != nil {
+			pct = *li.DeductiblePctBP
+		}
+		if pct < 0 || pct > 10000 {
+			return fail(fmt.Errorf("%w: deductible share must be 0–100 %%", ErrInvalidPurchaseInvoice))
 		}
 
-		lines = append(lines, PurchaseLine{
-			Description:    desc,
-			AccountID:      li.AccountID,
-			QtyMilli:       li.QtyMilli,
-			UnitPriceCents: li.UnitPriceCents,
-			VATRateBP:      bp,
-			NetCents:       net,
-			VATCents:       vat,
-			GrossCents:     gross,
-		})
-		if netSum, err = addCents(netSum, net); err != nil {
-			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, err
+		resolved, resErr := tax.ResolveLine(true, in.VATTreatment, li.VATCode, li.VATRateBP, taxDate)
+		if resErr != nil {
+			return fail(resErr)
 		}
-		if vatSum, err = addCents(vatSum, vat); err != nil {
-			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, err
+		grounds, groundsErr := tax.ResolveExemptGrounds(resolved.Code, true, li.ExemptGrounds, in.ExemptGrounds)
+		if groundsErr != nil {
+			return fail(groundsErr)
 		}
-		if grossSum, err = addCents(grossSum, gross); err != nil {
-			return PurchaseInvoiceInput{}, nil, 0, 0, 0, CompanyProfile{}, err
+		line := PurchaseLine{
+			Description: desc, AccountID: li.AccountID, QtyMilli: li.QtyMilli, UnitPriceCents: li.UnitPriceCents,
+			VATRateBP: resolved.RateBP, VATCode: resolved.Code, ExemptGrounds: grounds,
+		}
+		var calcErr error
+		if resolved.Code.IsReverseCharge() {
+			if !liable {
+				return fail(fmt.Errorf("%w: reverse charge outside VAT liability on %s requires accountant review", ErrInvalidVATDate, in.VATDate))
+			}
+			// Supplier bills no Finnish VAT: payable equals net; VAT is self-assessed on 2960/1918.
+			line.NetCents, line.VATCents, _, calcErr = CalcLine(li.QtyMilli, li.UnitPriceCents, resolved.RateBP)
+			line.GrossCents = line.NetCents
+		} else {
+			line.NetCents, line.VATCents, line.GrossCents, calcErr = calcLineBasis(in.PriceBasis, li.QtyMilli, li.UnitPriceCents, resolved.RateBP)
+			supplierVAT += line.VATCents
+			if !resolved.Code.IsDomesticRated() {
+				pct = 0
+			} else if !liable {
+				// Supplier VAT is a cost for a buyer outside VAT liability; it is never dropped.
+				line.VATCode = tax.CodeNotVATLiable
+				pct = 0
+			}
+		}
+		if calcErr != nil {
+			return fail(calcErr)
+		}
+		if line.VATCents > math.MaxInt64/10000 {
+			return fail(ErrAmountOverflow)
+		}
+		line.DeductiblePctBP = pct
+		line.DeductibleVATCents = halfUpDiv(line.VATCents*int64(pct), 10000)
+		line.NonrecoverableVATCents = line.VATCents - line.DeductibleVATCents
+		lines = append(lines, line)
+		codes = append(codes, line.VATCode)
+		if netSum, err = addCents(netSum, line.NetCents); err != nil {
+			return fail(err)
+		}
+		if vatSum, err = addCents(vatSum, line.VATCents); err != nil {
+			return fail(err)
+		}
+		if grossSum, err = addCents(grossSum, line.GrossCents); err != nil {
+			return fail(err)
 		}
 	}
-
-	return in, lines, netSum, vatSum, grossSum, comp, nil
+	if err := checkExpectedTotals(in.ExpectedGrossCents, in.ExpectedVATCents, grossSum, supplierVAT); err != nil {
+		return fail(err)
+	}
+	in.coarseTreatment = tax.CoarsePurchaseTreatment(codes)
+	return in, lines, netSum, vatSum, grossSum, nil
 }
 
 func nullInt64Ptr(n sql.NullInt64) *int64 {

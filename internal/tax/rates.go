@@ -1,14 +1,20 @@
 // Package tax centralizes Finnish tax rates, thresholds, statutory holidays, and filing deadline math.
 package tax
 
-import "time"
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
 
 const (
-	// VATStandardBP is the 2026 Finnish standard VAT rate (25.5% = 2550 basis points).
+	// VATStandardBP is the Finnish standard VAT rate from 2024-09-01 (25.5% = 2550 basis points).
 	VATStandardBP = 2550
-	// VATReducedFoodBP is the 2026 Finnish reduced VAT rate for food/books/etc. (13.5% = 1350 bp).
+	// VATReducedFoodBP is the Finnish middle VAT rate from 2026-01-01 (13.5% = 1350 bp).
 	VATReducedFoodBP = 1350
-	// VATReducedMediaBP is the 2026 Finnish reduced VAT rate for newspapers/periodicals (10% = 1000 bp).
+	// VATReducedMediaBP is the Finnish lowest reduced VAT rate (10% = 1000 bp).
 	VATReducedMediaBP = 1000
 	// VATZeroBP is the 0% VAT rate (EU B2B reverse charge, exports, exempt).
 	VATZeroBP = 0
@@ -31,10 +37,14 @@ const (
 	MicroMaxEmployees      int   = 10
 )
 
-// VATRateOption represents a selectable VAT rate in the UI.
+// VATRateOption represents a selectable VAT rate in the UI. ValidFrom is inclusive and
+// ValidTo exclusive; empty bounds are open within the supported history.
 type VATRateOption struct {
-	BasisPoints int    `json:"basis_points"`
-	LabelPct    string `json:"label_pct"`
+	BasisPoints int        `json:"basis_points"`
+	LabelPct    string     `json:"label_pct"`
+	Family      RateFamily `json:"family"`
+	ValidFrom   string     `json:"valid_from,omitempty"`
+	ValidTo     string     `json:"valid_to,omitempty"`
 }
 
 // RateTable holds the authoritative Finnish tax rates and statutory thresholds as of a date.
@@ -58,24 +68,142 @@ type RateTable struct {
 	Rates                     []VATRateOption `json:"rates"`
 }
 
+// RateFamily groups VAT rates that replace each other over time.
+type RateFamily string
+
+const (
+	RateStandard RateFamily = "standard"
+	RateMiddle   RateFamily = "middle"
+	RateReduced  RateFamily = "reduced"
+	RateZero     RateFamily = "zero"
+)
+
+// VATHistoryStart is the first tax date covered by the reviewed rate history
+// (the 24 / 14 / 10 % rates took effect on 1 January 2013). Earlier tax points
+// must be handled outside the application rather than priced at a later rate.
+const VATHistoryStart = "2013-01-01"
+
+var (
+	// ErrUnsupportedVATRate indicates a basis-point value that is not a Finnish VAT rate on the tax date.
+	ErrUnsupportedVATRate = errors.New("unsupported VAT rate for the tax date")
+	// ErrTaxDateOutOfRange indicates a tax date before the reviewed rate history.
+	ErrTaxDateOutOfRange = errors.New("tax date is before the supported VAT rate history (2013-01-01)")
+)
+
+type rateVersion struct {
+	family   RateFamily
+	bp       int
+	from, to string // inclusive from, exclusive to; empty = open
+}
+
+// vatRateHistory is the versioned Finnish VAT rate table. Sources: Vero rate
+// change guidance for 1 Sep 2024 (24 % -> 25.5 %) and 1 Jan 2026 (14 % -> 13.5 %).
+// Which goods or services belong to a family is a separate, user-reviewed decision.
+var vatRateHistory = []rateVersion{
+	{RateStandard, 2400, VATHistoryStart, "2024-09-01"},
+	{RateStandard, 2550, "2024-09-01", ""},
+	{RateMiddle, 1400, VATHistoryStart, "2026-01-01"},
+	{RateMiddle, 1350, "2026-01-01", ""},
+	{RateReduced, 1000, VATHistoryStart, ""},
+	{RateZero, 0, VATHistoryStart, ""},
+}
+
+func (v rateVersion) covers(date string) bool {
+	return date >= v.from && (v.to == "" || date < v.to)
+}
+
+func dateKey(t time.Time) string {
+	if t.IsZero() {
+		return "2026-01-01"
+	}
+	return t.Format(time.DateOnly)
+}
+
+// VATRateFor resolves the basis points of a rate family on the tax date.
+func VATRateFor(family RateFamily, taxDate time.Time) (int, error) {
+	date := dateKey(taxDate)
+	if date < VATHistoryStart {
+		return 0, ErrTaxDateOutOfRange
+	}
+	for _, v := range vatRateHistory {
+		if v.family == family && v.covers(date) {
+			return v.bp, nil
+		}
+	}
+	return 0, fmt.Errorf("%w: family %q", ErrUnsupportedVATRate, family)
+}
+
+// FamilyForBP returns the family of bp on the tax date. Unknown or out-of-date
+// values are errors; they never fall back to the zero rate.
+func FamilyForBP(bp int, taxDate time.Time) (RateFamily, error) {
+	date := dateKey(taxDate)
+	if date < VATHistoryStart {
+		return "", ErrTaxDateOutOfRange
+	}
+	for _, v := range vatRateHistory {
+		if v.bp == bp && v.covers(date) {
+			return v.family, nil
+		}
+	}
+	return "", fmt.Errorf("%w: %s on %s", ErrUnsupportedVATRate, FormatRatePct(bp), date)
+}
+
+// KnownVATRate reports whether bp appears anywhere in the supported history.
+func KnownVATRate(bp int) bool {
+	for _, v := range vatRateHistory {
+		if v.bp == bp {
+			return true
+		}
+	}
+	return false
+}
+
+// RatesOn returns the selectable rates on the tax date, highest first.
+func RatesOn(taxDate time.Time) []VATRateOption {
+	date := dateKey(taxDate)
+	var out []VATRateOption
+	for _, v := range vatRateHistory {
+		if v.covers(date) {
+			out = append(out, v.option())
+		}
+	}
+	sortRates(out)
+	return out
+}
+
+// AllVATRates returns every rate version so forms can switch options when the tax date changes.
+func AllVATRates() []VATRateOption {
+	out := make([]VATRateOption, 0, len(vatRateHistory))
+	for _, v := range vatRateHistory {
+		out = append(out, v.option())
+	}
+	sortRates(out)
+	return out
+}
+
+func (v rateVersion) option() VATRateOption {
+	return VATRateOption{BasisPoints: v.bp, LabelPct: FormatRatePct(v.bp), Family: v.family, ValidFrom: v.from, ValidTo: v.to}
+}
+
+func sortRates(r []VATRateOption) {
+	sort.SliceStable(r, func(i, j int) bool { return r[i].BasisPoints > r[j].BasisPoints })
+}
+
 // CurrentRates returns the Finnish tax rate table effective for asOf.
-// Note: Effective 2026-01-01, the former 14% reduced rate was lowered to 13.5%
-// and newspaper/periodical subscriptions were lowered to 10%.
+// A zero asOf means the current (2026) table.
 func CurrentRates(asOf time.Time) RateTable {
-	reducedFood := VATReducedFoodBP
-	if !asOf.IsZero() && asOf.Year() < 2026 {
-		reducedFood = 1400
+	if !asOf.IsZero() && dateKey(asOf) < VATHistoryStart {
+		asOf = time.Date(2013, 1, 1, 0, 0, 0, 0, time.UTC)
 	}
-	asOfStr := "2026-01-01"
-	if !asOf.IsZero() {
-		asOfStr = asOf.Format("2006-01-02")
-	}
+	standard, _ := VATRateFor(RateStandard, asOf)
+	middle, _ := VATRateFor(RateMiddle, asOf)
+	reduced, _ := VATRateFor(RateReduced, asOf)
 
 	return RateTable{
-		AsOf:                      asOfStr,
-		VATStandardBP:             VATStandardBP,
-		VATReducedFoodBP:          reducedFood,
-		VATReducedMediaBP:         VATReducedMediaBP,
+		AsOf:                      dateKey(asOf),
+		VATStandardBP:             standard,
+		VATReducedFoodBP:          middle,
+		VATReducedMediaBP:         reduced,
 		VATZeroBP:                 VATZeroBP,
 		CorpTaxRateBP:             CorpTaxRateBP,
 		VATRegistrationTurnover:   VATRegistrationTurnoverCents,
@@ -88,29 +216,20 @@ func CurrentRates(asOf time.Time) RateTable {
 		MicroBalanceSheetLimit:    MicroBalanceSheetCents,
 		MicroTurnoverLimit:        MicroTurnoverCents,
 		MicroMaxEmployees:         MicroMaxEmployees,
-		Rates: []VATRateOption{
-			{BasisPoints: VATStandardBP, LabelPct: "25.5 %"},
-			{BasisPoints: reducedFood, LabelPct: formatRatePct(reducedFood)},
-			{BasisPoints: VATReducedMediaBP, LabelPct: "10 %"},
-			{BasisPoints: VATZeroBP, LabelPct: "0 %"},
-		},
+		Rates:                     RatesOn(asOf),
 	}
 }
 
 // IsValidVATRateBP reports whether bp is one of the supported Finnish VAT rates as of the given date.
 func IsValidVATRateBP(bp int, asOf time.Time) bool {
-	rt := CurrentRates(asOf)
-	for _, r := range rt.Rates {
-		if r.BasisPoints == bp {
-			return true
-		}
-	}
-	return false
+	_, err := FamilyForBP(bp, asOf)
+	return err == nil
 }
 
-func formatRatePct(bp int) string {
-	if bp == 1400 {
-		return "14 %"
+// FormatRatePct renders basis points as a percentage label, e.g. 2550 -> "25.5 %".
+func FormatRatePct(bp int) string {
+	if bp%100 == 0 {
+		return fmt.Sprintf("%d %%", bp/100)
 	}
-	return "13.5 %"
+	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%d.%02d", bp/100, bp%100), "0"), ".") + " %"
 }

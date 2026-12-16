@@ -4,7 +4,7 @@ Suomalainen myyntilasku on sekä maksupyyntö että virallinen kirjanpitotosite.
 
 ## Pakolliset laskumerkinnät
 
-1. **Laskun antamispäivä** sekä **toimituspäivä**, jos se poikkeaa laskun päiväyksestä.
+1. **Laskun antamispäivä** sekä **toimituspäivä**, jos se poikkeaa laskun päiväyksestä. Anna toimituspäivä kenttään **Veron suoritusperuste**; se ratkaisee verokauden ja -kannan.
 2. **Juokseva, yksilöllinen laskunumero** ilman aukkoja.
 3. **Myyjän tiedot**: Yhtiön nimi, osoite, **Y-tunnus** sekä **ALV-tunnus (`FI12345678`)**, jos yhtiö on ALV-rekisterissä.
 4. **Ostajan tiedot**: Asiakkaan nimi, osoite sekä ostajan **EU-ALV-tunnus**, kun myydään verottomia EU-palveluita käännetyllä verovelvollisuudella.
@@ -14,6 +14,7 @@ Suomalainen myyntilasku on sekä maksupyyntö että virallinen kirjanpitotosite.
 8. **Verottomuuden peruste 0 %-laskuilla**:
    - **EU B2B -palvelumyynti**: *Käännetty verovelvollisuus / Reverse charge (ALV 44 §, Dir 2006/112/EC Art. 196)*.
    - **Ei ALV-rekisterissä**: *Myyjä ei ole ALV-rekisterissä / Supplier is not VAT-registered (ALV 3 §)*.
+   - **EU-tavaramyynti, vienti ja verottomat myynnit** saavat oman merkintänsä; verottomalla rivillä on oltava verottomuuden peruste. Ohjelma tulostaa merkinnän jokaiselle käytetylle ALV-koodille.
 
 ## Miksi numeroinnissa ei saa olla aukkoja
 

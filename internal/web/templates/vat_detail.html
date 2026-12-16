@@ -30,6 +30,18 @@
   <div class="alert alert-warn">{{T .Lang "vat.nil_notice"}}</div>
   {{end}}
 
+  {{if .Summary.HasUnclassifiedVAT}}
+  <section class="alert alert-error stack-sm">
+    <strong>{{T .Lang "vat.unclassified_title"}}</strong>
+    <p>{{T .Lang "vat.unclassified_notice"}}</p>
+    <ul class="item-list">
+      {{range .Summary.UnclassifiedVATPostings}}
+      <li><a href="/journal/{{.EntryID}}">#{{.EntryNumber}} {{.Date}} {{.Description}}</a> — {{.AccountCode}} {{if gt .DebitCents 0}}{{FormatEUR .DebitCents $.Lang}} {{T $.Lang "common.debit"}}{{else}}{{FormatEUR .CreditCents $.Lang}} {{T $.Lang "common.credit"}}{{end}}</li>
+      {{end}}
+    </ul>
+  </section>
+  {{end}}
+
   {{if .Summary.HasLedgerVariance}}
   <div class="alert alert-error">{{T .Lang "vat.ledger_variance" (FormatEUR .Summary.LedgerVarianceCents .Lang)}}</div>
   {{else}}
@@ -49,10 +61,22 @@
             <td>{{T .Lang "vat.box_sales_255" (FormatEUR .Summary.SalesNet2550Cents .Lang)}}</td>
             <td class="num"><strong>{{FormatEUR .Summary.SalesVAT2550Cents .Lang}}</strong></td>
           </tr>
+          {{if or .Summary.SalesNet2400Cents .Summary.SalesVAT2400Cents}}
+          <tr>
+            <td>{{T .Lang "vat.box_sales_240" (FormatEUR .Summary.SalesNet2400Cents .Lang)}}</td>
+            <td class="num"><strong>{{FormatEUR .Summary.SalesVAT2400Cents .Lang}}</strong></td>
+          </tr>
+          {{end}}
           <tr>
             <td>{{T .Lang "vat.box_sales_135" (FormatEUR .Summary.SalesNet1350Cents .Lang)}}</td>
             <td class="num"><strong>{{FormatEUR .Summary.SalesVAT1350Cents .Lang}}</strong></td>
           </tr>
+          {{if or .Summary.SalesNet1400Cents .Summary.SalesVAT1400Cents}}
+          <tr>
+            <td>{{T .Lang "vat.box_sales_140" (FormatEUR .Summary.SalesNet1400Cents .Lang)}}</td>
+            <td class="num"><strong>{{FormatEUR .Summary.SalesVAT1400Cents .Lang}}</strong></td>
+          </tr>
+          {{end}}
           <tr>
             <td>{{T .Lang "vat.box_sales_100" (FormatEUR .Summary.SalesNet1000Cents .Lang)}}</td>
             <td class="num"><strong>{{FormatEUR .Summary.SalesVAT1000Cents .Lang}}</strong></td>
@@ -61,14 +85,66 @@
             <td>{{T .Lang "vat.box_sales_eu_b2b"}}</td>
             <td class="num"><strong>{{FormatEUR .Summary.SalesNetEUB2BCents .Lang}}</strong></td>
           </tr>
+          {{if or .Summary.SalesNetEUGoodsCents .Summary.SalesNetEUServicesCents}}
+          <tr>
+            <td>&nbsp;&nbsp;{{T .Lang "vat.box_sales_eu_goods"}}</td>
+            <td class="num">{{FormatEUR .Summary.SalesNetEUGoodsCents .Lang}}</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;{{T .Lang "vat.box_sales_eu_services"}}</td>
+            <td class="num">{{FormatEUR .Summary.SalesNetEUServicesCents .Lang}}</td>
+          </tr>
+          {{end}}
           <tr>
             <td>{{T .Lang "vat.box_sales_exempt"}}</td>
             <td class="num"><strong>{{FormatEUR .Summary.SalesNetZeroCents .Lang}}</strong></td>
           </tr>
+          {{if or .Summary.SalesNetZeroRatedCents .Summary.SalesNetExemptCents}}
+          <tr>
+            <td>&nbsp;&nbsp;{{T .Lang "vattreat.sales.zero_rated_export"}}</td>
+            <td class="num">{{FormatEUR .Summary.SalesNetZeroRatedCents .Lang}}</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;{{T .Lang "vatcode.exempt"}}</td>
+            <td class="num">{{FormatEUR .Summary.SalesNetExemptCents .Lang}}</td>
+          </tr>
+          {{end}}
+          {{if .Summary.SalesNetNonEUServicesCents}}
+          <tr>
+            <td>{{T .Lang "vat.box_sales_non_eu_services"}}</td>
+            <td class="num"><strong>{{FormatEUR .Summary.SalesNetNonEUServicesCents .Lang}}</strong></td>
+          </tr>
+          {{end}}
+          {{if .Summary.SalesNetOutOfScopeCents}}
+          <tr>
+            <td>{{T .Lang "vat.box_sales_out_of_scope"}}</td>
+            <td class="num">{{FormatEUR .Summary.SalesNetOutOfScopeCents .Lang}}</td>
+          </tr>
+          {{end}}
+          {{if .Summary.PurchasesOutOfScopeNetCents}}
+          <tr>
+            <td>{{T .Lang "vat.box_purchases_out_of_scope"}}</td>
+            <td class="num">{{FormatEUR .Summary.PurchasesOutOfScopeNetCents .Lang}}</td>
+          </tr>
+          {{end}}
           <tr>
             <td>{{T .Lang "vat.box_rc_purchases"}}</td>
             <td class="num"><strong>{{FormatEUR .Summary.PurchasesReverseChargeNetCents .Lang}}</strong></td>
           </tr>
+          {{if or .Summary.PurchasesEUGoodsNetCents .Summary.PurchasesEUServicesNetCents .Summary.PurchasesNonEUServicesNetCents}}
+          <tr>
+            <td>&nbsp;&nbsp;{{T .Lang "vat.box_rc_eu_goods" (FormatEUR .Summary.PurchasesEUGoodsNetCents .Lang)}}</td>
+            <td class="num">{{FormatEUR .Summary.PurchasesEUGoodsVATCents .Lang}}</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;{{T .Lang "vat.box_rc_eu_services" (FormatEUR .Summary.PurchasesEUServicesNetCents .Lang)}}</td>
+            <td class="num">{{FormatEUR .Summary.PurchasesEUServicesVATCents .Lang}}</td>
+          </tr>
+          <tr>
+            <td>&nbsp;&nbsp;{{T .Lang "vat.box_rc_non_eu_services" (FormatEUR .Summary.PurchasesNonEUServicesNetCents .Lang)}}</td>
+            <td class="num">{{FormatEUR .Summary.PurchasesNonEUServicesVATCents .Lang}}</td>
+          </tr>
+          {{end}}
           <tr>
             <td>{{T .Lang "vat.box_rc_vat"}}</td>
             <td class="num"><strong>{{FormatEUR .Summary.PurchasesReverseChargeVATCents .Lang}}</strong></td>
@@ -77,6 +153,18 @@
             <td>{{T .Lang "vat.box_deductible_vat"}}</td>
             <td class="num"><strong>{{FormatEUR .Summary.TotalInputVATCents .Lang}}</strong></td>
           </tr>
+          {{if .Summary.PurchasesNonDeductibleVATCents}}
+          <tr>
+            <td>{{T .Lang "vat.box_nondeductible"}}</td>
+            <td class="num">{{FormatEUR .Summary.PurchasesNonDeductibleVATCents .Lang}}</td>
+          </tr>
+          {{end}}
+          {{if or .Summary.ManualOutputVATCents .Summary.ManualInputVATCents}}
+          <tr>
+            <td>{{T .Lang "vat.box_manual"}}</td>
+            <td class="num">{{FormatEUR .Summary.ManualOutputVATCents .Lang}} / {{FormatEUR .Summary.ManualInputVATCents .Lang}}</td>
+          </tr>
+          {{end}}
           <tr>
             <td><strong>{{T .Lang "vat.box_net_payable"}}</strong></td>
             <td class="num"><strong>{{FormatEUR .Summary.NetPayableCents .Lang}}</strong></td>

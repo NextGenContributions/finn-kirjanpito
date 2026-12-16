@@ -1,0 +1,83 @@
+{{define "vat_fields"}}
+<div class="field">
+  <label for="{{.Prefix}}-vat-date">{{T .Lang "vatform.vat_date"}}</label>
+  <input id="{{.Prefix}}-vat-date" type="date" name="vat_date" value="{{.VATDate}}" data-vat-date>
+  <span class="field-hint">{{T .Lang "vatform.vat_date_hint"}}</span>
+</div>
+<div class="field">
+  <label for="{{.Prefix}}-basis">{{T .Lang "vatform.price_basis"}}</label>
+  <select id="{{.Prefix}}-basis" name="price_basis" data-price-basis>
+    <option value="net"{{if ne .PriceBasis "gross"}} selected{{end}}>{{T .Lang "vatform.price_net"}}</option>
+    <option value="gross"{{if eq .PriceBasis "gross"}} selected{{end}}>{{T .Lang "vatform.price_gross"}}</option>
+  </select>
+  <span class="field-hint">{{T .Lang "vatform.price_basis_hint"}}</span>
+</div>
+<div class="field field-full">
+  <label for="{{.Prefix}}-treat">
+    {{T .Lang "vatform.treatment"}}
+    <a class="help-q" href="/help/reverse-charge" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+  </label>
+  <select id="{{.Prefix}}-treat" name="vat_treatment" data-vat-treatment>
+    {{$sel := .VATTreatment}}{{$lang := .Lang}}{{$dir := .Direction}}
+    {{range .VAT.Treatments}}
+    <option value="{{.}}"{{if eq $sel .}} selected{{end}}>{{T $lang (printf "vattreat.%s.%s" $dir .)}}</option>
+    {{end}}
+    <optgroup label="{{T .Lang "vattreat.unsupported_group"}}">
+      {{range .VAT.Unsupported}}
+      <option value="{{.}}"{{if eq $sel .}} selected{{end}}>{{T $lang (printf "vattreat.%s" .)}}</option>
+      {{end}}
+    </optgroup>
+  </select>
+  <span class="field-hint">{{T .Lang (printf "vatform.treatment_hint_%s" .Direction)}}</span>
+</div>
+<div class="field field-full">
+  <label for="{{.Prefix}}-grounds">{{T .Lang "vatform.exempt_grounds"}}</label>
+  <select id="{{.Prefix}}-grounds" name="exempt_grounds">
+    <option value="">{{T .Lang "common.none"}}</option>
+    {{$g := .ExemptGrounds}}{{$lang := .Lang}}
+    {{range .VAT.ExemptGrounds}}
+    <option value="{{.}}"{{if eq $g .}} selected{{end}}>{{T $lang (printf "exempt.%s" .)}}</option>
+    {{end}}
+  </select>
+  <span class="field-hint">{{T .Lang "vatform.exempt_grounds_hint"}}</span>
+</div>
+{{if eq .Direction "purchases"}}
+<div class="field">
+  <label for="{{.Prefix}}-deductible">{{T .Lang "vatform.deductible_pct"}}</label>
+  <input id="{{.Prefix}}-deductible" type="text" inputmode="decimal" name="deductible_pct" value="{{.DeductiblePct}}" data-deductible-pct>
+  <span class="field-hint">{{T .Lang "vatform.deductible_pct_hint"}}</span>
+</div>
+{{end}}
+<div class="field">
+  <label for="{{.Prefix}}-rtotal">{{T .Lang "vatform.receipt_total"}}</label>
+  <input id="{{.Prefix}}-rtotal" type="text" inputmode="decimal" name="receipt_total" value="{{.ReceiptTotal}}">
+  <span class="field-hint">{{T .Lang "vatform.receipt_check_hint"}}</span>
+</div>
+<div class="field">
+  <label for="{{.Prefix}}-rvat">{{T .Lang "vatform.receipt_vat"}}</label>
+  <input id="{{.Prefix}}-rvat" type="text" inputmode="decimal" name="receipt_vat" value="{{.ReceiptVAT}}">
+</div>
+{{end}}
+
+{{define "rate_options"}}
+{{$sel := .Selected}}{{$lang := .Lang}}{{$date := .TaxDate}}
+{{range .Rates}}
+<option value="{{.BasisPoints}}" data-family="{{.Family}}" data-from="{{.ValidFrom}}" data-to="{{.ValidTo}}"{{if eq $sel .BasisPoints}} selected{{end}}{{if not (RateValidOn . $date)}} hidden{{end}}>{{FormatVATRate .BasisPoints $lang}}</option>
+{{end}}
+{{end}}
+
+{{define "line_vat_fields"}}
+{{$sel := .Selected}}{{$lang := .Lang}}
+<select name="line_vat_code" data-line-code aria-label="{{T .Lang "vatform.line_code"}}">
+<option value="">{{T .Lang "vatcode.inherit"}}</option>
+{{range .Codes}}
+<option value="{{.}}"{{if eq $sel .}} selected{{end}}>{{T $lang (printf "vatcode.%s" .)}}</option>
+{{end}}
+</select>
+<select name="line_exempt_grounds" data-line-grounds aria-label="{{T .Lang "vatform.exempt_grounds"}}">
+  <option value="">{{T .Lang "vatcode.inherit"}}</option>
+  {{range .ExemptGrounds}}
+  <option value="{{.}}"{{if eq $.Grounds .}} selected{{end}}>{{T $lang (printf "exempt.%s" .)}}</option>
+  {{end}}
+</select>
+{{end}}

@@ -11,6 +11,7 @@
   <section class="card">
     <p class="why-box">{{T .Lang "journal.why"}}</p>
     <p class="alert alert-warn">{{T .Lang "journal.voucher_warn"}}</p>
+    <p class="field-hint">{{T .Lang "journal.vat_class_hint"}}</p>
 
     <form method="post" action="/journal" enctype="multipart/form-data" class="stack-md"
           data-journal-form data-ok-label="{{T .Lang "journal.balance_ok"}}" data-bad-label="{{T .Lang "journal.balance_bad"}}">
@@ -39,6 +40,9 @@
               <th>{{T .Lang "common.debit"}}</th>
               <th>{{T .Lang "common.credit"}}</th>
               <th>{{T .Lang "common.description"}}</th>
+              <th>{{T .Lang "journal.vat_class"}}</th>
+              <th>{{T .Lang "common.vat_rate"}}</th>
+              <th>{{T .Lang "journal.vat_base"}}</th>
               <th>{{T .Lang "common.actions"}}</th>
             </tr>
           </thead>
@@ -49,13 +53,24 @@
                 <select name="line_account_id">
                   {{$accID := .AccountID}}
                   {{range $.Accounts}}
-                  <option value="{{.ID}}"{{if eq $accID .ID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>
+                  <option value="{{.ID}}"{{if .IsVATAccount}} data-vat-account="1"{{end}}{{if eq $accID .ID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>
                   {{end}}
                 </select>
               </td>
               <td><input type="text" name="line_debit" value="{{.Debit}}" data-j-debit placeholder="0.00"></td>
               <td><input type="text" name="line_credit" value="{{.Credit}}" data-j-credit placeholder="0.00"></td>
               <td><input type="text" name="line_description" value="{{.Description}}"></td>
+              <td>
+                <select name="line_vat_class">
+                  <option value="">{{T $.Lang "vatclass.none"}}</option>
+                  {{$cls := .VATClass}}
+                  {{range $.VATClasses}}
+                  <option value="{{.}}"{{if eq $cls .}} selected{{end}}>{{T $.Lang (printf "vatclass.%s" .)}}</option>
+                  {{end}}
+                </select>
+              </td>
+              <td><select name="line_vat_rate_bp">{{template "rate_options" ($.RateSelect .VATRateBP)}}</select></td>
+              <td><input type="text" name="line_vat_base" value="{{.VATBase}}" inputmode="decimal" placeholder="0.00"></td>
               <td><button type="button" class="btn btn-ghost btn-sm" data-remove-jline>{{T $.Lang "common.remove"}}</button></td>
             </tr>
             {{end}}

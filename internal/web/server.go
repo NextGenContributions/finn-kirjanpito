@@ -155,6 +155,7 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("GET /journal/{id}", s.requireAuth(s.handleJournalDetail))
 	mux.HandleFunc("POST /journal/{id}/reverse", s.requireAuth(s.handleJournalReverse))
 	mux.HandleFunc("POST /journal/{id}/vouchers", s.requireAuth(s.handleJournalVoucher))
+	mux.HandleFunc("POST /journal/{id}/vat-classify", s.requireAuth(s.handleJournalVATClassify))
 
 	// VAT returns
 	mux.HandleFunc("GET /vat", s.requireAuth(s.handleVATList))

@@ -44,18 +44,7 @@
           <input id="s-due" type="date" name="due_date" value="{{.DueDate}}" required>
         </div>
 
-        <div class="field field-full">
-          <label for="s-treat">
-            {{T .Lang "sales.vat_treatment"}}
-            <a class="help-q" href="/help/reverse-charge" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
-          </label>
-          <select id="s-treat" name="vat_treatment" data-vat-treatment>
-            <option value="domestic"{{if eq .VATTreatment "domestic"}} selected{{end}}>{{T .Lang "sales.treat_domestic"}}</option>
-            <option value="eu_b2b"{{if eq .VATTreatment "eu_b2b"}} selected{{end}}>{{T .Lang "sales.treat_eu_b2b"}}</option>
-            <option value="exempt"{{if eq .VATTreatment "exempt"}} selected{{end}}>{{T .Lang "sales.treat_exempt"}}</option>
-          </select>
-          <span class="field-hint">{{T .Lang "sales.treat_why"}}</span>
-        </div>
+        {{template "vat_fields" (.VATFields "s")}}
       </div>
 
       <div class="table-wrap">
@@ -69,6 +58,7 @@
                 {{T .Lang "common.vat_rate"}}
                 <a class="help-q" href="/help/vat-basics" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
               </th>
+              <th>{{T .Lang "vatform.line_code"}}</th>
               <th class="num">{{T .Lang "common.net"}}</th>
               <th class="num">{{T .Lang "common.vat"}}</th>
               <th class="num">{{T .Lang "common.gross"}}</th>
@@ -82,13 +72,9 @@
               <td><input type="text" name="line_qty" value="{{.Qty}}" data-line-qty required></td>
               <td><input type="text" name="line_unit_price" value="{{.UnitPrice}}" data-line-price required></td>
               <td>
-                <select name="line_vat_rate_bp" data-line-rate>
-                  {{$lineRate := .VATRateBP}}
-                  {{range $.VATRates}}
-                  <option value="{{.BasisPoints}}"{{if eq $lineRate .BasisPoints}} selected{{end}}>{{FormatVATRate .BasisPoints $.Lang}}</option>
-                  {{end}}
-                </select>
+                <select name="line_vat_rate_bp" data-line-rate>{{template "rate_options" ($.RateSelect .VATRateBP)}}</select>
               </td>
+              <td>{{template "line_vat_fields" ($.LineCodeSelect .VATCode .ExemptGrounds)}}</td>
               <td class="num" data-line-net>0,00 €</td>
               <td class="num" data-line-vat>0,00 €</td>
               <td class="num" data-line-gross>0,00 €</td>

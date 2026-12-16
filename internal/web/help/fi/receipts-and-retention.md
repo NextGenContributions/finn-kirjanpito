@@ -14,6 +14,12 @@ Hyväksyttävä tosite sisältää:
 
 Pelkkä pankin tiliote ei yleensä riitä ostojen tositteeksi, koska siitä ei näe mitä on ostettu eikä arvonlisäveron osuutta. Liitä mukaan aina alkuperäinen PDF-lasku tai selkeä kuva paperikuitista.
 
+## Kuitin syöttäminen
+
+Valitse **Sisältäen ALV:n**, kun kopioit summat kuitista: ohjelma erottaa verottoman osan ja veron riveittäin sentin tarkkuudella ja tallentaa jaon. Anna kuitin loppusumma ja ALV, niin poikkeavat summat torjutaan. Anna pienempi vähennettävä osuus sekakäytössä tai vähennyskelvottomissa kuluissa; vähennyskelvoton vero lisätään kuluun eikä sitä jätetä pois.
+
+Jos myyjä veloitti Suomen ALV:n, valitse **Kotimaan osto** ja merkitse oikea verokanta myös ilman vähennysoikeutta. Valitse verottomalle ostolle 0 % ja verottomuuden peruste laskulla tai rivillä. Käytä vaihtoehtoa **Suomen ALV:n ulkopuolinen osto** vain, kun osto jää verotuksen ulkopuolelle, ei pelkän vähennyskelvottomuuden vuoksi.
+
 ## Paperikuitit voi digitoida
 
 Kirjanpitolain mukaan paperikuitit saa valokuvata tai skannata ja säilyttää sähköisesti (esimerkiksi PDF-, JPG- tai PNG-muodossa), kunhan digitaalinen kopio on täydellinen, luettava ja säilyy muuttumattomana koko lakisääteisen säilytysajan. Lämpöpaperikuitit haalistuvat nopeasti, joten ne kannattaa kuvata heti ostopäivänä.

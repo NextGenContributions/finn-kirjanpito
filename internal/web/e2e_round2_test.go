@@ -193,7 +193,7 @@ func TestRound2EndToEndFlow(t *testing.T) {
 	_ = mw.WriteField("invoice_ref", "AWS-123")
 	_ = mw.WriteField("date", "2026-04-20")
 	_ = mw.WriteField("due_date", "2026-05-04")
-	_ = mw.WriteField("vat_treatment", "reverse_charge")
+	_ = mw.WriteField("vat_treatment", "non_eu_services")
 	_ = mw.WriteField("line_description", "Cloud compute")
 	_ = mw.WriteField("line_account_id", strconv.FormatInt(acc6100.ID, 10))
 	_ = mw.WriteField("line_qty", "1")

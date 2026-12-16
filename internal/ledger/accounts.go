@@ -17,7 +17,34 @@ var (
 	ErrAccountNonZeroBalance = errors.New("account has non-zero balance and cannot be archived")
 	// ErrInvalidAccount indicates malformed account creation fields.
 	ErrInvalidAccount = errors.New("invalid account input")
+	// ErrAccountRole indicates an account that cannot be used in the requested posting role.
+	ErrAccountRole = errors.New("account cannot be used in this role")
 )
+
+// RequirePostingAccount loads an account used by an automatic posting role and
+// refuses archived accounts instead of posting to them silently.
+func RequirePostingAccount(ctx context.Context, q Querier, code string) (Account, error) {
+	a, err := GetAccountByCode(ctx, q, code)
+	if err != nil {
+		return Account{}, err
+	}
+	if a.Archived {
+		return Account{}, fmt.Errorf("%w: %s", ErrArchivedAccount, a.Code)
+	}
+	return a, nil
+}
+
+// CheckCostAccount validates the expense or asset account of a purchase line.
+// Control accounts (receivables, payables, VAT, bank, equity, system roles) are refused.
+func CheckCostAccount(a Account) error {
+	if a.Archived {
+		return fmt.Errorf("%w: %s", ErrArchivedAccount, a.Code)
+	}
+	if (a.Type != "expense" && a.Type != "asset") || a.IsSystem || a.IsVATAccount || a.IsBank {
+		return fmt.Errorf("%w: %s %s is not an expense or asset account for purchases", ErrAccountRole, a.Code, a.NameEN)
+	}
+	return nil
+}
 
 // Account represents a row in the chart of accounts.
 type Account struct {

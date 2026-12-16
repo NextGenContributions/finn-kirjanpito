@@ -8,6 +8,8 @@ import (
 	"math"
 	"strconv"
 	"strings"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
 // AllocateSalesInvoiceNumber allocates the next sequential, gap-free YYYY-NNNN number
@@ -49,7 +51,10 @@ var ErrAmountOverflow = errors.New("invoice amount exceeds supported range")
 // qtyMilli is quantity * 1000 (e.g. 1.500 = 1500), unitPriceCents is net unit price in cents,
 // and vatRateBP is VAT rate in basis points (e.g. 2550 = 25.5%).
 func CalcLine(qtyMilli, unitPriceCents int64, vatRateBP int) (netCents, vatCents, grossCents int64, err error) {
-	if qtyMilli < 0 || unitPriceCents < 0 || vatRateBP < 0 ||
+	if !tax.KnownVATRate(vatRateBP) {
+		return 0, 0, 0, tax.ErrUnsupportedVATRate
+	}
+	if qtyMilli < 0 || unitPriceCents < 0 ||
 		(qtyMilli != 0 && unitPriceCents > math.MaxInt64/qtyMilli) {
 		return 0, 0, 0, ErrAmountOverflow
 	}
@@ -63,6 +68,33 @@ func CalcLine(qtyMilli, unitPriceCents int64, vatRateBP int) (netCents, vatCents
 	}
 	grossCents = netCents + vatCents
 	return netCents, vatCents, grossCents, nil
+}
+
+// CalcLineGross splits a VAT-inclusive line deterministically: gross is rounded
+// half-up first, VAT = half-up(gross × bp / (10000 + bp)) and net = gross − VAT,
+// so net + VAT always equals the receipt amount.
+func CalcLineGross(qtyMilli, unitGrossCents int64, vatRateBP int) (netCents, vatCents, grossCents int64, err error) {
+	if !tax.KnownVATRate(vatRateBP) {
+		return 0, 0, 0, tax.ErrUnsupportedVATRate
+	}
+	if qtyMilli < 0 || unitGrossCents < 0 ||
+		(qtyMilli != 0 && unitGrossCents > math.MaxInt64/qtyMilli) {
+		return 0, 0, 0, ErrAmountOverflow
+	}
+	grossCents = halfUpDiv(qtyMilli*unitGrossCents, 1000)
+	if vatRateBP != 0 && grossCents > math.MaxInt64/int64(vatRateBP) {
+		return 0, 0, 0, ErrAmountOverflow
+	}
+	vatCents = halfUpDiv(grossCents*int64(vatRateBP), 10000+int64(vatRateBP))
+	return grossCents - vatCents, vatCents, grossCents, nil
+}
+
+// calcLineBasis prices a line from a net or VAT-inclusive unit price.
+func calcLineBasis(basis string, qtyMilli, unitCents int64, vatRateBP int) (int64, int64, int64, error) {
+	if basis == PriceBasisGross {
+		return CalcLineGross(qtyMilli, unitCents, vatRateBP)
+	}
+	return CalcLine(qtyMilli, unitCents, vatRateBP)
 }
 
 // halfUpDiv performs exact integer division rounded half-up (symmetric for negative numbers).

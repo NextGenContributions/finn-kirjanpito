@@ -45,7 +45,7 @@
               <strong>{{.SupplierName}}</strong>
               {{if .InvoiceRef}}<div class="field-hint">{{.InvoiceRef}}</div>{{end}}
             </td>
-            <td>{{.VATTreatment}}</td>
+            <td>{{if .Legacy}}{{.VATTreatment}}{{else}}{{T $.Lang (printf "vattreat.purchases.%s" .VATScenario)}}{{end}}</td>
             <td>
               {{if .MissingReceipt}}
               <span class="badge badge-warn">{{T $.Lang "purchases.missing_receipt"}}</span>

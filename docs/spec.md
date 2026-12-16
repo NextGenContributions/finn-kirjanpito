@@ -79,11 +79,18 @@ set, and an explicit reversal handler.
 `sales_invoices(id, number UNIQUE, contact_id, date, due_date, status draft|sent|paid|credited,
 notes, vat_treatment, total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id,
 created_at)` and `sales_invoice_lines(id, invoice_id, description, qty_milli, unit_price_cents,
-vat_rate_bp, net_cents, vat_cents, gross_cents)`.
+vat_rate_bp, net_cents, vat_cents, gross_cents)`. Migration 0013 adds `vat_date`, `vat_scenario`,
+`price_basis` and per-line `vat_code` / `exempt_grounds`; purchase lines add `deductible_pct_bp`,
+`deductible_vat_cents` and `nonrecoverable_vat_cents`. Posting writes signed `tax_events`
+(output / input / reverse_output / reverse_input) that the VAT return reads by tax date.
+Credits and reversals negate the original cents at the original rates on the adjustment
+date. No history is backfilled: invoices without events retain their original status-based
+calculation. Review and resave older drafts before issuing them. Rate history starts on
+2013-01-01; the user selects the applicable product family.
 Invoice number: `YYYY-NNNN`, allocated server-side at finalisation; gap-free; never reused.
 
 `purchase_invoices(id, supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment
-domestic|reverse_charge|eu_b2b|exempt, status unpaid|paid, total_net_cents, total_vat_cents,
+domestic|reverse_charge|eu_b2b|exempt (coarse; the typed scenario is in vat_scenario), status unpaid|paid, total_net_cents, total_vat_cents,
 total_gross_cents, journal_entry_id, created_at)` + lines + attachment.
 
 `payments(id, kind sales|purchase, invoice_id, date, amount_cents, bank_txn_id, journal_entry_id)`
@@ -121,17 +128,20 @@ approaching audit limits 100k/200k/3 staff, micro limits). Each item links to th
 
 ### 5.3 Sales invoice
 Create (contact or free-text name, date, due date, lines: description, qty, unit price, VAT
-rate select 25.5 % / 13.5 % / 10 % / 0 % EU reverse charge / 0 % exempt). Live totals. Save as
+rate select filtered by the tax point; per-line VAT code; net or VAT-inclusive prices). Live totals. Save as
 draft → "Finalise" assigns number, posts ledger entry (debit 1700 receivable, credit 4000
 revenue, credit 2960 VAT) and creates an audit log row. Printable invoice page (print CSS) with
 all legally required fields and the reverse-charge note when applicable. "Mark paid" → posts
 bank receipt entry (debit 1910, credit 1700) and creates a payment. "Credit" → reversal entry.
 
 ### 5.4 Purchase invoice / expense
-Create with supplier, date, due date, invoice reference, lines with VAT rate or "Foreign
-service (reverse charge)" toggle. Reverse charge posts: debit expense net, debit 1918 input
-VAT, credit 2800/2910 payable net, credit 2960 output VAT — the two VAT legs net to zero but
-must both appear in the VAT report. Upload receipt (PDF/JPG/PNG ≤ 10 MB, stored under
+Enter supplier, invoice dates, reference and optional tax point. Use net or gross prices.
+Domestic lines preserve supplier VAT even without a deduction. Exempt lines require
+`exempt_grounds`; out-of-scope lines are separate. EU goods, EU services and non-EU
+services use separate reverse-charge codes: credit 2800 net and 2960 assessed VAT,
+debit 1918 only for the deductible share and add the remainder to cost. Reverse charge
+outside VAT liability is refused for accountant review. The web form sets a common
+deductible percentage; tools also support per-line overrides. Upload receipt (PDF/JPG/PNG ≤ 10 MB, stored under
 DATA_DIR/files/<yyyy>/<sha256>.<ext>, served through an authenticated handler — never a public
 static path). Missing receipt → row flagged amber in lists and dashboard. "Mark paid" posts
 bank payment entry.
@@ -142,6 +152,9 @@ source, attachments, and a plain-language explanation ("Debit 1910 Bank, credit 
 this records..."). Manual entry form: date, description, ≥ 2 lines choosing account + debit or
 credit; client-side live balance; server refuses unbalanced; attaching a voucher optional but
 warned. "Reverse" button on any unlocked entry creates the mirror entry linked to it.
+Classify VAT-account lines on entry or in the journal detail (tool: `journal_vat_classify`).
+Unclassified lines are shown on the return and block marking it filed. Payment, refund or
+transfer lines marked `settlement` do not create tax events.
 
 ### 5.6 Bank import & reconciliation
 Upload CSV → preview → import → list unmatched rows. For each row suggest matches: invoices of

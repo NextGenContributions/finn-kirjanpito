@@ -28,26 +28,58 @@ type purchasesListView struct {
 }
 
 type purchaseLineForm struct {
-	Description string
-	AccountID   int64
-	Qty         string
-	UnitPrice   string
-	VATRateBP   int
+	Description   string
+	AccountID     int64
+	Qty           string
+	UnitPrice     string
+	VATRateBP     int
+	VATCode       string
+	ExemptGrounds string
 }
 
 type purchasesFormView struct {
 	baseView
 	Suppliers       []invoicing.Contact
 	ExpenseAccounts []ledger.AccountWithBalance
-	VATRates        []tax.VATRateOption
 	Calendar        tax.Calendar
 	ContactID       int64
 	SupplierName    string
 	InvoiceRef      string
 	Date            string
+	VATDate         string
 	DueDate         string
 	VATTreatment    string
+	PriceBasis      string
+	ExemptGrounds   string
+	DeductiblePct   string
+	ReceiptTotal    string
+	ReceiptVAT      string
 	Lines           []purchaseLineForm
+	VAT             vatChoices
+}
+
+func (v purchasesFormView) taxDate() string {
+	if v.VATDate != "" {
+		return v.VATDate
+	}
+	return v.Date
+}
+
+// VATFields returns the partial view for the purchase VAT fields.
+func (v purchasesFormView) VATFields(prefix string) vatFieldsView {
+	return vatFieldsView{Lang: v.Lang, Prefix: prefix, Direction: "purchases", VATTreatment: v.VATTreatment,
+		VATDate: v.VATDate, PriceBasis: v.PriceBasis, ExemptGrounds: v.ExemptGrounds, DeductiblePct: v.DeductiblePct,
+		ReceiptTotal: v.ReceiptTotal, ReceiptVAT: v.ReceiptVAT, VAT: v.VAT}
+}
+
+// RateSelect returns the rate options for one purchase line.
+func (v purchasesFormView) RateSelect(bp int) rateSelectView {
+	return rateSelectView{Lang: v.Lang, Selected: bp, TaxDate: v.taxDate(), Rates: v.VAT.AllRates}
+}
+
+// LineCodeSelect returns the line VAT code options for one purchase line.
+func (v purchasesFormView) LineCodeSelect(code, grounds string) lineCodeSelectView {
+	return lineCodeSelectView{Lang: v.Lang, Selected: code, Codes: v.VAT.LineCodes, Grounds: grounds, ExemptGrounds: v.VAT.ExemptGrounds}
 }
 
 type purchaseDetailView struct {
@@ -117,7 +149,7 @@ func (s *Server) handlePurchasesCreate(w http.ResponseWriter, r *http.Request) {
 	// Validate receipt file before creating invoice if one was provided.
 	receiptFile, receiptHeader, fileErr := r.FormFile("receipt")
 	hasReceipt := fileErr == nil && receiptHeader != nil && receiptHeader.Filename != ""
-	if fileErr != nil && !errors.Is(fileErr, http.ErrMissingFile) {
+	if fileErr != nil && !errors.Is(fileErr, http.ErrMissingFile) && !errors.Is(fileErr, http.ErrNotMultipart) {
 		view := s.buildPurchasesFormViewFromInput(r, in, lineForms, "err.upload")
 		s.render(w, r, http.StatusUnprocessableEntity, "purchases_form.html", view)
 		return
@@ -130,7 +162,9 @@ func (s *Server) handlePurchasesCreate(w http.ResponseWriter, r *http.Request) {
 	id, err := invoicing.CreatePurchaseInvoice(r.Context(), s.db, in, userID)
 	if err != nil {
 		errKey := "purchases.err_invalid"
-		if errors.Is(err, ledger.ErrPeriodLocked) {
+		if k := taxErrKey(err); k != "" {
+			errKey = k
+		} else if errors.Is(err, ledger.ErrPeriodLocked) {
 			errKey = "journal.err_locked"
 		}
 		view := s.buildPurchasesFormViewFromInput(r, in, lineForms, errKey)
@@ -254,7 +288,9 @@ func (s *Server) handlePurchasesReverse(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		errKey := "sales.err_transition"
-		if errors.Is(err, ledger.ErrPeriodLocked) {
+		if k := taxErrKey(err); k != "" {
+			errKey = k
+		} else if errors.Is(err, ledger.ErrPeriodLocked) {
 			errKey = "journal.err_locked"
 		}
 		s.renderPurchaseDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
@@ -310,23 +346,24 @@ func (s *Server) buildPurchasesFormView(r *http.Request) purchasesFormView {
 		defaultAccID = expAccounts[0].ID
 	}
 
+	// Purchases default to the standard rate even when the buyer is not VAT-liable:
+	// the supplier's VAT is then recorded as part of the cost, never dropped.
 	defaultRate := rates.VATStandardBP
-	if !comp.VATRegistered {
-		defaultRate = 0
-	}
 
 	return purchasesFormView{
 		baseView:        s.newBaseView(r, "purchases.new", "purchases"),
 		Suppliers:       suppliers,
 		ExpenseAccounts: expAccounts,
-		VATRates:        rates.Rates,
 		Calendar:        comp.Calendar(),
 		Date:            todayISO(),
 		DueDate:         defaultDueDateISO(),
-		VATTreatment:    "domestic",
+		VATTreatment:    tax.TreatmentDomestic,
+		PriceBasis:      invoicing.PriceBasisNet,
+		DeductiblePct:   "100",
 		Lines: []purchaseLineForm{
 			{AccountID: defaultAccID, Qty: "1", VATRateBP: defaultRate},
 		},
+		VAT: newVATChoices(true),
 	}
 }
 
@@ -338,8 +375,16 @@ func (s *Server) buildPurchasesFormViewFromInput(r *http.Request, in invoicing.P
 	v.SupplierName = in.SupplierName
 	v.InvoiceRef = in.InvoiceRef
 	v.Date = in.Date
+	v.VATDate = in.VATDate
 	v.DueDate = in.DueDate
 	v.VATTreatment = in.VATTreatment
+	v.ExemptGrounds = in.ExemptGrounds
+	if in.PriceBasis != "" {
+		v.PriceBasis = in.PriceBasis
+	}
+	v.DeductiblePct = strings.TrimSpace(r.FormValue("deductible_pct"))
+	v.ReceiptTotal = strings.TrimSpace(r.FormValue("receipt_total"))
+	v.ReceiptVAT = strings.TrimSpace(r.FormValue("receipt_vat"))
 	if len(lines) > 0 {
 		v.Lines = lines
 	}
@@ -356,7 +401,7 @@ func (s *Server) loadExpenseAndAssetAccounts(r *http.Request) []ledger.AccountWi
 	}
 	var out []ledger.AccountWithBalance
 	for _, a := range all {
-		if a.Type == "expense" || (a.Type == "asset" && !a.IsBank && !a.IsVATAccount && a.Code != "1700") {
+		if ledger.CheckCostAccount(a.Account) == nil {
 			out = append(out, a)
 		}
 	}
@@ -371,12 +416,15 @@ func parsePurchaseForm(r *http.Request) (invoicing.PurchaseInvoiceInput, []purch
 		}
 	}
 	in := invoicing.PurchaseInvoiceInput{
-		ContactID:    contactID,
-		SupplierName: strings.TrimSpace(r.FormValue("supplier_name")),
-		InvoiceRef:   strings.TrimSpace(r.FormValue("invoice_ref")),
-		Date:         strings.TrimSpace(r.FormValue("date")),
-		DueDate:      strings.TrimSpace(r.FormValue("due_date")),
-		VATTreatment: strings.TrimSpace(r.FormValue("vat_treatment")),
+		ContactID:     contactID,
+		SupplierName:  strings.TrimSpace(r.FormValue("supplier_name")),
+		InvoiceRef:    strings.TrimSpace(r.FormValue("invoice_ref")),
+		Date:          strings.TrimSpace(r.FormValue("date")),
+		DueDate:       strings.TrimSpace(r.FormValue("due_date")),
+		VATTreatment:  strings.TrimSpace(r.FormValue("vat_treatment")),
+		VATDate:       strings.TrimSpace(r.FormValue("vat_date")),
+		PriceBasis:    strings.TrimSpace(r.FormValue("price_basis")),
+		ExemptGrounds: strings.TrimSpace(r.FormValue("exempt_grounds")),
 	}
 
 	descs := r.Form["line_description"]
@@ -384,9 +432,21 @@ func parsePurchaseForm(r *http.Request) (invoicing.PurchaseInvoiceInput, []purch
 	qtys := r.Form["line_qty"]
 	prices := r.Form["line_unit_price"]
 	rates := r.Form["line_vat_rate_bp"]
+	codes := r.Form["line_vat_code"]
+	grounds := r.Form["line_exempt_grounds"]
 
 	var lineForms []purchaseLineForm
 	var parseErr error
+	var err error
+	if in.DeductiblePctBP, err = parsePercentBP(r.FormValue("deductible_pct")); err != nil {
+		parseErr = err
+	}
+	if in.ExpectedGrossCents, err = parseOptionalEUR(r.FormValue("receipt_total")); err != nil {
+		parseErr = err
+	}
+	if in.ExpectedVATCents, err = parseOptionalEUR(r.FormValue("receipt_vat")); err != nil {
+		parseErr = err
+	}
 	for i := 0; i < len(descs); i++ {
 		desc := strings.TrimSpace(descs[i])
 		var accID int64
@@ -401,21 +461,33 @@ func parsePurchaseForm(r *http.Request) (invoicing.PurchaseInvoiceInput, []purch
 		if i < len(prices) {
 			priceStr = strings.TrimSpace(prices[i])
 		}
-		bp := 2550
+		var bp int
 		if i < len(rates) {
-			if parsedBP, err := strconv.Atoi(strings.TrimSpace(rates[i])); err == nil {
-				bp = parsedBP
+			parsedBP, convErr := strconv.Atoi(strings.TrimSpace(rates[i]))
+			if convErr != nil {
+				parseErr = convErr
 			}
+			bp = parsedBP
+		}
+		code := ""
+		if i < len(codes) {
+			code = strings.TrimSpace(codes[i])
+		}
+		lineGrounds := ""
+		if i < len(grounds) {
+			lineGrounds = strings.TrimSpace(grounds[i])
 		}
 		if desc == "" && priceStr == "" {
 			continue
 		}
 		lineForms = append(lineForms, purchaseLineForm{
-			Description: desc,
-			AccountID:   accID,
-			Qty:         qtyStr,
-			UnitPrice:   priceStr,
-			VATRateBP:   bp,
+			Description:   desc,
+			AccountID:     accID,
+			Qty:           qtyStr,
+			UnitPrice:     priceStr,
+			VATRateBP:     bp,
+			VATCode:       code,
+			ExemptGrounds: lineGrounds,
 		})
 		qtyMilli, err := invoicing.ParseQtyMilli(qtyStr)
 		if err != nil {
@@ -431,6 +503,8 @@ func parsePurchaseForm(r *http.Request) (invoicing.PurchaseInvoiceInput, []purch
 			QtyMilli:       qtyMilli,
 			UnitPriceCents: unitCents,
 			VATRateBP:      bp,
+			VATCode:        code,
+			ExemptGrounds:  lineGrounds,
 		})
 	}
 	if len(in.Lines) == 0 && parseErr == nil {

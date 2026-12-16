@@ -15,17 +15,35 @@ import (
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
 const accountChoice = `"account_id":{"type":"integer","minimum":1},"account_code":{"type":"string","minLength":1}`
 const entryID = `"entry_id":{"type":"integer","minimum":1}`
 
+var vatClassProperties = `"vat_class":{"type":"string","enum":` + enumJSON(ledger.VATClasses()) + `},"vat_rate_bp":{"type":"integer","enum":` + rateEnumJSON() + `},"vat_base_cents":{"type":"integer"},"vat_note":{"type":"string","maxLength":300}`
+
+type postingVATArgs struct {
+	VATClass string `json:"vat_class"`
+	VATRate  int    `json:"vat_rate_bp"`
+	VATBase  int64  `json:"vat_base_cents"`
+	VATNote  string `json:"vat_note"`
+}
+
+func (a postingVATArgs) posting() *ledger.PostingVAT {
+	if a.VATClass == "" && a.VATRate == 0 && a.VATBase == 0 && a.VATNote == "" {
+		return nil
+	}
+	return &ledger.PostingVAT{Class: a.VATClass, RateBP: a.VATRate, BaseCents: a.VATBase, Note: a.VATNote}
+}
+
 func (r *Registry) registerJournalBank() {
 	tools := []Tool{
 		{Name: "journal_entries_list", Description: "List journal entries", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"period":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":200},` + accountChoice + `}}`), Handler: journalList},
 		{Name: "journal_entry_get", Description: "Get a journal entry", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["entry_id"],"properties":{` + entryID + `}}`), Handler: journalGet},
-		{Name: "journal_entry_create", Description: "Create a manual journal entry", Mode: ModeWrite, DirtyKeys: []string{"journal", "accounts", "reports", "dashboard", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["date","description","lines"],"properties":{"date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"description":{"type":"string","minLength":1,"maxLength":300},"memo":{"type":"string","maxLength":1000},"lines":{"type":"array","minItems":2,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["debit_cents","credit_cents"],"properties":{` + accountChoice + `,"debit_cents":{"type":"integer","minimum":0},"credit_cents":{"type":"integer","minimum":0},"description":{"type":"string","maxLength":300}}}}}}`), Handler: journalCreate},
+		{Name: "journal_entry_create", Description: "Create a manual journal entry", Mode: ModeWrite, DirtyKeys: []string{"journal", "accounts", "reports", "dashboard", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["date","description","lines"],"properties":{"date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"description":{"type":"string","minLength":1,"maxLength":300},"memo":{"type":"string","maxLength":1000},"lines":{"type":"array","minItems":2,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["debit_cents","credit_cents"],"properties":{` + accountChoice + `,"debit_cents":{"type":"integer","minimum":0},"credit_cents":{"type":"integer","minimum":0},"description":{"type":"string","maxLength":300},` + vatClassProperties + `}}}}}`), Handler: journalCreate},
 		{Name: "journal_entry_reverse", Description: "Reverse a journal entry", Mode: ModeDestructive, DirtyKeys: []string{"journal", "accounts", "reports", "dashboard", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["entry_id","reverse_date"],"properties":{` + entryID + `,"reverse_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"reason":{"type":"string","maxLength":500}}}`), Handler: journalReverse},
+		{Name: "journal_vat_classify", Description: "Classify an unclassified manual posting on a VAT account (1918/2960) so the VAT return can use it, or note it as a VAT settlement", Mode: ModeWrite, DirtyKeys: []string{"journal", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["posting_id","vat_class"],"properties":{"posting_id":{"type":"integer","minimum":1},` + vatClassProperties + `}}`), Handler: journalVATClassify},
 		{Name: "journal_entry_attach_voucher", Description: "Attach a journal voucher", Mode: ModeWrite, DirtyKeys: []string{"journal"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["entry_id"],"properties":{` + entryID + `,"attachment_id":{"type":"string","minLength":1},"filename":{"type":"string","minLength":1},"content_base64":{"type":"string","minLength":1}}}`), Handler: journalAttach},
 	}
 	tools = append(tools, bankTools()...)
@@ -105,10 +123,18 @@ func journalGet(ctx context.Context, cc CallContext, raw json.RawMessage) ToolRe
 	for _, p := range d.Postings {
 		postings = append(postings, map[string]any{"id": p.ID, "entry_id": p.EntryID, "account_id": p.AccountID, "account_code": p.AccountCode, "account_name_fi": p.AccountFI, "account_name_en": p.AccountEN, "account_type": p.AccountType, "debit_cents": p.DebitCents, "credit_cents": p.CreditCents, "description": p.Description})
 	}
+	vatPostings, err := ledger.ListEntryVATPostings(ctx, cc.DB, a.ID)
+	if err != nil {
+		return domainError(err)
+	}
+	events, err := ledger.ListTaxEventsByEntry(ctx, cc.DB, a.ID)
+	if err != nil {
+		return domainError(err)
+	}
 	e := d.Entry
 	entry := map[string]any{"id": e.ID, "number": e.Number, "date": e.Date, "period": e.Period, "description": e.Description, "memo": e.Memo, "source_type": e.SourceType, "source_id": e.SourceID, "created_by": e.CreatedBy, "created_at": e.CreatedAt, "reversed_by": e.ReversedBy, "reverses": e.Reverses, "locked": e.Locked, "period_locked": d.PeriodLocked, "total_cents": d.TotalCents}
 	link := fmt.Sprintf("/journal/%d", a.ID)
-	return ToolResult{Data: map[string]any{"entry": entry, "postings": postings, "vouchers": vs, "explanation_en": ledger.ExplainEntry(e, d.Postings, "en"), "explanation_fi": ledger.ExplainEntry(e, d.Postings, "fi")}, Summary: "Read journal entry", Link: link}
+	return ToolResult{Data: map[string]any{"entry": entry, "postings": postings, "vat_postings": vatPostings, "tax_events": taxEventsData(events), "vouchers": vs, "explanation_en": ledger.ExplainEntry(e, d.Postings, "en"), "explanation_fi": ledger.ExplainEntry(e, d.Postings, "fi")}, Summary: "Read journal entry", Link: link}
 }
 
 func journalCreate(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
@@ -122,6 +148,7 @@ func journalCreate(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 			Debit       int64  `json:"debit_cents"`
 			Credit      int64  `json:"credit_cents"`
 			Description string `json:"description"`
+			postingVATArgs
 		} `json:"lines"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -136,14 +163,14 @@ func journalCreate(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 		if err != nil {
 			return domainError(err)
 		}
-		in.Lines = append(in.Lines, ledger.PostingInput{AccountID: id, DebitCents: line.Debit, CreditCents: line.Credit, Description: line.Description})
+		in.Lines = append(in.Lines, ledger.PostingInput{AccountID: id, DebitCents: line.Debit, CreditCents: line.Credit, Description: line.Description, VAT: line.posting()})
 	}
 	tx, err := cc.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return domainError(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	id, err := ledger.PostEntry(ctx, tx, in)
+	id, err := tax.PostManualEntry(ctx, tx, in)
 	if err != nil {
 		return domainError(err)
 	}
@@ -154,11 +181,56 @@ func journalCreate(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 	if err != nil {
 		return domainError(err)
 	}
+	vatPostings, err := ledger.ListEntryVATPostings(ctx, tx, id)
+	if err != nil {
+		return domainError(err)
+	}
 	if err := tx.Commit(); err != nil {
 		return domainError(err)
 	}
 	link := fmt.Sprintf("/journal/%d", id)
-	return ToolResult{Data: map[string]any{"id": id, "number": d.Number, "link": link}, Summary: "Created journal entry", Link: link}
+	data := map[string]any{"id": id, "number": d.Number, "link": link, "vat_postings": vatPostings}
+	var unclassified int
+	for _, p := range vatPostings {
+		if p.Classification == "" && !p.Managed {
+			unclassified++
+		}
+	}
+	if unclassified > 0 {
+		data["warning"] = fmt.Sprintf("%d VAT-account line(s) are unclassified and will block the VAT return until classified with journal_vat_classify.", unclassified)
+	}
+	return ToolResult{Data: data, Summary: "Created journal entry", Link: link}
+}
+
+func journalVATClassify(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a struct {
+		PostingID int64 `json:"posting_id"`
+		postingVATArgs
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	v := a.posting()
+	if v == nil {
+		return toolError("invalid_arguments", "vat_class is required")
+	}
+	tx, err := cc.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return domainError(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := tax.ClassifyVATPosting(ctx, tx, a.PostingID, *v, &cc.User.ID); err != nil {
+		return domainError(err)
+	}
+	var entry int64
+	if err := tx.QueryRowContext(ctx, `SELECT entry_id FROM postings WHERE id = ?`, a.PostingID).Scan(&entry); err != nil {
+		return domainError(err)
+	}
+	if err := tx.Commit(); err != nil {
+		return domainError(err)
+	}
+	link := fmt.Sprintf("/journal/%d", entry)
+	return ToolResult{Data: map[string]any{"posting_id": a.PostingID, "entry_id": entry, "vat_class": a.VATClass, "link": link}, Summary: "Classified VAT posting", Link: link}
 }
 
 func journalReverse(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
@@ -175,7 +247,7 @@ func journalReverse(ctx context.Context, cc CallContext, raw json.RawMessage) To
 		return domainError(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	id, err := ledger.ReverseEntry(ctx, tx, a.ID, a.Date, &cc.User.ID, a.Reason)
+	id, err := tax.ReverseEntry(ctx, tx, a.ID, a.Date, &cc.User.ID, a.Reason)
 	if err != nil {
 		return domainError(err)
 	}

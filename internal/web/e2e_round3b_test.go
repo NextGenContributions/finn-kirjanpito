@@ -123,7 +123,7 @@ func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 		"customer_name":    {"Berlin GmbH"},
 		"date":             {"2026-05-12"},
 		"due_date":         {"2026-05-26"},
-		"vat_treatment":    {"eu_b2b"},
+		"vat_treatment":    {"eu_services"},
 		"line_description": {"SaaS license"},
 		"line_qty":         {"1"},
 		"line_unit_price":  {"500.00"},

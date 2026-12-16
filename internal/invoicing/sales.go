@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,22 +28,37 @@ var (
 
 // SalesLineInput represents one input line on a sales invoice.
 type SalesLineInput struct {
-	Description    string
-	QtyMilli       int64
+	Description string
+	QtyMilli    int64
+	// UnitPriceCents is net or VAT-inclusive according to the invoice PriceBasis.
 	UnitPriceCents int64
 	VATRateBP      int
+	// VATCode optionally overrides the invoice scenario for this line (see tax.LineCodes).
+	VATCode       string
+	ExemptGrounds string
 }
 
 // SalesInvoiceInput holds editable fields for creating or updating a draft sales invoice.
 type SalesInvoiceInput struct {
-	ContactID      *int64
-	CustomerName   string
-	Date           string
-	DueDate        string
-	Notes          string
-	VATTreatment   string // "domestic", "eu_b2b", "exempt"
-	vatScopeReason string
-	Lines          []SalesLineInput
+	ContactID    *int64
+	CustomerName string
+	Date         string
+	DueDate      string
+	Notes        string
+	// VATTreatment is the invoice scenario (tax.SalesTreatments); lines may override it.
+	VATTreatment string
+	// VATDate is the tax point; empty defaults to Date.
+	VATDate string
+	// PriceBasis is "net" (default) or "gross" (unit prices include VAT).
+	PriceBasis string
+	// ExemptGrounds is the default grounds code for exempt lines.
+	ExemptGrounds string
+	// ExpectedGrossCents/ExpectedVATCents optionally cross-check the computed totals.
+	ExpectedGrossCents *int64
+	ExpectedVATCents   *int64
+	Lines              []SalesLineInput
+	vatScopeReason     string
+	coarseTreatment    string
 }
 
 // SalesLine represents a stored sales_invoice_lines row.
@@ -55,6 +69,8 @@ type SalesLine struct {
 	QtyMilli       int64
 	UnitPriceCents int64
 	VATRateBP      int
+	VATCode        tax.VATCode
+	ExemptGrounds  string
 	NetCents       int64
 	VATCents       int64
 	GrossCents     int64
@@ -80,6 +96,9 @@ type SalesInvoice struct {
 	Notes           string
 	VATTreatment    string
 	VATScopeReason  string
+	VATDate         string
+	VATScenario     string
+	PriceBasis      string
 	TotalNetCents   int64
 	TotalVATCents   int64
 	TotalGrossCents int64
@@ -87,12 +106,39 @@ type SalesInvoice struct {
 	CreatedAt       string
 }
 
+// Legacy reports whether the invoice was saved before per-line VAT classification.
+func (s SalesInvoice) Legacy() bool { return s.VATScenario == "" }
+
 // SalesInvoiceDetail pairs a SalesInvoice with its lines, contact, company info, and VAT breakdown.
 type SalesInvoiceDetail struct {
 	SalesInvoice
 	Lines        []SalesLine
 	VATBreakdown []VATBreakdownRow
 	Contact      *Contact
+}
+
+// VATCodes returns the distinct line VAT codes in line order.
+func (d SalesInvoiceDetail) VATCodes() []string {
+	return distinctStrings(len(d.Lines), func(i int) string { return string(d.Lines[i].VATCode) })
+}
+
+// ExemptGroundsUsed returns the distinct exemption grounds in line order.
+func (d SalesInvoiceDetail) ExemptGroundsUsed() []string {
+	return distinctStrings(len(d.Lines), func(i int) string { return d.Lines[i].ExemptGrounds })
+}
+
+func distinctStrings(n int, at func(int) string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for i := 0; i < n; i++ {
+		v := at(i)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
 }
 
 // CompanyProfile holds company fields needed for posting decisions, settings, and printable invoices.
@@ -291,9 +337,11 @@ func CreateSalesDraft(ctx context.Context, db *sql.DB, in SalesInvoiceInput, use
 		ctx,
 		`INSERT INTO sales_invoices (
 			number, contact_id, customer_name, date, due_date, status, notes, vat_treatment, vat_scope_reason,
+			vat_date, vat_scenario, price_basis,
 			total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, created_at
-		) VALUES (NULL, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, NULL, ?)`,
-		norm.ContactID, norm.CustomerName, norm.Date, norm.DueDate, norm.Notes, norm.VATTreatment, norm.vatScopeReason,
+		) VALUES (NULL, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+		norm.ContactID, norm.CustomerName, norm.Date, norm.DueDate, norm.Notes, norm.coarseTreatment, norm.vatScopeReason,
+		norm.VATDate, norm.VATTreatment, norm.PriceBasis,
 		netSum, vatSum, grossSum, now,
 	)
 	if err != nil {
@@ -304,16 +352,8 @@ func CreateSalesDraft(ctx context.Context, db *sql.DB, in SalesInvoiceInput, use
 		return 0, fmt.Errorf("sales draft last insert id: %w", err)
 	}
 
-	for _, l := range lines {
-		if _, err := tx.ExecContext(
-			ctx,
-			`INSERT INTO sales_invoice_lines (
-				invoice_id, description, qty_milli, unit_price_cents, vat_rate_bp, net_cents, vat_cents, gross_cents
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			invID, l.Description, l.QtyMilli, l.UnitPriceCents, l.VATRateBP, l.NetCents, l.VATCents, l.GrossCents,
-		); err != nil {
-			return 0, fmt.Errorf("insert sales line: %w", err)
-		}
+	if err := insertSalesLines(ctx, tx, invID, lines); err != nil {
+		return 0, err
 	}
 
 	if err := ledger.WriteAudit(ctx, tx, userID, "sales_draft_created", "sales_invoices", &invID, norm.CustomerName); err != nil {
@@ -353,9 +393,11 @@ func UpdateSalesDraft(ctx context.Context, db *sql.DB, id int64, in SalesInvoice
 		ctx,
 		`UPDATE sales_invoices
 		 SET contact_id = ?, customer_name = ?, date = ?, due_date = ?, notes = ?, vat_treatment = ?, vat_scope_reason = ?,
+		     vat_date = ?, vat_scenario = ?, price_basis = ?,
 		     total_net_cents = ?, total_vat_cents = ?, total_gross_cents = ?
 		 WHERE id = ?`,
-		norm.ContactID, norm.CustomerName, norm.Date, norm.DueDate, norm.Notes, norm.VATTreatment, norm.vatScopeReason,
+		norm.ContactID, norm.CustomerName, norm.Date, norm.DueDate, norm.Notes, norm.coarseTreatment, norm.vatScopeReason,
+		norm.VATDate, norm.VATTreatment, norm.PriceBasis,
 		netSum, vatSum, grossSum, id,
 	); err != nil {
 		return fmt.Errorf("update sales draft: %w", err)
@@ -363,16 +405,8 @@ func UpdateSalesDraft(ctx context.Context, db *sql.DB, id int64, in SalesInvoice
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sales_invoice_lines WHERE invoice_id = ?`, id); err != nil {
 		return fmt.Errorf("clear sales lines: %w", err)
 	}
-	for _, l := range lines {
-		if _, err := tx.ExecContext(
-			ctx,
-			`INSERT INTO sales_invoice_lines (
-				invoice_id, description, qty_milli, unit_price_cents, vat_rate_bp, net_cents, vat_cents, gross_cents
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, l.Description, l.QtyMilli, l.UnitPriceCents, l.VATRateBP, l.NetCents, l.VATCents, l.GrossCents,
-		); err != nil {
-			return fmt.Errorf("reinsert sales line: %w", err)
-		}
+	if err := insertSalesLines(ctx, tx, id, lines); err != nil {
+		return err
 	}
 
 	if err := ledger.WriteAudit(ctx, tx, userID, "sales_draft_updated", "sales_invoices", &id, norm.CustomerName); err != nil {
@@ -404,6 +438,9 @@ func FinaliseSalesInvoice(ctx context.Context, db *sql.DB, id int64, userID *int
 		return "", fmt.Errorf("%w: invoice must have positive total", ErrInvalidSalesInvoice)
 	}
 
+	if detail.Legacy() {
+		return "", ErrDraftNeedsReview
+	}
 	comp, err := LoadCompanyProfile(ctx, tx)
 	if err != nil {
 		return "", err
@@ -413,90 +450,20 @@ func FinaliseSalesInvoice(ctx context.Context, db *sql.DB, id int64, userID *int
 	if err != nil {
 		return "", fmt.Errorf("%w: %s", ledger.ErrInvalidDate, detail.Date)
 	}
-	if comp.salesVATScopeReason(detail.Date) != detail.VATScopeReason {
+	if comp.salesVATScopeReason(detail.VATDate) != detail.VATScopeReason {
 		return "", fmt.Errorf("%w: VAT liability changed; review and save the draft again", ErrCompanyChanged)
+	}
+	if err = validateSalesDraft(ctx, tx, detail); err != nil {
+		return "", err
 	}
 	invNumber, err := AllocateSalesInvoiceNumber(ctx, tx, invDate.Year())
 	if err != nil {
 		return "", err
 	}
 
-	acc1700, err := ledger.GetAccountByCode(ctx, tx, "1700")
+	postings, events, err := salesPostings(ctx, tx, detail, invNumber)
 	if err != nil {
 		return "", err
-	}
-	acc4000, err := ledger.GetAccountByCode(ctx, tx, "4000")
-	if err != nil {
-		return "", err
-	}
-	acc4010, err := ledger.GetAccountByCode(ctx, tx, "4010")
-	if err != nil {
-		return "", err
-	}
-	acc4020, err := ledger.GetAccountByCode(ctx, tx, "4020")
-	if err != nil {
-		return "", err
-	}
-	acc2960, err := ledger.GetAccountByCode(ctx, tx, "2960")
-	if err != nil {
-		return "", err
-	}
-
-	var credit4000, credit4010, credit4020, credit2960 int64
-	for _, l := range detail.Lines {
-		if detail.VATScopeReason != "" {
-			credit4000 += l.NetCents
-			continue
-		}
-		switch detail.VATTreatment {
-		case "eu_b2b":
-			credit4010 += l.NetCents
-		case "exempt":
-			credit4020 += l.NetCents
-		default:
-			if l.VATRateBP == 0 {
-				credit4020 += l.NetCents
-			} else {
-				credit4000 += l.NetCents
-			}
-			credit2960 += l.VATCents
-		}
-	}
-
-	postings := []ledger.PostingInput{
-		{
-			AccountID:   acc1700.ID,
-			DebitCents:  detail.TotalGrossCents,
-			Description: invNumber + " " + detail.CustomerName,
-		},
-	}
-	if credit4000 > 0 {
-		postings = append(postings, ledger.PostingInput{
-			AccountID:   acc4000.ID,
-			CreditCents: credit4000,
-			Description: invNumber,
-		})
-	}
-	if credit4010 > 0 {
-		postings = append(postings, ledger.PostingInput{
-			AccountID:   acc4010.ID,
-			CreditCents: credit4010,
-			Description: invNumber,
-		})
-	}
-	if credit4020 > 0 {
-		postings = append(postings, ledger.PostingInput{
-			AccountID:   acc4020.ID,
-			CreditCents: credit4020,
-			Description: invNumber,
-		})
-	}
-	if credit2960 > 0 {
-		postings = append(postings, ledger.PostingInput{
-			AccountID:   acc2960.ID,
-			CreditCents: credit2960,
-			Description: invNumber,
-		})
 	}
 
 	srcID := id
@@ -507,6 +474,7 @@ func FinaliseSalesInvoice(ctx context.Context, db *sql.DB, id int64, userID *int
 		SourceID:    &srcID,
 		CreatedBy:   userID,
 		Lines:       postings,
+		TaxEvents:   events,
 	})
 	if err != nil {
 		return "", err
@@ -628,7 +596,7 @@ func CreditSalesInvoice(ctx context.Context, db *sql.DB, id int64, creditDate st
 		reason = fmt.Sprintf("Credit note for invoice %s — %s", detail.Number, detail.CustomerName)
 	}
 
-	revID, err := ledger.ReverseEntry(ctx, tx, *detail.JournalEntryID, creditDate, userID, reason)
+	revID, err := tax.ReverseEntry(ctx, tx, *detail.JournalEntryID, creditDate, userID, reason)
 	if err != nil {
 		return 0, err
 	}
@@ -654,7 +622,8 @@ func GetSalesInvoice(ctx context.Context, q ledger.Querier, id int64) (SalesInvo
 func ListSalesInvoices(ctx context.Context, q ledger.Querier, statusFilter string) ([]SalesInvoice, error) {
 	query := `
 		SELECT id, COALESCE(number, ''), contact_id, customer_name, date, due_date, status, notes,
-		       vat_treatment, vat_scope_reason, total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, created_at
+		       vat_treatment, vat_scope_reason, vat_date, vat_scenario, price_basis,
+		       total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, created_at
 		FROM sales_invoices`
 	var args []any
 	if statusFilter == "draft" || statusFilter == "sent" || statusFilter == "paid" || statusFilter == "credited" {
@@ -675,9 +644,13 @@ func ListSalesInvoices(ctx context.Context, q ledger.Querier, statusFilter strin
 		var cid, jeID sql.NullInt64
 		if scanErr := rows.Scan(
 			&inv.ID, &inv.Number, &cid, &inv.CustomerName, &inv.Date, &inv.DueDate, &inv.Status, &inv.Notes,
-			&inv.VATTreatment, &inv.VATScopeReason, &inv.TotalNetCents, &inv.TotalVATCents, &inv.TotalGrossCents, &jeID, &inv.CreatedAt,
+			&inv.VATTreatment, &inv.VATScopeReason, &inv.VATDate, &inv.VATScenario, &inv.PriceBasis,
+			&inv.TotalNetCents, &inv.TotalVATCents, &inv.TotalGrossCents, &jeID, &inv.CreatedAt,
 		); scanErr != nil {
 			return nil, fmt.Errorf("scan sales invoice: %w", scanErr)
+		}
+		if inv.VATDate == "" {
+			inv.VATDate = inv.Date
 		}
 		if cid.Valid {
 			v := cid.Int64
@@ -701,18 +674,23 @@ func getSalesInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Sales
 	err := q.QueryRowContext(
 		ctx,
 		`SELECT id, COALESCE(number, ''), contact_id, customer_name, date, due_date, status, notes,
-		        vat_treatment, vat_scope_reason, total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, created_at
+		        vat_treatment, vat_scope_reason, vat_date, vat_scenario, price_basis,
+		        total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, created_at
 		 FROM sales_invoices WHERE id = ?`,
 		id,
 	).Scan(
 		&d.ID, &d.Number, &cid, &d.CustomerName, &d.Date, &d.DueDate, &d.Status, &d.Notes,
-		&d.VATTreatment, &d.VATScopeReason, &d.TotalNetCents, &d.TotalVATCents, &d.TotalGrossCents, &jeID, &d.CreatedAt,
+		&d.VATTreatment, &d.VATScopeReason, &d.VATDate, &d.VATScenario, &d.PriceBasis,
+		&d.TotalNetCents, &d.TotalVATCents, &d.TotalGrossCents, &jeID, &d.CreatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return SalesInvoiceDetail{}, ErrSalesInvoiceNotFound
 		}
 		return SalesInvoiceDetail{}, fmt.Errorf("get sales invoice %d: %w", id, err)
+	}
+	if d.VATDate == "" {
+		d.VATDate = d.Date
 	}
 	if cid.Valid {
 		v := cid.Int64
@@ -728,7 +706,8 @@ func getSalesInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Sales
 
 	rows, err := q.QueryContext(
 		ctx,
-		`SELECT id, invoice_id, description, qty_milli, unit_price_cents, vat_rate_bp, net_cents, vat_cents, gross_cents
+		`SELECT id, invoice_id, description, qty_milli, unit_price_cents, vat_rate_bp, vat_code, exempt_grounds,
+		        net_cents, vat_cents, gross_cents
 		 FROM sales_invoice_lines WHERE invoice_id = ? ORDER BY id ASC`,
 		id,
 	)
@@ -742,7 +721,7 @@ func getSalesInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Sales
 		var l SalesLine
 		if scanErr := rows.Scan(
 			&l.ID, &l.InvoiceID, &l.Description, &l.QtyMilli, &l.UnitPriceCents,
-			&l.VATRateBP, &l.NetCents, &l.VATCents, &l.GrossCents,
+			&l.VATRateBP, &l.VATCode, &l.ExemptGrounds, &l.NetCents, &l.VATCents, &l.GrossCents,
 		); scanErr != nil {
 			return SalesInvoiceDetail{}, fmt.Errorf("scan sales line: %w", scanErr)
 		}
@@ -771,34 +750,139 @@ func getSalesInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Sales
 	return d, nil
 }
 
+func insertSalesLines(ctx context.Context, tx *sql.Tx, invID int64, lines []SalesLine) error {
+	for _, l := range lines {
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO sales_invoice_lines (
+				invoice_id, description, qty_milli, unit_price_cents, vat_rate_bp, vat_code, exempt_grounds,
+				net_cents, vat_cents, gross_cents
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			invID, l.Description, l.QtyMilli, l.UnitPriceCents, l.VATRateBP, l.VATCode, l.ExemptGrounds,
+			l.NetCents, l.VATCents, l.GrossCents,
+		); err != nil {
+			return fmt.Errorf("insert sales line: %w", err)
+		}
+	}
+	return nil
+}
+
+// Recheck the saved facts under the issuing transaction, without replacing
+// the stored split or changing the line IDs that the tax events reference.
+func validateSalesDraft(ctx context.Context, tx *sql.Tx, d SalesInvoiceDetail) error {
+	in := SalesInvoiceInput{
+		ContactID: d.ContactID, CustomerName: d.CustomerName, Date: d.Date, DueDate: d.DueDate,
+		VATDate: d.VATDate, VATTreatment: d.VATScenario, PriceBasis: d.PriceBasis,
+		ExpectedGrossCents: &d.TotalGrossCents, ExpectedVATCents: &d.TotalVATCents,
+	}
+	for _, l := range d.Lines {
+		code := l.VATCode
+		if code == tax.CodeNotVATLiable {
+			code = tax.TreatmentDomestic
+		}
+		in.Lines = append(in.Lines, SalesLineInput{
+			Description: l.Description, QtyMilli: l.QtyMilli, UnitPriceCents: l.UnitPriceCents,
+			VATRateBP: l.VATRateBP, VATCode: string(code), ExemptGrounds: l.ExemptGrounds,
+		})
+	}
+	norm, lines, net, _, _, err := prepareSalesInvoice(ctx, tx, in)
+	if err != nil {
+		return err
+	}
+	if net != d.TotalNetCents || norm.coarseTreatment != d.VATTreatment {
+		return ErrGrossNetMismatch
+	}
+	for i, l := range lines {
+		l.ID, l.InvoiceID = d.Lines[i].ID, d.ID
+		if l != d.Lines[i] {
+			return fmt.Errorf("%w: stored sales line %d", ErrGrossNetMismatch, l.ID)
+		}
+	}
+	return nil
+}
+
+// salesPostings builds Dr 1700 (gross), Cr income per line code (net) and
+// Cr 2960 (VAT), plus one signed output tax event per stored line.
+func salesPostings(ctx context.Context, tx *sql.Tx, detail SalesInvoiceDetail, invNumber string) ([]ledger.PostingInput, []ledger.TaxEventInput, error) {
+	acc1700, err := ledger.RequirePostingAccount(ctx, tx, "1700")
+	if err != nil {
+		return nil, nil, err
+	}
+	credits := map[string]int64{}
+	order := []string{"4000", "4010", "4020"}
+	var vatTotal int64
+	events := make([]ledger.TaxEventInput, 0, len(detail.Lines))
+	for _, l := range detail.Lines {
+		credits[salesAccountCode(l.VATCode)] += l.NetCents
+		vatTotal += l.VATCents
+		events = append(events, ledger.TaxEventInput{
+			SourceType: ledger.TaxSourceSalesInvoice, SourceID: detail.ID, LineID: l.ID,
+			Role: ledger.TaxRoleOutput, Treatment: string(l.VATCode), Jurisdiction: l.VATCode.Jurisdiction(),
+			RateBP: l.VATRateBP, TaxDate: detail.VATDate,
+			BaseCents: l.NetCents, VATCents: l.VATCents,
+		})
+	}
+	postings := []ledger.PostingInput{{
+		AccountID:   acc1700.ID,
+		DebitCents:  detail.TotalGrossCents,
+		Description: invNumber + " " + detail.CustomerName,
+	}}
+	for _, code := range order {
+		if credits[code] <= 0 {
+			continue
+		}
+		acc, accErr := ledger.RequirePostingAccount(ctx, tx, code)
+		if accErr != nil {
+			return nil, nil, accErr
+		}
+		postings = append(postings, ledger.PostingInput{AccountID: acc.ID, CreditCents: credits[code], Description: invNumber})
+	}
+	if vatTotal > 0 {
+		acc2960, accErr := ledger.RequirePostingAccount(ctx, tx, "2960")
+		if accErr != nil {
+			return nil, nil, accErr
+		}
+		postings = append(postings, ledger.PostingInput{AccountID: acc2960.ID, CreditCents: vatTotal, Description: invNumber})
+	}
+	return postings, events, nil
+}
+
 func prepareSalesInvoice(ctx context.Context, tx *sql.Tx, in SalesInvoiceInput) (SalesInvoiceInput, []SalesLine, int64, int64, int64, error) {
+	fail := func(err error) (SalesInvoiceInput, []SalesLine, int64, int64, int64, error) {
+		return SalesInvoiceInput{}, nil, 0, 0, 0, err
+	}
 	in.Date = strings.TrimSpace(in.Date)
 	in.DueDate = strings.TrimSpace(in.DueDate)
 	in.CustomerName = strings.TrimSpace(in.CustomerName)
 	in.Notes = strings.TrimSpace(in.Notes)
 	in.VATTreatment = strings.TrimSpace(in.VATTreatment)
+	in.ExemptGrounds = strings.TrimSpace(in.ExemptGrounds)
 	if in.VATTreatment == "" {
-		in.VATTreatment = "domestic"
+		in.VATTreatment = tax.TreatmentDomestic
 	}
-	if in.VATTreatment != "domestic" && in.VATTreatment != "eu_b2b" && in.VATTreatment != "exempt" {
-		return SalesInvoiceInput{}, nil, 0, 0, 0, fmt.Errorf("%w: invalid vat_treatment %q", ErrInvalidSalesInvoice, in.VATTreatment)
+	if err := tax.CheckTreatment(false, in.VATTreatment); err != nil {
+		return fail(err)
 	}
-
-	invDate, err := time.Parse("2006-01-02", in.Date)
+	basis, err := normalizePriceBasis(in.PriceBasis)
 	if err != nil {
-		return SalesInvoiceInput{}, nil, 0, 0, 0, ledger.ErrInvalidDate
+		return fail(fmt.Errorf("%w: %w", ErrInvalidSalesInvoice, err))
+	}
+	in.PriceBasis = basis
+
+	if _, parseErr := time.Parse("2006-01-02", in.Date); parseErr != nil {
+		return fail(ledger.ErrInvalidDate)
 	}
 	if _, dueErr := time.Parse("2006-01-02", in.DueDate); dueErr != nil {
-		return SalesInvoiceInput{}, nil, 0, 0, 0, fmt.Errorf("%w: invalid due date", ErrInvalidSalesInvoice)
+		return fail(fmt.Errorf("%w: invalid due date", ErrInvalidSalesInvoice))
 	}
 	var customer *Contact
 	if in.ContactID != nil && *in.ContactID > 0 {
 		c, cErr := GetContact(ctx, tx, *in.ContactID)
 		if cErr != nil {
-			return SalesInvoiceInput{}, nil, 0, 0, 0, cErr
+			return fail(cErr)
 		}
 		if c.Type != "customer" {
-			return SalesInvoiceInput{}, nil, 0, 0, 0, fmt.Errorf("%w: contact is not a customer", ErrInvalidSalesInvoice)
+			return fail(fmt.Errorf("%w: contact is not a customer", ErrInvalidSalesInvoice))
 		}
 		customer = &c
 		if in.CustomerName == "" {
@@ -807,57 +891,102 @@ func prepareSalesInvoice(ctx context.Context, tx *sql.Tx, in SalesInvoiceInput) 
 	} else {
 		in.ContactID = nil
 	}
-	if in.VATTreatment == "eu_b2b" && (customer == nil || strings.TrimSpace(customer.VATNumber) == "") {
-		return SalesInvoiceInput{}, nil, 0, 0, 0, ErrEUCustomerVATNumberRequired
-	}
 	if in.CustomerName == "" {
-		return SalesInvoiceInput{}, nil, 0, 0, 0, fmt.Errorf("%w: customer name is required", ErrInvalidSalesInvoice)
+		return fail(fmt.Errorf("%w: customer name is required", ErrInvalidSalesInvoice))
 	}
 	if len(in.Lines) == 0 {
-		return SalesInvoiceInput{}, nil, 0, 0, 0, fmt.Errorf("%w: at least one line is required", ErrInvalidSalesInvoice)
+		return fail(fmt.Errorf("%w: at least one line is required", ErrInvalidSalesInvoice))
 	}
 
 	comp, err := LoadCompanyProfile(ctx, tx)
 	if err != nil {
-		return SalesInvoiceInput{}, nil, 0, 0, 0, err
+		return fail(err)
 	}
+	if in.VATDate, err = resolveVATDate(comp.Calendar(), in.Date, in.VATDate); err != nil {
+		return fail(err)
+	}
+	taxDate, _ := time.Parse(time.DateOnly, in.VATDate)
+	in.vatScopeReason = comp.salesVATScopeReason(in.VATDate)
 
-	in.vatScopeReason = comp.salesVATScopeReason(in.Date)
 	var lines []SalesLine
+	var codes []tax.VATCode
 	var netSum, vatSum, grossSum int64
 	for _, li := range in.Lines {
 		desc := strings.TrimSpace(li.Description)
 		if desc == "" || li.QtyMilli <= 0 || li.UnitPriceCents < 0 {
-			return SalesInvoiceInput{}, nil, 0, 0, 0, fmt.Errorf("%w: invalid line item", ErrInvalidSalesInvoice)
+			return fail(fmt.Errorf("%w: invalid line item", ErrInvalidSalesInvoice))
 		}
-		bp := li.VATRateBP
-		if in.vatScopeReason != "" || in.VATTreatment != "domestic" {
-			bp = 0
-		} else if !tax.IsValidVATRateBP(bp, invDate) {
-			return SalesInvoiceInput{}, nil, 0, 0, 0, fmt.Errorf("%w: unsupported VAT rate %s", ErrInvalidSalesInvoice, strconv.Itoa(bp))
+		requested := tax.VATCode(strings.TrimSpace(li.VATCode))
+		if requested == "" {
+			requested = tax.VATCode(in.VATTreatment)
 		}
-		net, vat, gross, calcErr := CalcLine(li.QtyMilli, li.UnitPriceCents, bp)
+		if requested == tax.CodeEUGoods || requested == tax.CodeEUServices {
+			if customer == nil || strings.TrimSpace(customer.VATNumber) == "" {
+				return fail(ErrEUCustomerVATNumberRequired)
+			}
+		}
+		var resolved tax.LineVAT
+		if in.vatScopeReason != "" && (requested.IsDomesticRated() || requested == tax.TreatmentDomestic) {
+			if lineErr := tax.CheckLine(false, in.VATTreatment, li.VATCode); lineErr != nil {
+				return fail(lineErr)
+			}
+			if _, rateErr := tax.FamilyForBP(li.VATRateBP, taxDate); rateErr != nil {
+				return fail(rateErr)
+			}
+			resolved = tax.LineVAT{Code: tax.CodeNotVATLiable}
+		} else {
+			resolved, err = tax.ResolveLine(false, in.VATTreatment, li.VATCode, li.VATRateBP, taxDate)
+			if err != nil {
+				return fail(err)
+			}
+			if in.vatScopeReason != "" && resolved.Code != tax.CodeExempt && resolved.Code != tax.CodeOutOfScope {
+				return fail(fmt.Errorf("%w: %s outside VAT liability on %s requires accountant review", ErrInvalidVATDate, resolved.Code, in.VATDate))
+			}
+		}
+		grounds, groundsErr := tax.ResolveExemptGrounds(resolved.Code, false, li.ExemptGrounds, in.ExemptGrounds)
+		if groundsErr != nil {
+			return fail(groundsErr)
+		}
+		net, vat, gross, calcErr := calcLineBasis(in.PriceBasis, li.QtyMilli, li.UnitPriceCents, resolved.RateBP)
 		if calcErr != nil {
-			return SalesInvoiceInput{}, nil, 0, 0, 0, calcErr
+			return fail(calcErr)
 		}
 		lines = append(lines, SalesLine{
 			Description:    desc,
 			QtyMilli:       li.QtyMilli,
 			UnitPriceCents: li.UnitPriceCents,
-			VATRateBP:      bp,
+			VATRateBP:      resolved.RateBP,
+			VATCode:        resolved.Code,
+			ExemptGrounds:  grounds,
 			NetCents:       net,
 			VATCents:       vat,
 			GrossCents:     gross,
 		})
+		codes = append(codes, resolved.Code)
 		if netSum, err = addCents(netSum, net); err != nil {
-			return SalesInvoiceInput{}, nil, 0, 0, 0, err
+			return fail(err)
 		}
 		if vatSum, err = addCents(vatSum, vat); err != nil {
-			return SalesInvoiceInput{}, nil, 0, 0, 0, err
+			return fail(err)
 		}
 		if grossSum, err = addCents(grossSum, gross); err != nil {
-			return SalesInvoiceInput{}, nil, 0, 0, 0, err
+			return fail(err)
 		}
 	}
+	if err := checkExpectedTotals(in.ExpectedGrossCents, in.ExpectedVATCents, grossSum, vatSum); err != nil {
+		return fail(err)
+	}
+	required := map[string]bool{"1700": true, "2960": vatSum > 0}
+	for _, code := range codes {
+		required[salesAccountCode(code)] = true
+	}
+	for code, used := range required {
+		if used {
+			if _, accErr := ledger.RequirePostingAccount(ctx, tx, code); accErr != nil {
+				return fail(accErr)
+			}
+		}
+	}
+	in.coarseTreatment = tax.CoarseSalesTreatment(codes)
 	return in, lines, netSum, vatSum, grossSum, nil
 }

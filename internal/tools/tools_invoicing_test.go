@@ -35,7 +35,7 @@ func TestInvoiceTools(t *testing.T) {
 	cc := CallContext{DB: database, DataDir: dir, FileStore: files.NewStore(dir), Scope: "write", User: auth.User{ID: userID, Role: "admin"}, Actor: ledger.AuditActor{Source: "mcp", ConversationID: "invoice-test"}, Confirmed: true}
 	r := NewRegistry()
 	// Five Appendix A.1 agent-only tools are deferred until Phase 6.
-	if n := len(r.List(cc)); n != 61 {
+	if n := len(r.List(cc)); n != 62 {
 		t.Fatalf("registered tools: %d", n)
 	}
 	call := func(name, args string) ToolResult {
@@ -74,7 +74,7 @@ func TestInvoiceTools(t *testing.T) {
 	}
 	salesInput := `"customer_name":"Customer","date":"2026-01-01","due_date":"2026-01-15","vat_treatment":"domestic","lines":[{"description":"Work","unit_price_cents":10000,"vat_rate_bp":2550}]`
 	purchaseInput := `"supplier_name":"Supplier","date":"2026-01-01","due_date":"2026-01-15","vat_treatment":"domestic","lines":[{"description":"Expense","account_code":"5000","unit_price_cents":10000,"vat_rate_bp":2550}]`
-	if result := call("sales_invoice_create_draft", `{"customer_name":"X","date":"2026-01-01","due_date":"2026-01-15","vat_treatment":"eu_b2b","lines":[{"description":"Work","unit_price_cents":1,"vat_rate_bp":0}]}`); result.ErrorCode != "eu_vat_number_required" {
+	if result := call("sales_invoice_create_draft", `{"customer_name":"X","date":"2026-01-01","due_date":"2026-01-15","vat_treatment":"eu_services","lines":[{"description":"Work","unit_price_cents":1,"vat_rate_bp":0}]}`); result.ErrorCode != "eu_vat_number_required" {
 		t.Fatalf("EU VAT validation: %+v", result)
 	}
 	if result := call("purchase_invoice_create", `{"supplier_name":"X","date":"2026-01-01","due_date":"2026-01-15","vat_treatment":"domestic","lines":[{"description":"Work","unit_price_cents":1,"vat_rate_bp":0}]}`); result.ErrorCode != "invalid_arguments" {
@@ -174,7 +174,7 @@ func TestInvoiceTools(t *testing.T) {
 		t.Fatalf("EU customer: %+v", contact)
 	}
 	contactID := contact.Data.(map[string]any)["id"].(int64)
-	euInput := fmt.Sprintf(`{"contact_id":%d,"customer_name":"EU Customer","date":"2026-03-01","due_date":"2026-03-15","vat_treatment":"eu_b2b","lines":[{"description":"Work","unit_price_cents":10000,"vat_rate_bp":2550}]}`, contactID)
+	euInput := fmt.Sprintf(`{"contact_id":%d,"customer_name":"EU Customer","date":"2026-03-01","due_date":"2026-03-15","vat_treatment":"eu_services","lines":[{"description":"Work","unit_price_cents":10000,"vat_rate_bp":2550}]}`, contactID)
 	euID := ok("sales_invoice_create_draft", euInput, "sales_draft_created", []string{"sales", "dashboard"})["id"].(int64)
 	euResult := ok("sales_invoice_finalise", fmt.Sprintf(`{"invoice_id":%d}`, euID), "sales_invoice_finalised", []string{"sales", "journal", "vat", "dashboard", "deadlines"})
 	if euResult["number"] != "2026-0003" {

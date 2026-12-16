@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -147,13 +148,37 @@ func vatReturnGet(ctx context.Context, cc CallContext, raw json.RawMessage) Tool
 		"total_purchases_net": s.TotalPurchasesNetCents, "total_output_vat": s.TotalOutputVATCents,
 		"total_input_vat": s.TotalInputVATCents, "net_payable": s.NetPayableCents,
 		"ledger_2960_net": s.Ledger2960NetCents, "ledger_1918_net": s.Ledger1918NetCents, "ledger_variance": s.LedgerVarianceCents,
+		"sales_net_2400": s.SalesNet2400Cents, "sales_vat_2400": s.SalesVAT2400Cents,
+		"sales_net_1400": s.SalesNet1400Cents, "sales_vat_1400": s.SalesVAT1400Cents,
+		"sales_net_eu_goods": s.SalesNetEUGoodsCents, "sales_net_eu_services": s.SalesNetEUServicesCents,
+		"sales_net_non_eu_services": s.SalesNetNonEUServicesCents, "sales_net_zero_rated": s.SalesNetZeroRatedCents,
+		"sales_net_exempt": s.SalesNetExemptCents, "sales_net_out_of_scope": s.SalesNetOutOfScopeCents,
+		"purchases_exempt_net": s.PurchasesExemptNetCents, "purchases_out_of_scope_net": s.PurchasesOutOfScopeNetCents,
+		"purchases_non_deductible_vat":        s.PurchasesNonDeductibleVATCents,
+		"purchases_reverse_charge_deductible": s.PurchasesReverseChargeDeductibleCents,
+		"purchases_eu_goods_net":              s.PurchasesEUGoodsNetCents, "purchases_eu_goods_vat": s.PurchasesEUGoodsVATCents,
+		"purchases_eu_services_net": s.PurchasesEUServicesNetCents, "purchases_eu_services_vat": s.PurchasesEUServicesVATCents,
+		"purchases_non_eu_services_net": s.PurchasesNonEUServicesNetCents, "purchases_non_eu_services_vat": s.PurchasesNonEUServicesVATCents,
+		"manual_output_vat": s.ManualOutputVATCents, "manual_input_vat": s.ManualInputVATCents,
 	}
-	summary := map[string]any{"period": s.Period, "vat_registered": s.VATRegistered, "has_ledger_variance": s.HasLedgerVariance, "is_nil": s.IsNil, "is_filed": s.IsFiled, "is_overdue": s.IsOverdue, "history_conflict": s.HistoryConflict}
+	summary := map[string]any{"period": s.Period, "vat_registered": s.VATRegistered, "has_ledger_variance": s.HasLedgerVariance, "is_nil": s.IsNil, "is_filed": s.IsFiled, "is_overdue": s.IsOverdue, "history_conflict": s.HistoryConflict,
+		"can_mark_filed": s.CanMarkFiled, "has_unclassified_vat": s.HasUnclassifiedVAT, "unclassified_vat_postings": s.UnclassifiedVATPostings,
+		"event_documents": s.EventDocuments, "legacy_documents": s.LegacyDocuments}
+	if s.HasUnclassifiedVAT {
+		summary["error"] = fmt.Sprintf("%d manual VAT posting(s) are unclassified and excluded from every figure; classify them with journal_vat_classify before filing.", len(s.UnclassifiedVATPostings))
+	}
 	for name, cents := range amounts {
 		summary[name+"_cents"] = cents
 		summary[name+"_eur"] = money.FormatEUR(cents, cc.Lang)
 	}
-	summary["mytax_boxes"] = map[string]int64{"sales_vat_2550_cents": s.SalesVAT2550Cents, "sales_vat_1350_cents": s.SalesVAT1350Cents, "sales_vat_1000_cents": s.SalesVAT1000Cents, "sales_net_eu_b2b_cents": s.SalesNetEUB2BCents, "sales_net_zero_cents": s.SalesNetZeroCents, "purchases_reverse_charge_net_cents": s.PurchasesReverseChargeNetCents, "purchases_reverse_charge_vat_cents": s.PurchasesReverseChargeVATCents, "total_input_vat_cents": s.TotalInputVATCents, "net_payable_cents": s.NetPayableCents}
+	summary["mytax_boxes"] = map[string]int64{
+		"sales_vat_2550_cents": s.SalesVAT2550Cents, "sales_vat_2400_cents": s.SalesVAT2400Cents,
+		"sales_vat_1350_cents": s.SalesVAT1350Cents, "sales_vat_1400_cents": s.SalesVAT1400Cents,
+		"sales_vat_1000_cents": s.SalesVAT1000Cents, "sales_net_eu_b2b_cents": s.SalesNetEUB2BCents,
+		"sales_net_zero_cents": s.SalesNetZeroCents, "sales_net_zero_rated_cents": s.SalesNetZeroRatedCents,
+		"purchases_reverse_charge_net_cents": s.PurchasesReverseChargeNetCents, "purchases_reverse_charge_vat_cents": s.PurchasesReverseChargeVATCents,
+		"total_input_vat_cents": s.TotalInputVATCents, "net_payable_cents": s.NetPayableCents,
+	}
 	return ToolResult{Data: map[string]any{"summary": summary}, Summary: "Computed VAT return"}
 }
 

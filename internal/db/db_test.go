@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 )
 
 func TestOpenAndMigrateIdempotent(t *testing.T) {
@@ -27,8 +29,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 13 {
-		t.Fatalf("schema_migrations count = %d, want 13", migCount)
+	if migCount != 14 {
+		t.Fatalf("schema_migrations count = %d, want 14", migCount)
 	}
 
 	var accCount int
@@ -83,6 +85,33 @@ func databaseBeforeMigration(t *testing.T, before string) *sql.DB {
 		}
 	}
 	return sqlDB
+}
+
+func TestTaxFactsMigrationPreservesPostedAmountsWithoutBackfill(t *testing.T) {
+	database := databaseBeforeMigration(t, "0013_tax_facts.sql")
+	if _, err := database.Exec(`INSERT INTO company (id,name,business_id,vat_registered,vat_period,fy_start_month,created_at)
+		VALUES (1,'Existing Oy','1234567-8',1,'monthly',1,'2024-01-01');
+		INSERT INTO sales_invoices (id,date,due_date,status,total_net_cents,total_vat_cents,total_gross_cents,created_at)
+		VALUES (1,'2025-12-05','2025-12-19','paid',10000,1400,11400,'2025-12-05');
+		INSERT INTO sales_invoice_lines (invoice_id,description,qty_milli,unit_price_cents,vat_rate_bp,net_cents,vat_cents,gross_cents)
+		VALUES (1,'Food',1000,10000,1400,10000,1400,11400);
+		INSERT INTO purchase_invoices (id,supplier_name,date,due_date,vat_treatment,status,total_net_cents,total_vat_cents,total_gross_cents,created_at)
+		VALUES (1,'Supplier','2025-12-06','2025-12-20','domestic','unpaid',2000,510,2510,'2025-12-06');
+		INSERT INTO purchase_invoice_lines (invoice_id,description,account_id,qty_milli,unit_price_cents,vat_rate_bp,net_cents,vat_cents,gross_cents)
+		VALUES (1,'Work',(SELECT id FROM accounts WHERE code='6100'),1000,2000,2550,2000,510,2510)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	var events int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM tax_events`).Scan(&events); err != nil || events != 0 {
+		t.Fatalf("unexpected backfill: %d events, %v", events, err)
+	}
+	s, err := vat.ComputeReturn(t.Context(), database, vat.Period{Code: "2025-12"}, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil || s.LegacyDocuments != 2 || s.TotalOutputVATCents != 1400 || s.TotalInputVATCents != 510 || s.NetPayableCents != 890 {
+		t.Fatalf("migrated return: %+v, %v", s, err)
+	}
 }
 
 func TestCalendarMigrationPreservesLegacyDatesAndHistory(t *testing.T) {

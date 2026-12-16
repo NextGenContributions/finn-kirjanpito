@@ -52,6 +52,56 @@
     </div>
   </section>
 
+  {{if .VATPostings}}
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "journal.vat_postings"}}</h2>
+    <p class="field-hint">{{T .Lang "journal.vat_class_hint"}}</p>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{{T .Lang "common.account"}}</th>
+            <th class="num">{{T .Lang "common.debit"}}</th>
+            <th class="num">{{T .Lang "common.credit"}}</th>
+            <th>{{T .Lang "journal.vat_class"}}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .VATPostings}}
+          <tr>
+            <td><strong>{{.AccountCode}}</strong></td>
+            <td class="num">{{if gt .DebitCents 0}}{{FormatEUR .DebitCents $.Lang}}{{end}}</td>
+            <td class="num">{{if gt .CreditCents 0}}{{FormatEUR .CreditCents $.Lang}}{{end}}</td>
+            <td>
+              {{if .Managed}}{{T $.Lang "journal.vat_managed"}}
+              {{else if .Classification}}{{T $.Lang (printf "vatclass.%s" .Classification)}}{{if .RateBP}} · {{FormatVATRate .RateBP $.Lang}}{{end}}{{if .Note}} — {{.Note}}{{end}}
+              {{else}}
+              <span class="badge badge-danger">{{T $.Lang "journal.vat_unclassified"}}</span>
+              {{if not $.Detail.PeriodLocked}}
+              <form method="post" action="/journal/{{$.Detail.ID}}/vat-classify" class="form-inline">
+                <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                <input type="hidden" name="posting_id" value="{{.PostingID}}">
+                <select name="vat_class" aria-label="{{T $.Lang "journal.vat_class"}}">
+                  {{range $.VATClasses}}
+                  <option value="{{.}}">{{T $.Lang (printf "vatclass.%s" .)}}</option>
+                  {{end}}
+                </select>
+                <select name="vat_rate_bp" aria-label="{{T $.Lang "common.vat_rate"}}">{{template "rate_options" ($.RateSelect 0)}}</select>
+                <input type="text" name="vat_base" inputmode="decimal" placeholder="{{T $.Lang "journal.vat_base"}}" aria-label="{{T $.Lang "journal.vat_base"}}">
+                <input type="text" name="vat_note" placeholder="{{T $.Lang "journal.vat_note"}}" aria-label="{{T $.Lang "journal.vat_note"}}">
+                <button type="submit" class="btn btn-primary btn-sm">{{T $.Lang "journal.vat_classify"}}</button>
+              </form>
+              {{end}}
+              {{end}}
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
+
   <div class="two-col">
     <section class="card stack-md">
       <h2 class="section-title">{{T .Lang "journal.vouchers_title"}}</h2>

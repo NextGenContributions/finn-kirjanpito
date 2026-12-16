@@ -8,9 +8,9 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
-	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
@@ -19,6 +19,9 @@ import (
 type Period = tax.Period
 
 var ErrFilingConflict = errors.New("VAT period is incomplete, mismatched or conflicts with local filing history")
+
+// ErrUnclassifiedVAT indicates manual VAT postings in the period that have not been classified.
+var ErrUnclassifiedVAT = errors.New("VAT period has unclassified manual VAT postings; classify them before filing")
 
 func ParsePeriod(ctx context.Context, q ledger.Querier, code string) (Period, error) {
 	cal, err := tax.LoadCalendar(ctx, q)
@@ -33,22 +36,51 @@ type ReturnSummary struct {
 	Period        Period
 	VATRegistered bool
 
-	SalesNet2550Cents   int64
-	SalesVAT2550Cents   int64
-	SalesNet1350Cents   int64
-	SalesVAT1350Cents   int64
-	SalesNet1000Cents   int64
-	SalesVAT1000Cents   int64
-	SalesNetEUB2BCents  int64
-	SalesNetZeroCents   int64
-	TotalSalesNetCents  int64
-	SalesOutputVATCents int64
+	SalesNet2550Cents int64
+	SalesVAT2550Cents int64
+	// SalesNet2400Cents/SalesVAT2400Cents hold the general rate before 1 Sep 2024.
+	SalesNet2400Cents int64
+	SalesVAT2400Cents int64
+	SalesNet1400Cents int64
+	SalesVAT1400Cents int64
+	SalesNet1350Cents int64
+	SalesVAT1350Cents int64
+	SalesNet1000Cents int64
+	SalesVAT1000Cents int64
+	// SalesNetEUB2BCents is the total of EU goods and services (including legacy invoices).
+	SalesNetEUB2BCents         int64
+	SalesNetEUGoodsCents       int64
+	SalesNetEUServicesCents    int64
+	SalesNetNonEUServicesCents int64
+	// SalesNetZeroCents is zero-rated plus exempt turnover (including legacy invoices).
+	SalesNetZeroCents       int64
+	SalesNetZeroRatedCents  int64
+	SalesNetExemptCents     int64
+	SalesNetOutOfScopeCents int64
+	TotalSalesNetCents      int64
+	SalesOutputVATCents     int64
 
-	PurchasesDomesticNetCents      int64
+	PurchasesDomesticNetCents int64
+	// PurchasesDomesticVATCents is the deductible VAT on domestic purchases.
 	PurchasesDomesticVATCents      int64
-	PurchasesReverseChargeNetCents int64
-	PurchasesReverseChargeVATCents int64
-	TotalPurchasesNetCents         int64
+	PurchasesExemptNetCents        int64
+	PurchasesOutOfScopeNetCents    int64
+	PurchasesNonDeductibleVATCents int64
+	// PurchasesReverseCharge* are totals over EU goods, EU services and non-EU services.
+	PurchasesReverseChargeNetCents        int64
+	PurchasesReverseChargeVATCents        int64
+	PurchasesReverseChargeDeductibleCents int64
+	PurchasesEUGoodsNetCents              int64
+	PurchasesEUGoodsVATCents              int64
+	PurchasesEUServicesNetCents           int64
+	PurchasesEUServicesVATCents           int64
+	PurchasesNonEUServicesNetCents        int64
+	PurchasesNonEUServicesVATCents        int64
+	TotalPurchasesNetCents                int64
+
+	// ManualOutputVATCents/ManualInputVATCents come from classified manual VAT postings.
+	ManualOutputVATCents int64
+	ManualInputVATCents  int64
 
 	TotalOutputVATCents int64
 	TotalInputVATCents  int64
@@ -59,6 +91,13 @@ type ReturnSummary struct {
 	LedgerVarianceCents int64
 	HasLedgerVariance   bool
 
+	// UnclassifiedVATPostings are manual VAT-account postings with no tax classification.
+	// They are not summed into any box and block marking the period filed.
+	UnclassifiedVATPostings []ledger.VATPosting
+	HasUnclassifiedVAT      bool
+	EventDocuments          int
+	LegacyDocuments         int
+
 	IsNil           bool
 	IsFiled         bool
 	IsOverdue       bool
@@ -66,15 +105,40 @@ type ReturnSummary struct {
 	CanMarkFiled    bool
 }
 
-// ComputeReturn aggregates sales invoices, purchase invoices, and VAT ledger postings
-// for period as of today.
+// ErrUnknownTaxEvent indicates a stored tax event the calculator cannot place in a box.
+var ErrUnknownTaxEvent = errors.New("tax event cannot be mapped to a VAT return figure")
+
+func (s *ReturnSummary) addDomesticSale(rateBP int, net, vat int64) error {
+	switch rateBP {
+	case 2550:
+		s.SalesNet2550Cents += net
+		s.SalesVAT2550Cents += vat
+	case 2400:
+		s.SalesNet2400Cents += net
+		s.SalesVAT2400Cents += vat
+	case 1400:
+		s.SalesNet1400Cents += net
+		s.SalesVAT1400Cents += vat
+	case 1350:
+		s.SalesNet1350Cents += net
+		s.SalesVAT1350Cents += vat
+	case 1000:
+		s.SalesNet1000Cents += net
+		s.SalesVAT1000Cents += vat
+	default:
+		return fmt.Errorf("%w: rate %d bp", tax.ErrUnsupportedVATRate, rateBP)
+	}
+	s.SalesOutputVATCents += vat
+	return nil
+}
+
+// ComputeReturn aggregates tax events, legacy invoices without events, and VAT
+// ledger postings for period as of today.
 func ComputeReturn(ctx context.Context, q ledger.Querier, period Period, today time.Time) (ReturnSummary, error) {
-	comp, err := invoicing.LoadCompanyProfile(ctx, q)
+	cal, err := tax.LoadCalendar(ctx, q)
 	if err != nil {
 		return ReturnSummary{}, err
 	}
-
-	cal := comp.Calendar()
 	period, err = cal.ParsePeriod(period.Code, today)
 	if err != nil {
 		return ReturnSummary{}, err
@@ -82,35 +146,215 @@ func ComputeReturn(ctx context.Context, q ledger.Querier, period Period, today t
 	start, end := cal.ReturnBounds(period)
 	s := ReturnSummary{
 		Period:        period,
-		VATRegistered: comp.VATRegistered,
+		VATRegistered: cal.VATRegistered,
 	}
 
-	// 1. Finalised (non-draft, non-credited) sales invoice lines within period.
-	salesRows, err := q.QueryContext(
+	if err = s.addTaxEvents(ctx, q, start, end); err != nil {
+		return ReturnSummary{}, err
+	}
+	if err = s.addLegacySales(ctx, q, start, end); err != nil {
+		return ReturnSummary{}, err
+	}
+	if err = s.addLegacyPurchases(ctx, q, start, end); err != nil {
+		return ReturnSummary{}, err
+	}
+
+	s.TotalOutputVATCents = s.SalesOutputVATCents + s.PurchasesReverseChargeVATCents
+	s.TotalInputVATCents = s.PurchasesDomesticVATCents + s.PurchasesReverseChargeDeductibleCents + s.ManualInputVATCents
+	s.NetPayableCents = s.TotalOutputVATCents - s.TotalInputVATCents
+
+	if err = s.ledgerCrossCheck(ctx, q, start, end); err != nil {
+		return ReturnSummary{}, err
+	}
+	unclassified, err := ledger.ListUnclassifiedVATPostings(ctx, q, start, end)
+	if err != nil {
+		return ReturnSummary{}, err
+	}
+	s.UnclassifiedVATPostings = unclassified
+	s.HasUnclassifiedVAT = len(unclassified) > 0
+
+	s.IsNil = s.EventDocuments == 0 && s.LegacyDocuments == 0 && !s.HasUnclassifiedVAT &&
+		s.Ledger2960NetCents == 0 && s.Ledger1918NetCents == 0
+
+	filed, conflict, historyErr := filingStatus(ctx, q, period)
+	if historyErr != nil {
+		return ReturnSummary{}, historyErr
+	}
+	s.IsFiled, s.HistoryConflict = filed, conflict
+	s.CanMarkFiled = !s.IsFiled && !s.HistoryConflict && !s.HasUnclassifiedVAT && period.EndDate < today.Format(time.DateOnly)
+
+	if !s.IsFiled && !today.IsZero() {
+		todayStr := today.Format("2006-01-02")
+		if todayStr > period.DueDate {
+			s.IsOverdue = true
+		}
+	}
+
+	return s, nil
+}
+
+// addTaxEvents sums signed tax events by tax date. Credits and reversals carry
+// negative amounts at the original rate, so document status never decides tax.
+func (s *ReturnSummary) addTaxEvents(ctx context.Context, q ledger.Querier, start, end string) error {
+	rows, err := q.QueryContext(ctx,
+		`SELECT source_type, role, treatment, rate_bp,
+		        COALESCE(SUM(base_cents), 0), COALESCE(SUM(vat_cents), 0), COALESCE(SUM(deductible_cents), 0)
+		 FROM tax_events
+		 WHERE tax_date >= ? AND tax_date <= ?
+		 GROUP BY source_type, role, treatment, rate_bp
+		 ORDER BY source_type, role, treatment, rate_bp`, start, end)
+	if err != nil {
+		return fmt.Errorf("query tax events: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var source, role, treatment string
+		var rateBP int
+		var base, vat, deductible int64
+		if err := rows.Scan(&source, &role, &treatment, &rateBP, &base, &vat, &deductible); err != nil {
+			return fmt.Errorf("scan tax events: %w", err)
+		}
+		if err := s.addEvent(source, role, treatment, rateBP, base, vat, deductible); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate tax events: %w", err)
+	}
+	return q.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM (SELECT DISTINCT source_type, source_id FROM tax_events WHERE tax_date >= ? AND tax_date <= ?)`,
+		start, end).Scan(&s.EventDocuments)
+}
+
+func (s *ReturnSummary) addEvent(source, role, treatment string, rateBP int, base, vat, deductible int64) error {
+	unknown := fmt.Errorf("%w: %s %s %s", ErrUnknownTaxEvent, source, role, treatment)
+	code := tax.VATCode(treatment)
+	// Adjustments can carry an older rate version than their own tax date.
+	if !tax.KnownVATRate(rateBP) || (rateBP == 0 && (code.IsDomesticRated() || role == ledger.TaxRoleReverseInput || role == ledger.TaxRoleReverseOutput)) {
+		return fmt.Errorf("%w: %s at %d bp", tax.ErrUnsupportedVATRate, treatment, rateBP)
+	}
+	switch role {
+	case ledger.TaxRoleOutput:
+		switch {
+		case treatment == ledger.VATClassOutputDomestic:
+			s.ManualOutputVATCents += vat
+			s.TotalSalesNetCents += base
+			return s.addDomesticSale(rateBP, base, vat)
+		case code == tax.CodeNotVATLiable:
+			return nil
+		case code.IsDomesticRated():
+			s.TotalSalesNetCents += base
+			return s.addDomesticSale(rateBP, base, vat)
+		}
+		s.TotalSalesNetCents += base
+		switch code {
+		case tax.CodeEUGoods:
+			s.SalesNetEUGoodsCents += base
+			s.SalesNetEUB2BCents += base
+		case tax.CodeEUServices:
+			s.SalesNetEUServicesCents += base
+			s.SalesNetEUB2BCents += base
+		case tax.CodeNonEUServices:
+			s.SalesNetNonEUServicesCents += base
+		case tax.CodeZeroRatedExport:
+			s.SalesNetZeroRatedCents += base
+			s.SalesNetZeroCents += base
+		case tax.CodeExempt:
+			s.SalesNetExemptCents += base
+			s.SalesNetZeroCents += base
+		case tax.CodeOutOfScope:
+			s.SalesNetOutOfScopeCents += base
+		default:
+			return unknown
+		}
+	case ledger.TaxRoleInput:
+		switch {
+		case treatment == ledger.VATClassInputDeductible:
+			s.ManualInputVATCents += deductible
+		case treatment == ledger.VATClassNonDeductible:
+			s.PurchasesNonDeductibleVATCents += vat
+		case code == tax.CodeNotVATLiable:
+			return nil
+		case code == tax.CodeOutOfScope:
+			s.PurchasesOutOfScopeNetCents += base
+			s.TotalPurchasesNetCents += base
+		case code.IsDomesticRated() || code == tax.CodeExempt:
+			s.PurchasesDomesticNetCents += base
+			s.PurchasesDomesticVATCents += deductible
+			s.PurchasesNonDeductibleVATCents += vat - deductible
+			s.TotalPurchasesNetCents += base
+			if code == tax.CodeExempt {
+				s.PurchasesExemptNetCents += base
+			}
+		default:
+			return unknown
+		}
+	case ledger.TaxRoleReverseOutput:
+		switch treatment {
+		case string(tax.CodeEUGoods), ledger.VATClassReverseChargeEUGoods:
+			s.PurchasesEUGoodsNetCents += base
+			s.PurchasesEUGoodsVATCents += vat
+		case string(tax.CodeEUServices), ledger.VATClassReverseChargeEUServices:
+			s.PurchasesEUServicesNetCents += base
+			s.PurchasesEUServicesVATCents += vat
+		case string(tax.CodeNonEUServices), ledger.VATClassReverseChargeNonEU:
+			s.PurchasesNonEUServicesNetCents += base
+			s.PurchasesNonEUServicesVATCents += vat
+		default:
+			return unknown
+		}
+		s.PurchasesReverseChargeNetCents += base
+		s.PurchasesReverseChargeVATCents += vat
+		if source == ledger.TaxSourcePurchaseInvoice {
+			s.TotalPurchasesNetCents += base
+		}
+	case ledger.TaxRoleReverseInput:
+		switch treatment {
+		case string(tax.CodeEUGoods), string(tax.CodeEUServices), string(tax.CodeNonEUServices),
+			ledger.VATClassReverseChargeEUGoods, ledger.VATClassReverseChargeEUServices, ledger.VATClassReverseChargeNonEU:
+		default:
+			return unknown
+		}
+		s.PurchasesReverseChargeDeductibleCents += deductible
+		s.PurchasesNonDeductibleVATCents += vat - deductible
+	default:
+		return unknown
+	}
+	return nil
+}
+
+// addLegacySales is the compatibility path for invoices finalised before tax
+// events existed. It keeps their original status-based behaviour unchanged.
+func (s *ReturnSummary) addLegacySales(ctx context.Context, q ledger.Querier, start, end string) error {
+	rows, err := q.QueryContext(
 		ctx,
-		`SELECT si.vat_treatment, sl.vat_rate_bp, COALESCE(SUM(sl.net_cents), 0), COALESCE(SUM(sl.vat_cents), 0)
+		`SELECT si.id, si.vat_treatment, sl.vat_rate_bp, SUM(sl.net_cents), SUM(sl.vat_cents)
 		 FROM sales_invoices si
 		 JOIN sales_invoice_lines sl ON sl.invoice_id = si.id
 		 WHERE si.status IN ('sent', 'paid')
 		   AND si.vat_scope_reason = ''
 		   AND si.date >= ? AND si.date <= ?
-		 GROUP BY si.vat_treatment, sl.vat_rate_bp`,
+		   AND NOT EXISTS (SELECT 1 FROM tax_events te WHERE te.source_type = 'sales_invoice' AND te.source_id = si.id)
+		 GROUP BY si.id, sl.vat_rate_bp ORDER BY si.id`,
 		start, end,
 	)
 	if err != nil {
-		return ReturnSummary{}, fmt.Errorf("query vat sales: %w", err)
+		return fmt.Errorf("query vat sales: %w", err)
 	}
-	defer salesRows.Close()
+	defer rows.Close()
 
-	var salesDocs int
-	for salesRows.Next() {
+	var lastID int64
+	for rows.Next() {
 		var treatment string
 		var rateBP int
-		var netCents, vatCents int64
-		if scanErr := salesRows.Scan(&treatment, &rateBP, &netCents, &vatCents); scanErr != nil {
-			return ReturnSummary{}, fmt.Errorf("scan vat sales: %w", scanErr)
+		var id, netCents, vatCents int64
+		if scanErr := rows.Scan(&id, &treatment, &rateBP, &netCents, &vatCents); scanErr != nil {
+			return fmt.Errorf("scan vat sales: %w", scanErr)
 		}
-		salesDocs++
+		if id != lastID {
+			s.LegacyDocuments++
+			lastID = id
+		}
 		s.TotalSalesNetCents += netCents
 		s.SalesOutputVATCents += vatCents
 
@@ -124,109 +368,95 @@ func ComputeReturn(ctx context.Context, q ledger.Querier, period Period, today t
 			case 2550:
 				s.SalesNet2550Cents += netCents
 				s.SalesVAT2550Cents += vatCents
-			case 1350, 1400:
+			case 2400:
+				s.SalesNet2400Cents += netCents
+				s.SalesVAT2400Cents += vatCents
+			case 1400:
+				s.SalesNet1400Cents += netCents
+				s.SalesVAT1400Cents += vatCents
+			case 1350:
 				s.SalesNet1350Cents += netCents
 				s.SalesVAT1350Cents += vatCents
 			case 1000:
 				s.SalesNet1000Cents += netCents
 				s.SalesVAT1000Cents += vatCents
-			default:
+			case 0:
 				s.SalesNetZeroCents += netCents
+			default:
+				return fmt.Errorf("%w: legacy sales line at %d bp", tax.ErrUnsupportedVATRate, rateBP)
 			}
 		}
 	}
-	if rowErr := salesRows.Err(); rowErr != nil {
-		return ReturnSummary{}, fmt.Errorf("iterate vat sales: %w", rowErr)
+	if rowErr := rows.Err(); rowErr != nil {
+		return fmt.Errorf("iterate vat sales: %w", rowErr)
 	}
+	return nil
+}
 
-	// 2. Non-reversed purchase invoices within period.
-	purchRows, err := q.QueryContext(
+// addLegacyPurchases is the compatibility path for purchases booked before tax events existed.
+func (s *ReturnSummary) addLegacyPurchases(ctx context.Context, q ledger.Querier, start, end string) error {
+	rows, err := q.QueryContext(
 		ctx,
 		`SELECT vat_treatment, COALESCE(SUM(total_net_cents), 0), COALESCE(SUM(total_vat_cents), 0), COUNT(*)
-		 FROM purchase_invoices
+		 FROM purchase_invoices pi
 		 WHERE status != 'reversed'
 		   AND date >= ? AND date <= ?
+		   AND NOT EXISTS (SELECT 1 FROM tax_events te WHERE te.source_type = 'purchase_invoice' AND te.source_id = pi.id)
 		 GROUP BY vat_treatment`,
 		start, end,
 	)
 	if err != nil {
-		return ReturnSummary{}, fmt.Errorf("query vat purchases: %w", err)
+		return fmt.Errorf("query vat purchases: %w", err)
 	}
-	defer purchRows.Close()
+	defer rows.Close()
 
-	var purchDocs int
-	for purchRows.Next() {
+	for rows.Next() {
 		var treatment string
 		var netCents, vatCents int64
 		var cnt int
-		if scanErr := purchRows.Scan(&treatment, &netCents, &vatCents, &cnt); scanErr != nil {
-			return ReturnSummary{}, fmt.Errorf("scan vat purchases: %w", scanErr)
+		if scanErr := rows.Scan(&treatment, &netCents, &vatCents, &cnt); scanErr != nil {
+			return fmt.Errorf("scan vat purchases: %w", scanErr)
 		}
-		purchDocs += cnt
+		s.LegacyDocuments += cnt
 		s.TotalPurchasesNetCents += netCents
 		switch treatment {
 		case "reverse_charge", "eu_b2b":
 			s.PurchasesReverseChargeNetCents += netCents
 			s.PurchasesReverseChargeVATCents += vatCents
+			s.PurchasesReverseChargeDeductibleCents += vatCents
 		default:
 			s.PurchasesDomesticNetCents += netCents
 			s.PurchasesDomesticVATCents += vatCents
 		}
 	}
-	if err := purchRows.Err(); err != nil {
-		return ReturnSummary{}, fmt.Errorf("iterate vat purchases: %w", err)
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate vat purchases: %w", err)
 	}
+	return nil
+}
 
-	s.TotalOutputVATCents = s.SalesOutputVATCents + s.PurchasesReverseChargeVATCents
-	s.TotalInputVATCents = s.PurchasesDomesticVATCents + s.PurchasesReverseChargeVATCents
-	s.NetPayableCents = s.TotalOutputVATCents - s.TotalInputVATCents
-
-	// 3. Cross-check against posted 2960 (VAT payable) and 1918 (VAT receivable) ledger activity.
-	if err := q.QueryRowContext(
-		ctx,
-		`SELECT COALESCE(SUM(p.credit_cents - p.debit_cents), 0)
+// ledgerCrossCheck compares the computed return with posted 2960/1918 activity.
+// Entries with tax events are dated by their tax point; postings noted as VAT
+// settlements (payments, refunds, transfers) are excluded.
+func (s *ReturnSummary) ledgerCrossCheck(ctx context.Context, q ledger.Querier, start, end string) error {
+	const ledgerSum = `SELECT COALESCE(SUM(%s), 0)
 		 FROM postings p
 		 JOIN accounts a ON a.id = p.account_id
 		 JOIN journal_entries j ON j.id = p.entry_id
-		 WHERE a.code = '2960' AND j.date >= ? AND j.date <= ?`,
-		start, end,
-	).Scan(&s.Ledger2960NetCents); err != nil {
-		return ReturnSummary{}, fmt.Errorf("query ledger 2960: %w", err)
+		 LEFT JOIN (SELECT journal_entry_id, MIN(tax_date) AS tax_date FROM tax_events GROUP BY journal_entry_id) te
+		   ON te.journal_entry_id = j.id
+		 WHERE a.code = ? AND COALESCE(te.tax_date, j.date) >= ? AND COALESCE(te.tax_date, j.date) <= ?
+		   AND NOT EXISTS (SELECT 1 FROM journal_vat_classifications c WHERE c.posting_id = p.id AND c.classification = 'settlement')`
+	if err := q.QueryRowContext(ctx, fmt.Sprintf(ledgerSum, "p.credit_cents - p.debit_cents"), "2960", start, end).Scan(&s.Ledger2960NetCents); err != nil {
+		return fmt.Errorf("query ledger 2960: %w", err)
 	}
-	if err := q.QueryRowContext(
-		ctx,
-		`SELECT COALESCE(SUM(p.debit_cents - p.credit_cents), 0)
-		 FROM postings p
-		 JOIN accounts a ON a.id = p.account_id
-		 JOIN journal_entries j ON j.id = p.entry_id
-		 WHERE a.code = '1918' AND j.date >= ? AND j.date <= ?`,
-		start, end,
-	).Scan(&s.Ledger1918NetCents); err != nil {
-		return ReturnSummary{}, fmt.Errorf("query ledger 1918: %w", err)
+	if err := q.QueryRowContext(ctx, fmt.Sprintf(ledgerSum, "p.debit_cents - p.credit_cents"), "1918", start, end).Scan(&s.Ledger1918NetCents); err != nil {
+		return fmt.Errorf("query ledger 1918: %w", err)
 	}
-
 	ledgerNetPayable := s.Ledger2960NetCents - s.Ledger1918NetCents
 	s.LedgerVarianceCents = s.NetPayableCents - ledgerNetPayable
 	s.HasLedgerVariance = s.LedgerVarianceCents != 0
-
-	// 4. Nil check & filed status.
-	s.IsNil = salesDocs == 0 && purchDocs == 0 && s.Ledger2960NetCents == 0 && s.Ledger1918NetCents == 0
-
-	filed, conflict, historyErr := filingStatus(ctx, q, period)
-	if historyErr != nil {
-		return ReturnSummary{}, historyErr
-	}
-	s.IsFiled, s.HistoryConflict = filed, conflict
-	s.CanMarkFiled = !s.IsFiled && !s.HistoryConflict && period.EndDate < today.Format(time.DateOnly)
-
-	if !s.IsFiled && !today.IsZero() {
-		todayStr := today.Format("2006-01-02")
-		if todayStr > period.DueDate {
-			s.IsOverdue = true
-		}
-	}
-
-	return s, nil
+	return nil
 }
 
 // A local mark is not proof of submission. Never infer a filing from a lock or
@@ -278,6 +508,14 @@ func MarkPeriodFiled(ctx context.Context, db *sql.DB, period Period, userID *int
 	if done {
 		return nil
 	}
+	start, end := cal.ReturnBounds(period)
+	unclassified, err := ledger.ListUnclassifiedVATPostings(ctx, tx, start, end)
+	if err != nil {
+		return err
+	}
+	if len(unclassified) > 0 {
+		return fmt.Errorf("%w (%d)", ErrUnclassifiedVAT, len(unclassified))
+	}
 	for _, m := range period.Months {
 		if err := ledger.LockPeriod(ctx, tx, m, "vat", userID); err != nil {
 			return err
@@ -323,6 +561,39 @@ func ExportCSV(s ReturnSummary, lang string) ([]byte, error) {
 		{s.Period.Code, s.Period.DueDate, filedLabel(s), "total_output_vat", money.FormatAmount(s.TotalOutputVATCents, lang)},
 		{s.Period.Code, s.Period.DueDate, filedLabel(s), "total_input_vat", money.FormatAmount(s.TotalInputVATCents, lang)},
 		{s.Period.Code, s.Period.DueDate, filedLabel(s), "net_vat_payable", money.FormatAmount(s.NetPayableCents, lang)},
+	}
+	extra := []struct {
+		item  string
+		cents int64
+	}{
+		{"sales_net_24_0", s.SalesNet2400Cents},
+		{"sales_vat_24_0", s.SalesVAT2400Cents},
+		{"sales_net_14_0", s.SalesNet1400Cents},
+		{"sales_vat_14_0", s.SalesVAT1400Cents},
+		{"sales_net_eu_goods_0", s.SalesNetEUGoodsCents},
+		{"sales_net_eu_services_0", s.SalesNetEUServicesCents},
+		{"sales_net_non_eu_services", s.SalesNetNonEUServicesCents},
+		{"sales_net_zero_rated", s.SalesNetZeroRatedCents},
+		{"sales_net_exempt", s.SalesNetExemptCents},
+		{"sales_net_out_of_scope", s.SalesNetOutOfScopeCents},
+		{"purchases_exempt_net", s.PurchasesExemptNetCents},
+		{"purchases_out_of_scope_net", s.PurchasesOutOfScopeNetCents},
+		{"purchases_eu_goods_net", s.PurchasesEUGoodsNetCents},
+		{"purchases_eu_goods_vat", s.PurchasesEUGoodsVATCents},
+		{"purchases_eu_services_net", s.PurchasesEUServicesNetCents},
+		{"purchases_eu_services_vat", s.PurchasesEUServicesVATCents},
+		{"purchases_non_eu_services_net", s.PurchasesNonEUServicesNetCents},
+		{"purchases_non_eu_services_vat", s.PurchasesNonEUServicesVATCents},
+		{"purchases_reverse_charge_deductible_vat", s.PurchasesReverseChargeDeductibleCents},
+		{"purchases_non_deductible_vat", s.PurchasesNonDeductibleVATCents},
+		{"manual_output_vat", s.ManualOutputVATCents},
+		{"manual_input_vat", s.ManualInputVATCents},
+	}
+	for _, r := range extra {
+		rows = append(rows, []string{s.Period.Code, s.Period.DueDate, filedLabel(s), r.item, money.FormatAmount(r.cents, lang)})
+	}
+	if s.HasUnclassifiedVAT {
+		rows = append(rows, []string{s.Period.Code, s.Period.DueDate, filedLabel(s), "unclassified_vat_postings", strconv.Itoa(len(s.UnclassifiedVATPostings))})
 	}
 
 	if err := w.WriteAll(rows); err != nil {

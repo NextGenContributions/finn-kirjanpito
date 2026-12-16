@@ -14,6 +14,12 @@ A voucher must clearly show:
 
 Bank statement lines alone are usually **not** enough for purchases because they do not show what was bought or how much VAT was charged. Always attach the original PDF invoice or a clear photo of the paper receipt.
 
+## Entering a receipt
+
+Choose **Including VAT** when copying amounts from a receipt: the app splits net and VAT per line, rounding to the cent, and stores the split. Type the receipt total and VAT to have mismatches refused. Set a lower deductible share for mixed-use or non-deductible costs; the non-deductible VAT is added to the expense, never dropped.
+
+If the supplier charged Finnish VAT, choose **Domestic** and enter the actual rate even if you cannot deduct it. For a VAT-exempt purchase, enter 0 % and select the exemption grounds on the invoice or line. Use **Outside the scope** only when the purchase is outside Finnish VAT, not simply because the VAT is non-deductible.
+
 ## Paper receipts can be digitised
 
 Under Finnish accounting law, you may photograph or scan paper receipts and store them digitally (PDF, JPG, or PNG), provided the digital image is complete, legible, and preserved safely for the entire statutory retention period. Thermal paper receipts fade quickly, so photographing them immediately is good practice.
