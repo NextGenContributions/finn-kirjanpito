@@ -308,7 +308,7 @@ func TestPurchaseInvoicesDomesticReverseChargeAndNonVAT(t *testing.T) {
 			t.Fatalf("get 6100: %v", err)
 		}
 
-		pid, err := CreatePurchaseInvoice(ctx, sqlDB, PurchaseInvoiceInput{
+		pid, err := postWithReceipt(t, sqlDB, PurchaseInvoiceInput{
 			SupplierName: "AWS EMEA SARL",
 			InvoiceRef:   "AWS-2026-01",
 			Date:         "2026-05-10",
@@ -317,7 +317,7 @@ func TestPurchaseInvoicesDomesticReverseChargeAndNonVAT(t *testing.T) {
 			Lines: []PurchaseLineInput{
 				{Description: "Cloud hosting", AccountID: acc6100.ID, QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550},
 			},
-		}, nil)
+		})
 		if err != nil {
 			t.Fatalf("CreatePurchaseInvoice reverse_charge: %v", err)
 		}
@@ -420,10 +420,10 @@ func TestInvoiceVATLiabilityAtTaxPoint(t *testing.T) {
 		if sale.TotalVATCents != want || int64(sale.Lines[0].VATRateBP) != want || (sale.VATScopeReason == "") != tc.liable {
 			t.Fatalf("sale on %s: %+v", tc.date, sale)
 		}
-		pid, err := CreatePurchaseInvoice(ctx, database, PurchaseInvoiceInput{
+		pid, err := postWithReceipt(t, database, PurchaseInvoiceInput{
 			SupplierName: "Supplier", Date: tc.date, DueDate: "2025-10-01", VATTreatment: "non_eu_services",
 			Lines: []PurchaseLineInput{{Description: "SaaS", AccountID: expense.ID, QtyMilli: 1000, UnitPriceCents: 10000, VATRateBP: 2550}},
-		}, nil)
+		})
 		if !tc.liable {
 			if !errors.Is(err, ErrInvalidVATDate) {
 				t.Fatalf("reverse charge outside liability on %s: %v", tc.date, err)

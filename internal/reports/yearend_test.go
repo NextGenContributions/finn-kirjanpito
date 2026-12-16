@@ -102,8 +102,9 @@ func TestClosingEntryMultiYearAndYearLock(t *testing.T) {
 
 	// Year 2025: +€1,000 sales, -€300 expense => €700 profit.
 	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
-		Date:        "2025-05-10",
-		Description: "2025 sales",
+		SupportReference: "Test archive #1",
+		Date:             "2025-05-10",
+		Description:      "2025 sales",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc1910, DebitCents: 100000},
 			{AccountID: acc4000, CreditCents: 100000},
@@ -112,8 +113,9 @@ func TestClosingEntryMultiYearAndYearLock(t *testing.T) {
 		t.Fatalf("2025 sales: %v", err)
 	}
 	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
-		Date:        "2025-06-10",
-		Description: "2025 expense",
+		SupportReference: "Test archive #1",
+		Date:             "2025-06-10",
+		Description:      "2025 expense",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc6100, DebitCents: 30000},
 			{AccountID: acc1910, CreditCents: 30000},
@@ -136,8 +138,9 @@ func TestClosingEntryMultiYearAndYearLock(t *testing.T) {
 		t.Fatalf("LockYear 2025: %v", lockYearErr)
 	}
 	if _, createEntryErr := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
-		Date:        "2025-08-01",
-		Description: "Late entry in locked year",
+		SupportReference: "Test archive #1",
+		Date:             "2025-08-01",
+		Description:      "Late entry in locked year",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc1910, DebitCents: 100},
 			{AccountID: acc4000, CreditCents: 100},
@@ -148,8 +151,9 @@ func TestClosingEntryMultiYearAndYearLock(t *testing.T) {
 
 	// Year 2026: +€500 sales, -€100 expense => €400 profit.
 	if _, createEntryErr := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
-		Date:        "2026-03-10",
-		Description: "2026 sales",
+		SupportReference: "Test archive #1",
+		Date:             "2026-03-10",
+		Description:      "2026 sales",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc1910, DebitCents: 50000},
 			{AccountID: acc4000, CreditCents: 50000},
@@ -158,8 +162,9 @@ func TestClosingEntryMultiYearAndYearLock(t *testing.T) {
 		t.Fatalf("2026 sales: %v", createEntryErr)
 	}
 	if _, createEntryErr := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
-		Date:        "2026-04-10",
-		Description: "2026 expense",
+		SupportReference: "Test archive #1",
+		Date:             "2026-04-10",
+		Description:      "2026 expense",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc6100, DebitCents: 10000},
 			{AccountID: acc1910, CreditCents: 10000},
@@ -261,7 +266,8 @@ func fileVAT(t *testing.T, sqlDB *sql.DB, code string, userID *int64) {
 
 func postLines(sqlDB *sql.DB, date string, debit, credit int64) error {
 	_, err := ledger.CreateEntry(context.Background(), sqlDB, ledger.EntryInput{
-		Date: date, Description: "Adjustment " + date,
+		SupportReference: "Test archive #1",
+		Date:             date, Description: "Adjustment " + date,
 		Lines: []ledger.PostingInput{{AccountID: debit, DebitCents: 1000}, {AccountID: credit, CreditCents: 1000}},
 	})
 	return err

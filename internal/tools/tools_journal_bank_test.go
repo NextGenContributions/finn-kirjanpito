@@ -54,7 +54,7 @@ func TestJournalBankTools(t *testing.T) {
 	}
 	names := []string{"journal_entries_list", "journal_entry_get", "journal_entry_create", "journal_entry_reverse", "journal_entry_attach_voucher", "journal_vat_classify", "bank_status_get", "bank_import_preview", "bank_import_commit", "bank_transactions_list", "bank_transaction_match_invoice", "bank_transaction_create_entry", "bank_transaction_ignore", "payment_undo"}
 	// Five Appendix A.1 agent-only tools are deferred until Phase 6.
-	if len(r.List(cc)) != 66 {
+	if len(r.List(cc)) != 71 {
 		t.Fatalf("registered tools: %d", len(r.List(cc)))
 	}
 	for _, name := range names {
@@ -70,11 +70,11 @@ func TestJournalBankTools(t *testing.T) {
 		}
 	}
 	journalDirty := []string{"journal", "accounts", "reports", "dashboard", "vat"}
-	input := `{"date":"2026-01-01","description":"Capital","lines":[{"account_code":"1910","debit_cents":10000,"credit_cents":0},{"account_code":"2080","debit_cents":0,"credit_cents":10000}]}`
+	input := `{"support_reference":"Archive #1","date":"2026-01-01","description":"Capital","lines":[{"account_code":"1910","debit_cents":10000,"credit_cents":0},{"account_code":"2080","debit_cents":0,"credit_cents":10000}]}`
 	if result := call("journal_entry_create", strings.Replace(input, `"credit_cents":10000`, `"credit_cents":9999`, 1)); result.ErrorCode != "unbalanced_entry" {
 		t.Fatalf("unbalanced: %+v", result)
 	}
-	if result := call("journal_entry_create", `{"date":"2026-01-01","description":"x","lines":[{"account_code":"1910","debit_cents":1,"credit_cents":0}]}`); !result.IsError {
+	if result := call("journal_entry_create", `{"support_reference":"Archive #1","date":"2026-01-01","description":"x","lines":[{"account_code":"1910","debit_cents":1,"credit_cents":0}]}`); !result.IsError {
 		t.Fatalf("too few lines: %+v", result)
 	}
 	entryID := ok("journal_entry_create", input, "journal_entry_created", journalDirty)["id"].(int64)

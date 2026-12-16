@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
@@ -38,6 +39,8 @@ type PurchaseLineInput struct {
 
 // PurchaseInvoiceInput holds fields for creating a purchase invoice.
 type PurchaseInvoiceInput struct {
+	PurchaseEvidence
+	Store        *files.Store `json:"-"`
 	SupplierName string
 	ContactID    *int64
 	InvoiceRef   string
@@ -98,6 +101,7 @@ func (l PurchaseLine) AccountName(lang string) string {
 
 // PurchaseInvoice represents a row in purchase_invoices.
 type PurchaseInvoice struct {
+	PurchaseEvidence
 	ID              int64
 	SupplierName    string
 	ContactID       *int64
@@ -122,14 +126,15 @@ func (p PurchaseInvoice) Legacy() bool { return p.VATScenario == "" }
 
 // MissingReceipt reports whether this purchase has no attached voucher.
 func (p PurchaseInvoice) MissingReceipt() bool {
-	return p.VoucherID == nil && p.Status != "reversed"
+	return p.VoucherID == nil && p.OverrideType == "" && p.Status != "reversed"
 }
 
 // PurchaseInvoiceDetail pairs a PurchaseInvoice with its lines and optional contact.
 type PurchaseInvoiceDetail struct {
 	PurchaseInvoice
-	Lines   []PurchaseLine
-	Contact *Contact
+	Lines     []PurchaseLine
+	Contact   *Contact
+	Documents []PurchaseDocument
 }
 
 // CreatePurchaseInvoice creates a purchase invoice, its lines, and posts the corresponding double-entry
@@ -150,6 +155,17 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 	if err != nil {
 		return 0, err
 	}
+	draft, err := reviewEvidence(ctx, tx, norm, lines, userID)
+	if err != nil {
+		return 0, err
+	}
+	if draft.InvoiceID != 0 {
+		return draft.InvoiceID, nil
+	}
+	var primary *int64
+	if len(draft.Documents) > 0 {
+		primary = &draft.Documents[0].ID
+	}
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	res, err := tx.ExecContext(
@@ -158,10 +174,10 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 			supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment, status,
 			vat_date, vat_scenario, price_basis,
 			total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, voucher_id, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'unpaid', ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, 'unpaid', ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
 		norm.SupplierName, norm.ContactID, norm.InvoiceRef, norm.Date, norm.DueDate, norm.coarseTreatment,
 		norm.VATDate, norm.VATTreatment, norm.PriceBasis,
-		netSum, vatSum, grossSum, now,
+		netSum, vatSum, grossSum, primary, now,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("insert purchase invoice: %w", err)
@@ -240,13 +256,14 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 	}
 	srcID := invID
 	entryID, err := ledger.PostEntry(ctx, tx, ledger.EntryInput{
-		Date:        norm.Date,
-		Description: desc,
-		SourceType:  "purchase_invoice",
-		SourceID:    &srcID,
-		CreatedBy:   userID,
-		Lines:       postings,
-		TaxEvents:   events,
+		Date:             norm.Date,
+		Description:      desc,
+		SourceType:       "purchase_invoice",
+		SupportReference: draft.OverrideReference,
+		SourceID:         &srcID,
+		CreatedBy:        userID,
+		Lines:            postings,
+		TaxEvents:        events,
 	})
 	if err != nil {
 		return 0, err
@@ -254,6 +271,9 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 
 	if _, err := tx.ExecContext(ctx, `UPDATE purchase_invoices SET journal_entry_id = ? WHERE id = ?`, entryID, invID); err != nil {
 		return 0, fmt.Errorf("link purchase journal entry: %w", err)
+	}
+	if err := linkEvidence(ctx, tx, draft, invID, entryID, userID); err != nil {
+		return 0, err
 	}
 	if err := ledger.WriteAudit(ctx, tx, userID, "purchase_invoice_created", "purchase_invoices", &invID, desc); err != nil {
 		return 0, err
@@ -264,23 +284,33 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 	return invID, nil
 }
 
-// AttachPurchaseVoucher links an uploaded voucher ID to a purchase invoice and writes an audit row.
-func AttachPurchaseVoucher(ctx context.Context, db *sql.DB, purchaseID, voucherID int64, userID *int64) error {
+// AttachLegacyReceipt fills a missing historical link; never replace posted evidence.
+func AttachLegacyReceipt(ctx context.Context, db *sql.DB, store *files.Store, purchaseID int64, upload files.Upload, userID *int64) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin attach voucher: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := tx.ExecContext(ctx, `UPDATE purchase_invoices SET voucher_id = ? WHERE id = ?`, voucherID, purchaseID)
+	p, err := GetPurchaseInvoice(ctx, tx, purchaseID)
 	if err != nil {
-		return fmt.Errorf("attach voucher to purchase: %w", err)
+		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return ErrPurchaseInvoiceNotFound
+	if !p.MissingReceipt() || p.DraftID != 0 || p.JournalEntryID == nil {
+		return ErrInvalidStatusTransition
 	}
-	if err := ledger.WriteAudit(ctx, tx, userID, "purchase_voucher_attached", "purchase_invoices", &purchaseID, fmt.Sprintf("voucher #%d", voucherID)); err != nil {
+	year, err := time.Parse(time.DateOnly, p.Date)
+	if err != nil {
+		return err
+	}
+	v, err := files.SaveVoucherTx(ctx, tx, store, p.JournalEntryID, userID, upload, year.Year())
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE purchase_invoices SET voucher_id=? WHERE id=?`, v.ID, purchaseID); err != nil {
+		return err
+	}
+	if err := ledger.WriteAudit(ctx, tx, userID, "purchase_voucher_attached", "purchase_invoices", &purchaseID, fmt.Sprintf("voucher #%d", v.ID)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -399,6 +429,9 @@ func ReversePurchaseInvoice(ctx context.Context, db *sql.DB, id int64, reverseDa
 	if _, err := tx.ExecContext(ctx, `UPDATE purchase_invoices SET status = 'reversed' WHERE id = ?`, id); err != nil {
 		return 0, fmt.Errorf("mark purchase reversed: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `UPDATE purchase_drafts SET status='archived' WHERE invoice_id=?`, id); err != nil {
+		return 0, err
+	}
 	if err := ledger.WriteAudit(ctx, tx, userID, "purchase_invoice_reversed", "purchase_invoices", &id, detail.SupplierName); err != nil {
 		return 0, err
 	}
@@ -416,16 +449,17 @@ func GetPurchaseInvoice(ctx context.Context, q ledger.Querier, id int64) (Purcha
 // ListPurchaseInvoices returns purchase invoices ordered newest first, optionally filtered by status.
 func ListPurchaseInvoices(ctx context.Context, q ledger.Querier, statusFilter string) ([]PurchaseInvoice, error) {
 	query := `
-		SELECT id, supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment, status,
+		SELECT p.id, supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment, p.status,
 		       vat_date, vat_scenario, price_basis,
-		       total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, voucher_id, created_at
-		FROM purchase_invoices`
+		       total_net_cents, total_vat_cents, total_gross_cents, p.journal_entry_id, voucher_id, p.created_at,
+		       COALESCE(d.id,0),COALESCE(d.override_type,'')
+		FROM purchase_invoices p LEFT JOIN purchase_drafts d ON d.invoice_id=p.id`
 	var args []any
 	if statusFilter == "unpaid" || statusFilter == "paid" || statusFilter == "reversed" {
-		query += ` WHERE status = ?`
+		query += ` WHERE p.status = ?`
 		args = append(args, statusFilter)
 	}
-	query += ` ORDER BY date DESC, id DESC`
+	query += ` ORDER BY date DESC, p.id DESC`
 
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -440,7 +474,7 @@ func ListPurchaseInvoices(ctx context.Context, q ledger.Querier, statusFilter st
 		if scanErr := rows.Scan(
 			&p.ID, &p.SupplierName, &cid, &p.InvoiceRef, &p.Date, &p.DueDate, &p.VATTreatment, &p.Status,
 			&p.VATDate, &p.VATScenario, &p.PriceBasis,
-			&p.TotalNetCents, &p.TotalVATCents, &p.TotalGrossCents, &jeID, &vID, &p.CreatedAt,
+			&p.TotalNetCents, &p.TotalVATCents, &p.TotalGrossCents, &jeID, &vID, &p.CreatedAt, &p.DraftID, &p.OverrideType,
 		); scanErr != nil {
 			return nil, fmt.Errorf("scan purchase invoice: %w", scanErr)
 		}
@@ -463,15 +497,16 @@ func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Pu
 	var cid, jeID, vID sql.NullInt64
 	err := q.QueryRowContext(
 		ctx,
-		`SELECT id, supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment, status,
+		`SELECT p.id, supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment, p.status,
 		        vat_date, vat_scenario, price_basis,
-		        total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, voucher_id, created_at
-		 FROM purchase_invoices WHERE id = ?`,
+		        total_net_cents, total_vat_cents, total_gross_cents, p.journal_entry_id, voucher_id, p.created_at,
+		        COALESCE(d.id,0),COALESCE(d.revision,0),COALESCE(d.override_type,''),COALESCE(d.override_reference,''),COALESCE(d.override_reason,'')
+		 FROM purchase_invoices p LEFT JOIN purchase_drafts d ON d.invoice_id=p.id WHERE p.id = ?`,
 		id,
 	).Scan(
 		&d.ID, &d.SupplierName, &cid, &d.InvoiceRef, &d.Date, &d.DueDate, &d.VATTreatment, &d.Status,
 		&d.VATDate, &d.VATScenario, &d.PriceBasis,
-		&d.TotalNetCents, &d.TotalVATCents, &d.TotalGrossCents, &jeID, &vID, &d.CreatedAt,
+		&d.TotalNetCents, &d.TotalVATCents, &d.TotalGrossCents, &jeID, &vID, &d.CreatedAt, &d.DraftID, &d.Revision, &d.OverrideType, &d.OverrideReference, &d.OverrideReason,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -482,6 +517,12 @@ func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Pu
 	d.ContactID = nullInt64Ptr(cid)
 	d.JournalEntryID = nullInt64Ptr(jeID)
 	d.VoucherID = nullInt64Ptr(vID)
+	if d.DraftID != 0 {
+		d.Documents, err = purchaseDocuments(ctx, q, d.DraftID)
+		if err != nil {
+			return d, err
+		}
+	}
 	if d.VATDate == "" {
 		d.VATDate = d.Date
 	}

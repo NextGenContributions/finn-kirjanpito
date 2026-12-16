@@ -8,6 +8,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 )
 
 var (
@@ -29,6 +31,7 @@ var (
 	ErrEntryNotFound = errors.New("journal entry not found")
 	// ErrArchivedAccount indicates a new posting to an archived account.
 	ErrArchivedAccount = errors.New("account is archived and cannot receive new postings")
+	ErrSupportRequired = errors.New("attach a voucher or give a reference to the retained supporting document")
 )
 
 // PostingInput represents one line in a new journal entry.
@@ -43,33 +46,37 @@ type PostingInput struct {
 
 // EntryInput holds parameters to post a balanced journal entry.
 type EntryInput struct {
-	Date        string
-	Description string
-	Memo        string
-	SourceType  string
-	SourceID    *int64
-	CreatedBy   *int64
-	Reverses    *int64
-	Lines       []PostingInput
+	SupportReference string
+	SupportFile      *files.Upload
+	Store            *files.Store
+	Date             string
+	Description      string
+	Memo             string
+	SourceType       string
+	SourceID         *int64
+	CreatedBy        *int64
+	Reverses         *int64
+	Lines            []PostingInput
 	// TaxEvents are written with the entry in the same transaction.
 	TaxEvents []TaxEventInput
 }
 
 // Entry represents a row in journal_entries.
 type Entry struct {
-	ID          int64
-	Number      int64
-	Date        string
-	Period      string
-	Description string
-	Memo        string
-	SourceType  string
-	SourceID    *int64
-	CreatedBy   *int64
-	CreatedAt   string
-	ReversedBy  *int64
-	Reverses    *int64
-	Locked      bool
+	SupportReference string
+	ID               int64
+	Number           int64
+	Date             string
+	Period           string
+	Description      string
+	Memo             string
+	SourceType       string
+	SourceID         *int64
+	CreatedBy        *int64
+	CreatedAt        string
+	ReversedBy       *int64
+	Reverses         *int64
+	Locked           bool
 }
 
 // PostingDetail represents a posting line joined with its account metadata.
@@ -260,6 +267,25 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 		}
 	}
 
+	ref := strings.TrimSpace(input.SupportReference)
+	if sourceType == SourceManual && input.SupportFile == nil && ref == "" {
+		return 0, ErrSupportRequired
+	}
+	if sourceType == SourcePurchaseInvoice {
+		// Only the invoice workflow has an unposted header in this transaction.
+		var supported bool
+		if checkErr := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM purchase_invoices i
+			LEFT JOIN purchase_documents p ON p.voucher_id=i.voucher_id
+			WHERE i.id=? AND i.journal_entry_id IS NULL AND
+			((p.verified_by=? AND p.removed_at IS NULL) OR (i.voucher_id IS NULL AND ?!=''))
+		)`, input.SourceID, input.CreatedBy, ref).Scan(&supported); checkErr != nil {
+			return 0, checkErr
+		}
+		if !supported {
+			return 0, ErrSupportRequired
+		}
+	}
 	num, err := nextSequence(ctx, tx, "journal_number", "SELECT COALESCE(MAX(number), 0) FROM journal_entries")
 	if err != nil {
 		return 0, fmt.Errorf("allocate journal number: %w", err)
@@ -271,10 +297,10 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 		ctx,
 		`INSERT INTO journal_entries (
 			number, date, period, description, memo, source_type, source_id,
-			created_by, created_at, reversed_by, reverses, locked
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0)`,
+			created_by, created_at, reversed_by, reverses, locked, support_reference
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, ?)`,
 		num, date, period, desc, strings.TrimSpace(input.Memo),
-		sourceType, input.SourceID, input.CreatedBy, now, input.Reverses,
+		sourceType, input.SourceID, input.CreatedBy, now, input.Reverses, ref,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("insert journal entry: %w", err)
@@ -316,6 +342,17 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 		auditAction = "entry_reversed"
 	}
 	detail := fmt.Sprintf("#%d %s (%s)", num, desc, date)
+	if ref != "" {
+		detail += " support: " + ref
+	}
+	if input.SupportFile != nil {
+		dateValue, _ := time.Parse(time.DateOnly, date)
+		v, saveErr := files.SaveVoucherTx(ctx, tx, input.Store, &entryID, input.CreatedBy, *input.SupportFile, dateValue.Year())
+		if saveErr != nil {
+			return 0, saveErr
+		}
+		detail += fmt.Sprintf(" voucher #%d sha256=%s", v.ID, v.SHA256)
+	}
 	if err := WriteAudit(ctx, tx, input.CreatedBy, auditAction, "journal_entries", &entryID, detail); err != nil {
 		return 0, err
 	}
@@ -542,7 +579,7 @@ func ListEntries(ctx context.Context, q Querier, filter EntryFilter) ([]EntrySum
 		       j.created_by, j.created_at, j.reversed_by, j.reverses, j.locked,
 		       COALESCE(SUM(p.debit_cents), 0) AS total_cents,
 		       COUNT(p.id) AS line_count,
-		       EXISTS (SELECT 1 FROM vouchers v WHERE v.journal_entry_id = j.id) AS has_voucher
+		       (j.support_reference!='' OR EXISTS (SELECT 1 FROM vouchers v WHERE v.journal_entry_id = j.id)) AS has_voucher
 		FROM journal_entries j
 		LEFT JOIN postings p ON p.entry_id = j.id
 		%s
@@ -647,12 +684,12 @@ func getEntryRow(ctx context.Context, q Querier, id int64) (Entry, error) {
 	err := q.QueryRowContext(
 		ctx,
 		`SELECT id, number, date, period, description, memo, source_type, source_id,
-		        created_by, created_at, reversed_by, reverses, locked
+		        created_by, created_at, reversed_by, reverses, locked, support_reference
 		 FROM journal_entries WHERE id = ?`,
 		id,
 	).Scan(
 		&e.ID, &e.Number, &e.Date, &e.Period, &e.Description, &e.Memo,
-		&e.SourceType, &srcID, &createdBy, &e.CreatedAt, &revBy, &revs, &lockedInt,
+		&e.SourceType, &srcID, &createdBy, &e.CreatedAt, &revBy, &revs, &lockedInt, &e.SupportReference,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

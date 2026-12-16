@@ -224,7 +224,8 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	)...)
 	view.Attention = append(view.Attention, s.queryAttentionRows(
 		ctx,
-		`SELECT id, supplier_name, date FROM purchase_invoices WHERE status != 'reversed' AND voucher_id IS NULL ORDER BY date DESC LIMIT 5`,
+		`SELECT id, supplier_name, date FROM purchase_invoices WHERE status != 'reversed' AND voucher_id IS NULL
+		 AND NOT EXISTS (SELECT 1 FROM purchase_drafts WHERE invoice_id=purchase_invoices.id AND override_type!='') ORDER BY date DESC LIMIT 5`,
 		nil,
 		"dashboard.att_missing_receipt",
 		"/purchases/",

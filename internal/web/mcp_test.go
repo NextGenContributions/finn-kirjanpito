@@ -138,7 +138,7 @@ func TestMCPRoundTripAndTokenUI(t *testing.T) {
 	if body = call(writeToken, session, "journal_entry_create", `{}`); !strings.Contains(body, "invalid_arguments") {
 		t.Fatal(body)
 	}
-	body = call(writeToken, session, "journal_entry_create", `{"date":"2026-01-01","description":"MCP test","lines":[{"account_code":"1910","debit_cents":100,"credit_cents":0},{"account_code":"2010","debit_cents":0,"credit_cents":100}]}`)
+	body = call(writeToken, session, "journal_entry_create", `{"support_reference":"Archive #1","date":"2026-01-01","description":"MCP test","lines":[{"account_code":"1910","debit_cents":100,"credit_cents":0},{"account_code":"2010","debit_cents":0,"credit_cents":100}]}`)
 	var created struct {
 		Result struct {
 			IsError    bool `json:"isError"`

@@ -92,6 +92,8 @@
       <div class="field">
         <label for="j-receipt">{{T .Lang "purchases.receipt_upload"}}</label>
         <input id="j-receipt" type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png">
+        <label for="j-support">{{T .Lang "journal.support"}}</label>
+        <input id="j-support" type="text" name="support_reference" value="{{.SupportReference}}" maxlength="500">
       </div>
 
       <div class="form-actions">

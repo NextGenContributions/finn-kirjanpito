@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing/invoicingtest"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
@@ -136,6 +137,13 @@ func TestTaxFactFormsRefuseUnsafeInput(t *testing.T) {
 	post("/purchases", purchase, http.StatusUnprocessableEntity, "")
 	purchase.Set("receipt_total", "125.50")
 	purchase.Set("deductible_pct", "50")
+	post("/purchases", purchase, http.StatusUnprocessableEntity, i18n.T("en", "purchases.required"))
+	support := func() {
+		e := invoicingtest.VerifiedDraft(t, sqlDB, srv.fileStore, 1)
+		purchase.Set("draft_id", strconv.FormatInt(e.DraftID, 10))
+		purchase.Set("revision", strconv.FormatInt(e.Revision, 10))
+	}
+	support()
 	post("/purchases", purchase, http.StatusSeeOther, "")
 	var net, vat, deductible, nonrec int64
 	if err = sqlDB.QueryRow(`SELECT net_cents, vat_cents, deductible_vat_cents, nonrecoverable_vat_cents FROM purchase_invoice_lines`).Scan(&net, &vat, &deductible, &nonrec); err != nil ||
@@ -147,6 +155,7 @@ func TestTaxFactFormsRefuseUnsafeInput(t *testing.T) {
 	post("/purchases", purchase, http.StatusUnprocessableEntity, i18n.T("en", "vat.err_exempt_grounds"))
 	purchase.Set("exempt_grounds", "health_care")
 	purchase.Set("line_exempt_grounds", "insurance")
+	support()
 	purchaseURL := post("/purchases", purchase, http.StatusSeeOther, "")
 	resp, err = client.Get(ts.URL + purchaseURL)
 	if err != nil {
@@ -158,6 +167,7 @@ func TestTaxFactFormsRefuseUnsafeInput(t *testing.T) {
 	purchase.Set("vat_treatment", "out_of_scope")
 	purchase.Del("exempt_grounds")
 	purchase.Del("line_exempt_grounds")
+	support()
 	post("/purchases", purchase, http.StatusSeeOther, "")
 	if _, err = sqlDB.Exec(`UPDATE company SET vat_end_date = '2026-02-28'`); err != nil {
 		t.Fatal(err)
@@ -177,7 +187,8 @@ func TestTaxFactFormsRefuseUnsafeInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	loc := post("/journal", url.Values{
-		"date": {"2026-02-12"}, "description": {"Taxi"},
+		"support_reference": {"Taxi receipt #1"},
+		"date":              {"2026-02-12"}, "description": {"Taxi"},
 		"line_account_id": {strconv.FormatInt(expense.ID, 10), strconv.FormatInt(input.ID, 10), strconv.FormatInt(bank.ID, 10)},
 		"line_debit":      {"20.00", "5.10", ""}, "line_credit": {"", "", "25.10"},
 		"line_vat_class": {"", "", ""}, "line_vat_rate_bp": {"", "", ""}, "line_vat_base": {"", "", ""},

@@ -31,8 +31,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 16 {
-		t.Fatalf("schema_migrations count = %d, want 16", migCount)
+	if migCount != 17 {
+		t.Fatalf("schema_migrations count = %d, want 17", migCount)
 	}
 
 	var accCount int
@@ -177,6 +177,24 @@ func TestIssuanceMigrationBackfillsWithoutInventingSnapshots(t *testing.T) {
 		if _, execErr := database.Exec(stmt); execErr != nil {
 			t.Errorf("%s: %v", stmt, execErr)
 		}
+	}
+}
+
+func TestPurchaseEvidenceMigrationPreservesLegacyLinks(t *testing.T) {
+	database := databaseBeforeMigration(t, "0016_purchase_evidence.sql")
+	if _, err := database.Exec(`INSERT INTO vouchers(id,filename,mime,sha256,size,path,uploaded_at) VALUES
+		(1,'receipt.pdf','application/pdf','same',12,'2024/same.pdf','2024-01-01'),
+		(2,'copy.pdf','application/pdf','same',12,'2025/same.pdf','2025-01-01');
+		INSERT INTO purchase_invoices (id,supplier_name,date,due_date,vat_treatment,status,total_net_cents,total_vat_cents,total_gross_cents,created_at,voucher_id)
+		VALUES (1,'Supplier','2025-01-01','2025-01-10','domestic','paid',1000,255,1255,'2025-01-01',2)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	var vouchers, verified, link, gross int
+	if err := database.QueryRow(`SELECT (SELECT COUNT(*) FROM vouchers),(SELECT COUNT(*) FROM purchase_documents),voucher_id,total_gross_cents FROM purchase_invoices WHERE id=1`).Scan(&vouchers, &verified, &link, &gross); err != nil || vouchers != 2 || verified != 0 || link != 2 || gross != 1255 {
+		t.Fatalf("vouchers=%d documents=%d link=%d gross=%d %v", vouchers, verified, link, gross, err)
 	}
 }
 

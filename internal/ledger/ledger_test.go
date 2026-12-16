@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 )
 
 func TestLedgerValidationReversalLocksAndTrialBalance(t *testing.T) {
@@ -32,8 +33,9 @@ func TestLedgerValidationReversalLocksAndTrialBalance(t *testing.T) {
 
 	// Unbalanced entry refused.
 	_, err = CreateEntry(ctx, sqlDB, EntryInput{
-		Date:        "2026-03-10",
-		Description: "Unbalanced",
+		SupportReference: "Test archive #1",
+		Date:             "2026-03-10",
+		Description:      "Unbalanced",
 		Lines: []PostingInput{
 			{AccountID: bank.ID, DebitCents: 10000},
 			{AccountID: sales.ID, CreditCents: 9900},
@@ -45,8 +47,9 @@ func TestLedgerValidationReversalLocksAndTrialBalance(t *testing.T) {
 
 	// Too few lines refused.
 	_, err = CreateEntry(ctx, sqlDB, EntryInput{
-		Date:        "2026-03-10",
-		Description: "Single line",
+		SupportReference: "Test archive #1",
+		Date:             "2026-03-10",
+		Description:      "Single line",
 		Lines: []PostingInput{
 			{AccountID: bank.ID, DebitCents: 10000},
 		},
@@ -57,8 +60,9 @@ func TestLedgerValidationReversalLocksAndTrialBalance(t *testing.T) {
 
 	// Both sides positive or both zero refused.
 	_, err = CreateEntry(ctx, sqlDB, EntryInput{
-		Date:        "2026-03-10",
-		Description: "Two-sided line",
+		SupportReference: "Test archive #1",
+		Date:             "2026-03-10",
+		Description:      "Two-sided line",
 		Lines: []PostingInput{
 			{AccountID: bank.ID, DebitCents: 10000, CreditCents: 5000},
 			{AccountID: sales.ID, CreditCents: 5000},
@@ -68,11 +72,28 @@ func TestLedgerValidationReversalLocksAndTrialBalance(t *testing.T) {
 		t.Fatalf("two-sided err = %v, want ErrInvalidPostingSide", err)
 	}
 
+	unsupported := EntryInput{Date: "2026-03-10", Description: "Missing support", Lines: []PostingInput{
+		{AccountID: bank.ID, DebitCents: 100}, {AccountID: equity.ID, CreditCents: 100},
+	}}
+	for _, source := range []string{"", SourceManual, SourcePurchaseInvoice} {
+		unsupported.SourceType = source
+		if _, err = CreateEntry(ctx, sqlDB, unsupported); !errors.Is(err, ErrSupportRequired) {
+			t.Fatalf("missing %s support: %v", source, err)
+		}
+	}
+	unsupported.SourceType = SourceManual
+	unsupported.Store = files.NewStore(t.TempDir())
+	unsupported.SupportFile = &files.Upload{Filename: "invalid.png", Reader: strings.NewReader("not a receipt")}
+	if _, err = CreateEntry(ctx, sqlDB, unsupported); !errors.Is(err, files.ErrUnsupportedType) {
+		t.Fatal(err)
+	}
+
 	// Valid entry succeeds and writes audit log.
 	entryID, err := CreateEntry(ctx, sqlDB, EntryInput{
-		Date:        "2026-03-10",
-		Description: "Share capital deposit",
-		SourceType:  "manual",
+		SupportReference: "Test archive #1",
+		Date:             "2026-03-10",
+		Description:      "Share capital deposit",
+		SourceType:       "manual",
 		Lines: []PostingInput{
 			{AccountID: bank.ID, DebitCents: 2500_00},
 			{AccountID: equity.ID, CreditCents: 2500_00},
@@ -86,7 +107,7 @@ func TestLedgerValidationReversalLocksAndTrialBalance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetEntry: %v", err)
 	}
-	if detail.Number != 1 || detail.TotalCents != 2500_00 || len(detail.Postings) != 2 {
+	if detail.Number != 1 || detail.TotalCents != 2500_00 || len(detail.Postings) != 2 || detail.SupportReference != "Test archive #1" {
 		t.Fatalf("unexpected entry detail: %+v", detail)
 	}
 	if exp := ExplainEntry(detail.Entry, detail.Postings, "en"); !strings.Contains(exp, "1910") || !strings.Contains(exp, "2010") {
@@ -133,8 +154,9 @@ func TestLedgerValidationReversalLocksAndTrialBalance(t *testing.T) {
 		t.Fatalf("LockPeriod: %v", lockErr)
 	}
 	_, err = CreateEntry(ctx, sqlDB, EntryInput{
-		Date:        "2026-02-15",
-		Description: "Locked month post",
+		SupportReference: "Test archive #1",
+		Date:             "2026-02-15",
+		Description:      "Locked month post",
 		Lines: []PostingInput{
 			{AccountID: bank.ID, DebitCents: 1000},
 			{AccountID: sales.ID, CreditCents: 1000},
@@ -167,8 +189,9 @@ func TestPostedEntryAndPostingRowsAreImmutableInDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	entryID, err := CreateEntry(ctx, sqlDB, EntryInput{
-		Date:        "2026-03-10",
-		Description: "Share capital",
+		SupportReference: "Test archive #1",
+		Date:             "2026-03-10",
+		Description:      "Share capital",
 		Lines: []PostingInput{
 			{AccountID: bank.ID, DebitCents: 1000},
 			{AccountID: equity.ID, CreditCents: 1000},
@@ -228,8 +251,9 @@ func TestAccountsCreateAndArchiveRules(t *testing.T) {
 	}
 
 	entryID, err := CreateEntry(ctx, sqlDB, EntryInput{
-		Date:        "2026-04-01",
-		Description: "Test custom expense",
+		SupportReference: "Test archive #1",
+		Date:             "2026-04-01",
+		Description:      "Test custom expense",
 		Lines: []PostingInput{
 			{AccountID: customID, DebitCents: 5000},
 			{AccountID: bank.ID, CreditCents: 5000},

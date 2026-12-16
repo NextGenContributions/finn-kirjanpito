@@ -77,12 +77,23 @@
   <div class="two-col">
     <section class="card stack-md">
       <h2 class="section-title">{{T .Lang "common.receipt"}}</h2>
+      <p class="field-hint">{{T .Lang "purchases.receipt_why"}}</p>
+      {{range .Invoice.Documents}}
+      <div class="item-row">
+        <a href="/files/{{.ID}}">{{.Filename}}</a>
+        <span>{{T $.Lang "purchases.verified"}} #{{.VerifiedBy}} · {{.VerifiedAt}} UTC</span>
+      </div>
+      {{end}}
+      {{if .Invoice.OverrideType}}
+      <p>{{T .Lang "purchases.exception"}} — {{if eq .Invoice.OverrideType "bank_statement"}}{{T .Lang "purchases.statement"}}{{else}}{{T .Lang "purchases.internal"}}{{end}}: {{.Invoice.OverrideReference}} · {{.Invoice.OverrideReason}}</p>
+      {{end}}
       {{if .Voucher}}
       <div class="item-row">
         <span>{{.Voucher.Filename}} ({{.Voucher.MIME}})</span>
         <a class="btn btn-primary btn-sm" href="/files/{{.Voucher.ID}}">{{T .Lang "common.view"}}</a>
       </div>
       {{end}}
+      {{if .Invoice.MissingReceipt}}
       <form method="post" action="/purchases/{{.Invoice.ID}}/voucher" enctype="multipart/form-data" class="stack-md">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <div class="field">
@@ -93,6 +104,7 @@
           <button type="submit" class="btn btn-primary">{{T .Lang "common.upload"}}</button>
         </div>
       </form>
+      {{else}}<p class="field-hint">{{T .Lang "purchases.stale"}}</p>{{end}}
     </section>
 
     {{if eq .Invoice.Status "unpaid"}}

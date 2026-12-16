@@ -171,6 +171,18 @@ func domainError(err error) ToolResult {
 	}
 	result := toolError("domain_error", err.Error())
 	switch {
+	case errors.Is(err, invoicing.ErrEvidenceRequired):
+		result.ErrorCode, result.ErrorHint = "evidence_required", "Use purchase_invoice_attach_voucher, purchase_document_verify and the reviewed draft_id and revision."
+	case errors.Is(err, invoicing.ErrEvidenceOverride):
+		result.ErrorCode = "invalid_evidence_override"
+	case errors.Is(err, invoicing.ErrEvidenceStale):
+		result.ErrorCode = "stale_purchase_draft"
+	case errors.Is(err, files.ErrDuplicate):
+		result.ErrorCode = "duplicate_evidence"
+	case errors.Is(err, files.ErrIntegrity):
+		result.ErrorCode = "evidence_integrity"
+	case errors.Is(err, ledger.ErrSupportRequired):
+		result.ErrorCode = "support_required"
 	case errors.Is(err, invoicing.ErrIssueValidation):
 		result.ErrorCode, result.ErrorHint = "issue_validation_failed", issueValidationHint(err)
 	case errors.Is(err, invoicing.ErrReplacementReturnRequired):

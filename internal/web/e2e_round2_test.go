@@ -210,6 +210,36 @@ func TestRound2EndToEndFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("POST /purchases multipart: %v", err)
 	}
+	if body := readBody(t, resp); resp.StatusCode != http.StatusOK || !strings.Contains(body, `name="verify"`) {
+		t.Fatalf("missing staged receipt: %d", resp.StatusCode)
+	}
+	var draftID, docID int64
+	if err = sqlDB.QueryRow(`SELECT draft_id,voucher_id FROM purchase_documents`).Scan(&draftID, &docID); err != nil {
+		t.Fatal(err)
+	}
+	resp, err = client.Get(fmt.Sprintf("%s/files/%d", ts.URL, docID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := readBody(t, resp); resp.StatusCode != http.StatusOK || !strings.HasPrefix(body, "\x89PNG") {
+		t.Fatalf("cannot inspect original before verification: %d", resp.StatusCode)
+	}
+	form := url.Values{"csrf_token": {csrf}, "draft_id": {fmt.Sprint(draftID)}, "verify": {fmt.Sprint(docID)},
+		"supplier_name": {"AWS EMEA"}, "invoice_ref": {"AWS-123"}, "date": {"2026-04-20"}, "due_date": {"2026-05-04"}, "vat_treatment": {"non_eu_services"},
+		"line_description": {"Cloud compute"}, "line_account_id": {fmt.Sprint(acc6100.ID)}, "line_qty": {"1"}, "line_unit_price": {"100.00"}, "line_vat_rate_bp": {"2550"}}
+	resp, err = client.PostForm(ts.URL+"/purchases", form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := readBody(t, resp); resp.StatusCode != http.StatusOK || !strings.Contains(body, `name="revision" value="3"`) {
+		t.Fatalf("missing verified receipt: %d", resp.StatusCode)
+	}
+	form.Del("verify")
+	form.Set("revision", "3")
+	resp, err = client.PostForm(ts.URL+"/purchases", form)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_ = readBody(t, resp)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("POST /purchases status = %d, want 303", resp.StatusCode)

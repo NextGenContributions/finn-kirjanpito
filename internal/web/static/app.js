@@ -170,6 +170,14 @@
     // Dynamic sales / purchase invoice form lines & live totals.
     mainEl.querySelectorAll("[data-invoice-form]").forEach(function (form) {
     var mode = form.getAttribute("data-invoice-form"); // "sales" or "purchase"
+    var receipt = form.querySelector("#p-receipt");
+    if (receipt) {
+      var selection = document.createElement("output");
+      receipt.after(selection);
+      receipt.addEventListener("change", function () {
+        selection.textContent = Array.from(receipt.files, function (file) { return file.name; }).join(", ");
+      });
+    }
     var vatReg = form.getAttribute("data-vat-registered") === "1";
     var invoiceDate = form.querySelector('[name="date"]');
     var outsideHint = form.querySelector("[data-vat-outside]");

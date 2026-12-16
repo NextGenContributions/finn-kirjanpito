@@ -41,7 +41,7 @@ func (r *Registry) registerJournalBank() {
 	tools := []Tool{
 		{Name: "journal_entries_list", Description: "List journal entries", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"period":{"type":"string"},"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":200},` + accountChoice + `}}`), Handler: journalList},
 		{Name: "journal_entry_get", Description: "Get a journal entry", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["entry_id"],"properties":{` + entryID + `}}`), Handler: journalGet},
-		{Name: "journal_entry_create", Description: "Create a manual journal entry", Mode: ModeWrite, DirtyKeys: []string{"journal", "accounts", "reports", "dashboard", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["date","description","lines"],"properties":{"date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"description":{"type":"string","minLength":1,"maxLength":300},"memo":{"type":"string","maxLength":1000},"lines":{"type":"array","minItems":2,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["debit_cents","credit_cents"],"properties":{` + accountChoice + `,"debit_cents":{"type":"integer","minimum":0},"credit_cents":{"type":"integer","minimum":0},"description":{"type":"string","maxLength":300},` + vatClassProperties + `}}}}}`), Handler: journalCreate},
+		{Name: "journal_entry_create", Description: "Create a manual journal entry with support_reference identifying the retained voucher", Mode: ModeWrite, DirtyKeys: []string{"journal", "accounts", "reports", "dashboard", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["date","description","support_reference","lines"],"properties":{"support_reference":{"type":"string","minLength":1,"maxLength":500},"date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"description":{"type":"string","minLength":1,"maxLength":300},"memo":{"type":"string","maxLength":1000},"lines":{"type":"array","minItems":2,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["debit_cents","credit_cents"],"properties":{` + accountChoice + `,"debit_cents":{"type":"integer","minimum":0},"credit_cents":{"type":"integer","minimum":0},"description":{"type":"string","maxLength":300},` + vatClassProperties + `}}}}}`), Handler: journalCreate},
 		{Name: "journal_entry_reverse", Description: "Reverse a manual journal entry once; entries from invoices, payments, bank rows, depreciation or closings must use their own workflow", Mode: ModeDestructive, DirtyKeys: []string{"journal", "accounts", "reports", "dashboard", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["entry_id","reverse_date"],"properties":{` + entryID + `,"reverse_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"reason":{"type":"string","maxLength":500}}}`), Handler: journalReverse},
 		{Name: "journal_vat_classify", Description: "Classify an unclassified manual posting on a VAT account (1918/2960) so the VAT return can use it, or note it as a VAT settlement", Mode: ModeWrite, DirtyKeys: []string{"journal", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["posting_id","vat_class"],"properties":{"posting_id":{"type":"integer","minimum":1},` + vatClassProperties + `}}`), Handler: journalVATClassify},
 		{Name: "journal_entry_attach_voucher", Description: "Attach a journal voucher", Mode: ModeWrite, DirtyKeys: []string{"journal"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["entry_id"],"properties":{` + entryID + `,"attachment_id":{"type":"string","minLength":1},"filename":{"type":"string","minLength":1},"content_base64":{"type":"string","minLength":1}}}`), Handler: journalAttach},
@@ -133,16 +133,18 @@ func journalGet(ctx context.Context, cc CallContext, raw json.RawMessage) ToolRe
 	}
 	e := d.Entry
 	entry := map[string]any{"id": e.ID, "number": e.Number, "date": e.Date, "period": e.Period, "description": e.Description, "memo": e.Memo, "source_type": e.SourceType, "source_id": e.SourceID, "created_by": e.CreatedBy, "created_at": e.CreatedAt, "reversed_by": e.ReversedBy, "reverses": e.Reverses, "locked": e.Locked, "period_locked": d.PeriodLocked, "lock_reasons": d.Locks, "owner_source": d.OwnerSource, "correction_workflow": d.Workflow, "reversible": d.Reversible, "total_cents": d.TotalCents}
+	entry["support_reference"] = e.SupportReference
 	link := fmt.Sprintf("/journal/%d", a.ID)
 	return ToolResult{Data: map[string]any{"entry": entry, "postings": postings, "vat_postings": vatPostings, "tax_events": taxEventsData(events), "vouchers": vs, "explanation_en": ledger.ExplainEntry(e, d.Postings, "en"), "explanation_fi": ledger.ExplainEntry(e, d.Postings, "fi")}, Summary: "Read journal entry", Link: link}
 }
 
 func journalCreate(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
 	var a struct {
-		Date        string `json:"date"`
-		Description string `json:"description"`
-		Memo        string `json:"memo"`
-		Lines       []struct {
+		SupportReference string `json:"support_reference"`
+		Date             string `json:"date"`
+		Description      string `json:"description"`
+		Memo             string `json:"memo"`
+		Lines            []struct {
 			AccountID   *int64 `json:"account_id"`
 			AccountCode string `json:"account_code"`
 			Debit       int64  `json:"debit_cents"`
@@ -154,7 +156,7 @@ func journalCreate(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
-	in := ledger.EntryInput{Date: a.Date, Description: a.Description, Memo: a.Memo, CreatedBy: &cc.User.ID}
+	in := ledger.EntryInput{Date: a.Date, Description: a.Description, Memo: a.Memo, SupportReference: a.SupportReference, CreatedBy: &cc.User.ID}
 	for _, line := range a.Lines {
 		if (line.AccountID == nil) == (line.AccountCode == "") {
 			return toolError("invalid_arguments", "Each line must specify exactly one account_id or account_code")

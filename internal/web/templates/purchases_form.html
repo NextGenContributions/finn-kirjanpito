@@ -15,6 +15,45 @@
     <p class="why-box">{{T .Lang "purchases.why"}}</p>
     <form method="post" action="/purchases" enctype="multipart/form-data" class="stack-md" data-invoice-form="purchase" data-vat-registered="{{if .Calendar.VATRegistered}}1{{else}}0{{end}}" data-vat-start="{{.Calendar.VATStartDate}}" data-vat-end="{{.Calendar.VATEndDate}}">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="draft_id" value="{{.Draft.DraftID}}">
+      <input type="hidden" name="revision" value="{{.Draft.Revision}}">
+      <h2 class="section-title">{{T .Lang "purchases.draft"}} {{if .Draft.DraftID}}#{{.Draft.DraftID}}{{end}}</h2>
+      <p>{{T .Lang "purchases.receipt_why"}}</p>
+      <div class="field">
+        <label for="p-receipt">{{T .Lang "purchases.receipt_upload"}}</label>
+        <input id="p-receipt" type="file" name="receipt" multiple accept=".pdf,.jpg,.jpeg,.png">
+        <button type="submit" class="btn btn-ghost" formnovalidate name="action" value="upload">{{T .Lang "common.upload"}}</button>
+      </div>
+      <p class="field-hint">{{T .Lang "purchases.review"}}</p>
+      {{range .Draft.Documents}}
+      <div class="item-row">
+        <a href="/files/{{.ID}}" target="_blank" rel="noopener">{{.Filename}}</a>
+        {{if .VerifiedAt}}
+        <span class="badge badge-success">{{T $.Lang "purchases.verified"}} #{{.VerifiedBy}} · {{.VerifiedAt}} UTC</span>
+        {{else}}
+        <button type="submit" class="btn btn-primary btn-sm" formnovalidate name="verify" value="{{.ID}}">{{T $.Lang "purchases.verify"}}</button>
+        {{end}}
+        <button type="submit" class="btn btn-ghost btn-sm" formnovalidate name="remove" value="{{.ID}}">{{T $.Lang "common.remove"}}</button>
+      </div>
+      {{else}}
+      <details {{if .Draft.OverrideType}}open{{end}}>
+        <summary>{{T .Lang "purchases.exception"}}</summary>
+        <p>{{T .Lang "purchases.exception_hint"}}</p>
+        {{if .Draft.DraftID}}
+        <label>{{T .Lang "purchases.exception"}}
+          <select name="override_type">
+            <option value="">{{T .Lang "common.none"}}</option>
+            <option value="bank_statement" {{if eq .Draft.OverrideType "bank_statement"}}selected{{end}}>{{T .Lang "purchases.statement"}}</option>
+            <option value="internal_voucher" {{if eq .Draft.OverrideType "internal_voucher"}}selected{{end}}>{{T .Lang "purchases.internal"}}</option>
+          </select>
+        </label>
+        <label>{{T .Lang "journal.support"}} <input name="override_reference" maxlength="300" value="{{.Draft.OverrideReference}}"></label>
+        <label>{{T .Lang "purchases.reason"}} <input name="override_reason" maxlength="500" value="{{.Draft.OverrideReason}}"></label>
+        {{else}}
+        <button class="btn btn-ghost" name="action" value="start" formnovalidate>{{T .Lang "purchases.start"}}</button>
+        {{end}}
+      </details>
+      {{end}}
 
       <div class="form-grid">
         <div class="field">
@@ -111,14 +150,9 @@
         <div class="totals-item"><span class="totals-label">{{T .Lang "common.gross"}}</span><span class="totals-val" data-total-gross>{{FormatEUR 0 .Lang}}</span></div>
       </div>
 
-      <div class="field">
-        <label for="p-receipt">{{T .Lang "purchases.receipt_upload"}}</label>
-        <input id="p-receipt" type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png">
-        <span class="field-hint">{{T .Lang "purchases.receipt_why"}}</span>
-      </div>
-
       <div class="form-actions">
-        <button type="submit" class="btn btn-primary">{{T .Lang "common.save"}}</button>
+        <button type="submit" class="btn btn-primary" name="action" value="post">{{T .Lang "purchases.post"}}</button>
+        {{if .Draft.DraftID}}<button class="btn btn-danger" formnovalidate name="action" value="archive">{{T .Lang "purchases.archive"}}</button>{{end}}
       </div>
     </form>
   </section>

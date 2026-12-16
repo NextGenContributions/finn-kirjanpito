@@ -32,6 +32,21 @@ func (s *Server) handleFileGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if v.JournalEntryID == nil {
+		var allowed bool
+		if err = s.db.QueryRowContext(r.Context(), `SELECT EXISTS(
+			SELECT 1 FROM purchase_documents p JOIN purchase_drafts d ON d.id=p.draft_id
+			WHERE p.voucher_id=? AND d.owner_id=? AND p.removed_at IS NULL AND d.status='staged')
+			OR EXISTS (SELECT 1 FROM purchase_invoices WHERE voucher_id=?)`, id, currentUserID(r), id).Scan(&allowed); err != nil {
+			slog.Error("check staged receipt", "error", err)
+			http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+			return
+		}
+		if !allowed {
+			http.NotFound(w, r)
+			return
+		}
+	}
 	f, err := s.fileStore.Open(v.Path)
 	if err != nil {
 		slog.Error("open voucher file", "id", id, "error", err)

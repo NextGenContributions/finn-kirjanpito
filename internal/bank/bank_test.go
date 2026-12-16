@@ -9,6 +9,7 @@ import (
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing/invoicingtest"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
@@ -125,7 +126,7 @@ func TestImportSuggestMatchCreateEntryIgnoreAndBalanceWarning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get 6100: %v", err)
 	}
-	purchID, err := invoicing.CreatePurchaseInvoice(ctx, sqlDB, invoicing.PurchaseInvoiceInput{
+	purchID, err := invoicingtest.PostPurchase(t, sqlDB, invoicing.PurchaseInvoiceInput{
 		SupplierName: "Cloud Oy",
 		InvoiceRef:   "CLD-99",
 		Date:         "2026-04-18",
@@ -134,7 +135,7 @@ func TestImportSuggestMatchCreateEntryIgnoreAndBalanceWarning(t *testing.T) {
 		Lines: []invoicing.PurchaseLineInput{
 			{Description: "Hosting", AccountID: acc6100.ID, QtyMilli: 1000, UnitPriceCents: 10000, VATRateBP: 2550},
 		},
-	}, nil)
+	})
 	if err != nil {
 		t.Fatalf("CreatePurchaseInvoice: %v", err)
 	}

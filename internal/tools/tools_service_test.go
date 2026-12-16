@@ -19,6 +19,7 @@ func TestAppendixARegistry(t *testing.T) {
 	sales_invoice_create_draft sales_invoice_update_draft sales_invoice_finalise sales_invoice_mark_paid
 	sales_invoice_credit sales_credit_notes_list sales_credit_note_get sales_document_record_delivery purchase_invoices_list purchase_invoice_get purchase_invoice_create
 	purchase_invoice_attach_voucher purchase_invoice_mark_paid purchase_invoice_reverse journal_entries_list
+	purchase_draft_create purchase_documents_list purchase_document_verify purchase_document_remove purchase_draft_archive
 	journal_entry_get journal_entry_create journal_entry_reverse journal_entry_attach_voucher journal_vat_classify bank_status_get
 	bank_import_preview bank_import_commit bank_transactions_list bank_transaction_match_invoice
 	bank_transaction_create_entry bank_transaction_ignore payment_undo vat_periods_list vat_return_get vat_return_export_csv
@@ -28,7 +29,7 @@ func TestAppendixARegistry(t *testing.T) {
 	yearend_statements_pack_get deadlines_list deadline_set_status period_locks_list docs_search docs_read
 	glossary_get audit_log_list memory_read memory_update web_search web_scrape page_context_refresh`)
 	r := NewRegistry()
-	if len(names) != 71 || len(r.tools) != len(names) {
+	if len(names) != 76 || len(r.tools) != len(names) {
 		t.Fatalf("registered tools: expected %d, registered %d", len(names), len(r.tools))
 	}
 	for _, name := range names {

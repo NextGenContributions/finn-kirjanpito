@@ -23,6 +23,7 @@ import (
 type purchasesListView struct {
 	baseView
 	Invoices     []invoicing.PurchaseInvoice
+	Drafts       []invoicing.PurchaseDraft
 	StatusFilter string
 	Today        string
 }
@@ -39,6 +40,7 @@ type purchaseLineForm struct {
 
 type purchasesFormView struct {
 	baseView
+	Draft           invoicing.PurchaseDraft
 	Suppliers       []invoicing.Contact
 	ExpenseAccounts []ledger.AccountWithBalance
 	Calendar        tax.Calendar
@@ -97,7 +99,13 @@ func (s *Server) handlePurchasesList(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
 		return
 	}
+	drafts, err := invoicing.PurchaseDrafts(r.Context(), s.db, *currentUserID(r))
+	if err != nil {
+		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), 500)
+		return
+	}
 	s.render(w, r, http.StatusOK, "purchases_list.html", purchasesListView{
+		Drafts:       drafts,
 		baseView:     s.newBaseView(r, "purchases.title", "purchases"),
 		Invoices:     invs,
 		StatusFilter: statusFilter,
@@ -118,7 +126,7 @@ func (s *Server) handlePurchasesCSV(w http.ResponseWriter, r *http.Request) {
 	_ = cw.Write([]string{"id", "date", "due_date", "supplier", "invoice_ref", "vat_treatment", "status", "receipt_attached", "net_eur", "vat_eur", "gross_eur"})
 	for _, p := range invs {
 		hasRec := "yes"
-		if p.MissingReceipt() {
+		if p.VoucherID == nil {
 			hasRec = "no"
 		}
 		_ = cw.Write([]string{
@@ -134,64 +142,158 @@ func (s *Server) handlePurchasesCSV(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePurchasesNew(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, "purchases_form.html", s.buildPurchasesFormView(r))
+	v := s.buildPurchasesFormView(r)
+	if raw := r.URL.Query().Get("draft_id"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		v.Draft, err = invoicing.GetPurchaseDraft(r.Context(), s.db, id, *currentUserID(r))
+		if err != nil || v.Draft.Status == "archived" || v.Draft.InvoiceID != 0 {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	s.render(w, r, http.StatusOK, "purchases_form.html", v)
 }
 
 func (s *Server) handlePurchasesCreate(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseMultipartForm(maxMultipartMemory)
+	if err := r.ParseMultipartForm(maxMultipartMemory); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+		http.Error(w, i18n.T(i18n.DetectLang(r), "err.upload"), http.StatusUnprocessableEntity)
+		return
+	}
 	in, lineForms, parseErr := parsePurchaseForm(r)
-	if parseErr != nil {
-		view := s.buildPurchasesFormViewFromInput(r, in, lineForms, "purchases.err_invalid")
-		s.render(w, r, http.StatusUnprocessableEntity, "purchases_form.html", view)
-		return
-	}
-
-	// Validate receipt file before creating invoice if one was provided.
-	receiptFile, receiptHeader, fileErr := r.FormFile("receipt")
-	hasReceipt := fileErr == nil && receiptHeader != nil && receiptHeader.Filename != ""
-	if fileErr != nil && !errors.Is(fileErr, http.ErrMissingFile) && !errors.Is(fileErr, http.ErrNotMultipart) {
-		view := s.buildPurchasesFormViewFromInput(r, in, lineForms, "err.upload")
-		s.render(w, r, http.StatusUnprocessableEntity, "purchases_form.html", view)
-		return
-	}
-	if hasReceipt {
-		defer receiptFile.Close()
-	}
-
 	userID := currentUserID(r)
-	id, err := invoicing.CreatePurchaseInvoice(r.Context(), s.db, in, userID)
-	if err != nil {
-		errKey := "purchases.err_invalid"
-		if k := taxErrKey(err); k != "" {
-			errKey = k
-		} else if k := lockErrKey(err); k != "" {
-			errKey = k
-		}
-		view := s.buildPurchasesFormViewFromInput(r, in, lineForms, errKey)
-		s.render(w, r, http.StatusUnprocessableEntity, "purchases_form.html", view)
-		return
-	}
-
-	if hasReceipt {
-		inv, _ := invoicing.GetPurchaseInvoice(r.Context(), s.db, id)
-		yr := time.Now().UTC().Year()
-		if len(inv.Date) >= 4 {
-			if parsedY, convErr := strconv.Atoi(inv.Date[:4]); convErr == nil {
-				yr = parsedY
-			}
-		}
-		v, saveErr := files.SaveVoucher(r.Context(), s.db, s.fileStore, inv.JournalEntryID, userID, receiptFile, receiptHeader.Filename, yr)
-		if saveErr != nil {
-			// Purchase was created; redirect to detail with warning or render detail with error.
-			s.renderPurchaseDetail(w, r, http.StatusUnprocessableEntity, id, "err.upload")
+	in.Store = s.fileStore
+	if raw := r.FormValue("draft_id"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id < 0 {
+			http.Error(w, i18n.T(i18n.DetectLang(r), "purchases.stale"), http.StatusUnprocessableEntity)
 			return
 		}
-		if attachErr := invoicing.AttachPurchaseVoucher(r.Context(), s.db, id, v.ID, userID); attachErr != nil {
-			slog.Error("attach purchase voucher", "error", attachErr)
+		in.DraftID = id
+	}
+	if raw := r.FormValue("revision"); raw != "" {
+		rev, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || rev < 0 {
+			http.Error(w, i18n.T(i18n.DetectLang(r), "purchases.stale"), http.StatusUnprocessableEntity)
+			return
+		}
+		in.Revision = rev
+	}
+	in.OverrideType = r.FormValue("override_type")
+	in.OverrideReference = r.FormValue("override_reference")
+	in.OverrideReason = r.FormValue("override_reason")
+	render := func(key string) {
+		view := s.buildPurchasesFormViewFromInput(r, in, lineForms, key)
+		if in.DraftID != 0 {
+			var err error
+			view.Draft, err = invoicing.GetPurchaseDraft(r.Context(), s.db, in.DraftID, *userID)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		view.Draft.OverrideType = in.OverrideType
+		view.Draft.OverrideReference = in.OverrideReference
+		view.Draft.OverrideReason = in.OverrideReason
+		status := http.StatusOK
+		if key != "" {
+			status = http.StatusUnprocessableEntity
+		}
+		s.render(w, r, status, "purchases_form.html", view)
+	}
+	var uploads []files.Upload
+	if r.MultipartForm != nil {
+		for _, header := range r.MultipartForm.File["receipt"] {
+			f, err := header.Open()
+			if err != nil {
+				render("err.upload")
+				return
+			}
+			defer f.Close()
+			uploads = append(uploads, files.Upload{Reader: f, Filename: header.Filename})
 		}
 	}
+	action := r.FormValue("action")
+	var err error
+	switch {
+	case len(uploads) > 0 || action == "start" || action == "upload":
+		if len(uploads) == 0 && action != "start" {
+			render("err.upload")
+			return
+		}
+		var draftID int64
+		draftID, err = invoicing.StagePurchase(r.Context(), s.db, s.fileStore, in.DraftID, *userID, uploads)
+		if err == nil {
+			in.DraftID = draftID
+			render("")
+			return
+		}
+	case action == "archive":
+		err = invoicing.ArchivePurchaseDraft(r.Context(), s.db, in.DraftID, *userID)
+		if err == nil {
+			http.Redirect(w, r, "/purchases", http.StatusSeeOther)
+			return
+		}
+	case r.FormValue("verify") != "" || r.FormValue("remove") != "":
+		raw := r.FormValue("verify")
+		remove := raw == ""
+		if remove {
+			raw = r.FormValue("remove")
+		}
+		voucherID, convErr := strconv.ParseInt(raw, 10, 64)
+		if convErr != nil || voucherID <= 0 {
+			render("purchases.stale")
+			return
+		}
+		err = invoicing.ReviewPurchaseDocument(r.Context(), s.db, s.fileStore, in.DraftID, voucherID, *userID, remove)
+		if err == nil {
+			render("")
+			return
+		}
+	case action == "post" || action == "":
+		if parseErr != nil {
+			render("purchases.err_invalid")
+			return
+		}
+		var id int64
+		id, err = invoicing.CreatePurchaseInvoice(r.Context(), s.db, in, userID)
+		if err == nil {
+			http.Redirect(w, r, fmt.Sprintf("/purchases/%d", id), http.StatusSeeOther)
+			return
+		}
+	default:
+		render("purchases.err_invalid")
+		return
+	}
+	render(purchaseErrorKey(err))
+}
 
-	http.Redirect(w, r, fmt.Sprintf("/purchases/%d", id), http.StatusSeeOther)
+func purchaseErrorKey(err error) string {
+	switch {
+	case errors.Is(err, files.ErrDuplicate):
+		return "purchases.duplicate"
+	case errors.Is(err, files.ErrIntegrity):
+		return "purchases.integrity"
+	case errors.Is(err, invoicing.ErrEvidenceRequired):
+		return "purchases.required"
+	case errors.Is(err, invoicing.ErrEvidenceOverride):
+		return "purchases.exception_hint"
+	case errors.Is(err, invoicing.ErrEvidenceStale), errors.Is(err, invoicing.ErrInvalidStatusTransition):
+		return "purchases.stale"
+	case errors.Is(err, files.ErrEmptyFile), errors.Is(err, files.ErrUnsupportedType), errors.Is(err, files.ErrFileTooLarge):
+		return "err.upload"
+	}
+	if k := taxErrKey(err); k != "" {
+		return k
+	}
+	if k := lockErrKey(err); k != "" {
+		return k
+	}
+	slog.Warn("purchase not saved", "error", err)
+	return "purchases.err_invalid"
 }
 
 func (s *Server) handlePurchasesDetail(w http.ResponseWriter, r *http.Request) {
@@ -217,31 +319,8 @@ func (s *Server) handlePurchasesVoucher(w http.ResponseWriter, r *http.Request) 
 	}
 	defer f.Close()
 
-	inv, err := invoicing.GetPurchaseInvoice(r.Context(), s.db, id)
-	if err != nil {
-		if errors.Is(err, invoicing.ErrPurchaseInvoiceNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
-		return
-	}
-
-	yr := time.Now().UTC().Year()
-	if len(inv.Date) >= 4 {
-		if parsedY, convErr := strconv.Atoi(inv.Date[:4]); convErr == nil {
-			yr = parsedY
-		}
-	}
-	userID := currentUserID(r)
-	v, err := files.SaveVoucher(r.Context(), s.db, s.fileStore, inv.JournalEntryID, userID, f, header.Filename, yr)
-	if err != nil {
-		s.renderPurchaseDetail(w, r, http.StatusUnprocessableEntity, id, "err.upload")
-		return
-	}
-	if err := invoicing.AttachPurchaseVoucher(r.Context(), s.db, id, v.ID, userID); err != nil {
-		slog.Error("attach purchase voucher", "error", err)
-		s.renderPurchaseDetail(w, r, http.StatusInternalServerError, id, "err.internal")
+	if err := invoicing.AttachLegacyReceipt(r.Context(), s.db, s.fileStore, id, files.Upload{Reader: f, Filename: header.Filename}, currentUserID(r)); err != nil {
+		s.renderPurchaseDetail(w, r, http.StatusUnprocessableEntity, id, purchaseErrorKey(err))
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/purchases/%d", id), http.StatusSeeOther)
@@ -311,7 +390,7 @@ func (s *Server) renderPurchaseDetail(w http.ResponseWriter, r *http.Request, st
 		return
 	}
 	var voucher *files.Voucher
-	if inv.VoucherID != nil {
+	if inv.VoucherID != nil && inv.DraftID == 0 {
 		if v, vErr := files.GetVoucher(r.Context(), s.db, *inv.VoucherID); vErr == nil {
 			voucher = &v
 		}

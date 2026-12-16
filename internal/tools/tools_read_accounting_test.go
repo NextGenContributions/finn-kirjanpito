@@ -10,6 +10,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing/invoicingtest"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
 )
@@ -50,10 +51,10 @@ func TestCompanyCalendarAndQuarterlyReturn(t *testing.T) {
 		if _, err := invoicing.FinaliseSalesInvoice(ctx, database, id, nil); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := invoicing.CreatePurchaseInvoice(ctx, database, invoicing.PurchaseInvoiceInput{
+		if _, err := invoicingtest.PostPurchase(t, database, invoicing.PurchaseInvoiceInput{
 			SupplierName: "Seller", Date: date, DueDate: date,
 			Lines: []invoicing.PurchaseLineInput{{Description: "Purchase", AccountID: expense.ID, QtyMilli: 1000, UnitPriceCents: 2000, VATRateBP: 2550}},
-		}, nil); err != nil {
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

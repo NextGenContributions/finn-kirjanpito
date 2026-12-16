@@ -1093,7 +1093,8 @@ func GetYearEndStatus(ctx context.Context, q ledger.Querier, fyYear int) (YearEn
 
 	if scanErr := q.QueryRowContext(
 		ctx,
-		`SELECT COUNT(*) FROM purchase_invoices WHERE status != 'reversed' AND voucher_id IS NULL AND date >= ? AND date <= ?`,
+		`SELECT COUNT(*) FROM purchase_invoices WHERE status != 'reversed' AND voucher_id IS NULL AND date >= ? AND date <= ?
+		 AND NOT EXISTS (SELECT 1 FROM purchase_drafts WHERE invoice_id=purchase_invoices.id AND override_type!='')`,
 		fyStartStr, fyEndStr,
 	).Scan(&st.MissingReceiptsCount); scanErr != nil {
 		return YearEndStatus{}, fmt.Errorf("count missing receipts: %w", scanErr)

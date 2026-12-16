@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing/invoicingtest"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 )
 
@@ -35,7 +37,7 @@ func TestInvoiceTools(t *testing.T) {
 	cc := CallContext{DB: database, DataDir: dir, FileStore: files.NewStore(dir), Scope: "write", User: auth.User{ID: userID, Role: "admin"}, Actor: ledger.AuditActor{Source: "mcp", ConversationID: "invoice-test"}, Confirmed: true}
 	r := NewRegistry()
 	// Five Appendix A.1 agent-only tools are deferred until Phase 6.
-	if n := len(r.List(cc)); n != 66 {
+	if n := len(r.List(cc)); n != 71 {
 		t.Fatalf("registered tools: %d", n)
 	}
 	call := func(name, args string) ToolResult {
@@ -116,16 +118,29 @@ func TestInvoiceTools(t *testing.T) {
 	if result := call("sales_invoice_credit", creditArg); result.ErrorCode != "invalid_status_transition" {
 		t.Fatalf("second credit: %+v", result)
 	}
-	pid := ok("purchase_invoice_create", "{"+purchaseInput+"}", "purchase_invoice_created", []string{"purchases", "journal", "vat", "dashboard"})["id"].(int64)
-	pidArg := fmt.Sprintf(`{"invoice_id":%d}`, pid)
-	if len(ok("purchase_invoices_list", `{"status":"missing_receipt"}`, "", nil)["invoices"].([]map[string]any)) != 1 {
-		t.Fatal("missing receipt not listed")
+	if result := call("purchase_invoice_create", "{"+purchaseInput+"}"); result.ErrorCode != "evidence_required" {
+		t.Fatalf("unsupported post: %+v", result)
 	}
-	if result := call("purchase_invoice_attach_voucher", fmt.Sprintf(`{"invoice_id":%d,"filename":"x.pdf","content_base64":"!!!"}`, pid)); result.ErrorCode != "invalid_arguments" {
+	draftID := ok("purchase_draft_create", `{}`, "purchase_draft_created", []string{"purchases"})["draft_id"].(int64)
+	if result := call("purchase_invoice_attach_voucher", fmt.Sprintf(`{"draft_id":%d,"filename":"x.pdf","content_base64":"!!!"}`, draftID)); result.ErrorCode != "invalid_arguments" {
 		t.Fatalf("invalid base64: %+v", result)
 	}
 	encoded := base64.StdEncoding.EncodeToString([]byte("%PDF-1.4\nreceipt"))
-	voucher := ok("purchase_invoice_attach_voucher", fmt.Sprintf(`{"invoice_id":%d,"filename":"receipt.pdf","content_base64":"%s"}`, pid, encoded), "purchase_voucher_attached", []string{"purchases", "journal", "dashboard", "yearend"})
+	upload := fmt.Sprintf(`{"draft_id":%d,"filename":"receipt.pdf","content_base64":"%s"}`, draftID, encoded)
+	staged := ok("purchase_invoice_attach_voucher", upload, "purchase_document_staged", []string{"purchases", "journal", "dashboard", "yearend"})
+	if result := call("purchase_invoice_attach_voucher", upload); result.ErrorCode != "duplicate_evidence" {
+		t.Fatal(result)
+	}
+	post := func(rev any) string {
+		return fmt.Sprintf(`{"draft_id":%d,"revision":%d,%s}`, draftID, rev, purchaseInput)
+	}
+	if result := call("purchase_invoice_create", post(staged["revision"])); result.ErrorCode != "evidence_required" {
+		t.Fatal(result)
+	}
+	voucher := ok("purchase_documents_list", fmt.Sprintf(`{"draft_id":%d}`, draftID), "", nil)["documents"].([]map[string]any)[0]
+	verified := ok("purchase_document_verify", fmt.Sprintf(`{"draft_id":%d,"voucher_id":%d}`, draftID, voucher["voucher_id"]), "purchase_document_verified", []string{"purchases"})
+	pid := ok("purchase_invoice_create", post(verified["revision"]), "purchase_invoice_created", []string{"purchases", "journal", "vat", "dashboard"})["id"].(int64)
+	pidArg := fmt.Sprintf(`{"invoice_id":%d}`, pid)
 	detail = ok("purchase_invoice_get", pidArg, "", nil)
 	if len(detail["lines"].([]map[string]any)) != 1 || detail["voucher"].(map[string]any)["voucher_id"] != voucher["voucher_id"] {
 		t.Fatalf("purchase detail: %+v", detail)
@@ -141,7 +156,11 @@ func TestInvoiceTools(t *testing.T) {
 	if result := call("purchase_invoice_mark_paid", fmt.Sprintf(`{"invoice_id":%d,"pay_date":"2026-01-20"}`, pid)); result.ErrorCode != "invalid_status_transition" {
 		t.Fatalf("second purchase payment: %+v", result)
 	}
-	rid := ok("purchase_invoice_create", "{"+purchaseInput+"}", "purchase_invoice_created", []string{"purchases", "journal", "vat", "dashboard"})["id"].(int64)
+	supported := func(input string) string {
+		e := invoicingtest.VerifiedDraft(t, database, cc.FileStore, userID)
+		return fmt.Sprintf(`{"draft_id":%d,"revision":%d,%s}`, e.DraftID, e.Revision, input)
+	}
+	rid := ok("purchase_invoice_create", supported(purchaseInput), "purchase_invoice_created", []string{"purchases", "journal", "vat", "dashboard"})["id"].(int64)
 	reverseArg := fmt.Sprintf(`{"invoice_id":%d,"reverse_date":"2026-01-25"}`, rid)
 	cc.Confirmed = false
 	if result := call("purchase_invoice_reverse", reverseArg); result.ConfirmRequired == nil {
@@ -161,7 +180,7 @@ func TestInvoiceTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	locked := strings.ReplaceAll(purchaseInput, "2026-01", "2026-02")
-	if result := call("purchase_invoice_create", "{"+locked+"}"); result.ErrorCode != "period_locked" {
+	if result := call("purchase_invoice_create", supported(locked)); result.ErrorCode != "period_locked" {
 		t.Fatalf("locked purchase: %+v", result)
 	}
 	lockedSales := strings.ReplaceAll(salesInput, "2026-01", "2026-02")
@@ -236,10 +255,13 @@ func TestInvoiceTools(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(attachmentDir, "receipt.pdf"), []byte("%PDF-1.4\nchat"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.Exec(`INSERT INTO agent_attachments (id,user_id,filename,mime,sha256,size,path,created_at) VALUES ('owned',?,'chat.pdf','application/pdf','hash',13,?,'2026-01-01')`, userID, fmt.Sprintf("%d/2026/receipt.pdf", userID)); err != nil {
+	if _, err := database.Exec(`INSERT INTO agent_attachments (id,user_id,filename,mime,sha256,size,path,created_at) VALUES ('owned',?,'chat.pdf','application/pdf',?,13,?,'2026-01-01')`, userID, fmt.Sprintf("%x", sha256.Sum256([]byte("%PDF-1.4\nchat"))), fmt.Sprintf("%d/2026/receipt.pdf", userID)); err != nil {
 		t.Fatal(err)
 	}
-	ok("purchase_invoice_attach_voucher", fmt.Sprintf(`{"invoice_id":%d,"attachment_id":"owned"}`, pid), "purchase_voucher_attached", []string{"purchases", "journal", "dashboard", "yearend"})
+	if result := call("purchase_invoice_attach_voucher", fmt.Sprintf(`{"invoice_id":%d,"attachment_id":"owned"}`, pid)); result.ErrorCode != "invalid_status_transition" {
+		t.Fatal(result)
+	}
+	ok("purchase_invoice_attach_voucher", `{"attachment_id":"owned"}`, "purchase_document_staged", []string{"purchases", "journal", "dashboard", "yearend"})
 	if _, err := database.Exec(`UPDATE agent_attachments SET path = ? WHERE id = 'owned'`, fmt.Sprintf("%d/../../receipt.pdf", userID)); err != nil {
 		t.Fatal(err)
 	}

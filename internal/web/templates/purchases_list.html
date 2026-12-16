@@ -11,6 +11,11 @@
     </div>
   </div>
 
+  <p class="why-box">{{T .Lang "purchases.receipt_why"}}</p>
+  {{range .Drafts}}
+  <a class="card" href="/purchases/new?draft_id={{.DraftID}}">{{T $.Lang "purchases.draft"}} #{{.DraftID}} · {{.CreatedAt}} UTC · {{if .DocumentCount}}{{T $.Lang "purchases.verified"}} {{.VerifiedCount}}/{{.DocumentCount}}{{else}}{{T $.Lang "purchases.missing_receipt"}}{{end}}</a>
+  {{end}}
+
   <div class="btn-group">
     <a class="btn btn-sm {{if eq .StatusFilter ""}}btn-primary{{else}}btn-ghost{{end}}" href="/purchases">{{T .Lang "common.all"}}</a>
     <a class="btn btn-sm {{if eq .StatusFilter "unpaid"}}btn-primary{{else}}btn-ghost{{end}}" href="/purchases?status=unpaid">{{T .Lang "purchases.status_unpaid"}}</a>
@@ -49,6 +54,10 @@
             <td>
               {{if .MissingReceipt}}
               <span class="badge badge-warn">{{T $.Lang "purchases.missing_receipt"}}</span>
+              {{else if .OverrideType}}
+              <span class="badge">{{T $.Lang "purchases.exception"}}</span>
+              {{else if .DraftID}}
+              <a class="badge badge-success" href="/purchases/{{.ID}}">{{T $.Lang "purchases.verified"}}</a>
               {{else if .VoucherID}}
               <a class="badge badge-success" href="/files/{{DerefInt64 .VoucherID}}">{{T $.Lang "purchases.receipt_ok"}}</a>
               {{else}}

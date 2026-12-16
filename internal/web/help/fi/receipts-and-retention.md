@@ -16,6 +16,12 @@ Pelkkä pankin tiliote ei yleensä riitä ostojen tositteeksi, koska siitä ei n
 
 ## Kuitin syöttäminen
 
+Lataa kohdassa **Ostot → Uusi osto** yksi tai useampi alkuperäinen PDF-, JPG- tai PNG-tiedosto (10 Mt tiedostoa kohti, yhteensä 13 Mt lomake mukaan lukien). Luonnos säilyttää tositteet, ei kirjausrivejä. Avaa kukin tiedosto ja vahvista sen luettavuus ja vastaavuus ostoon. Tarkista liiketoimintakäyttö ja vähennysoikeus ennen kirjausta. Pelkkä lataus ei kirjaa kulua eikä oikeuta vähennykseen.
+
+Aloita poikkeusluonnos vain lain salliessa. Yksilöi säilytetty tilioterivi (esimerkiksi eritelty pankkikulu) tai hyväksytty muistiotosite, kerro sen sijainti ja perustele myyjän tositteen puuttuminen. Tarkistaja ja peruste kirjataan lokiin. Aseta vähennettävä osuus nollaan. Liitä käsinkirjaukseen tosite tai yksilöi sen arkistopaikka.
+
+Poisto ja arkistointi säilyttävät historian ja estävät saman tiedoston uudelleenkäytön. Korjaa kirjattu osto vastakirjauksella oston sivulla ja aloita uusi luonnos korjatuilla tositteilla.
+
 Valitse **Sisältäen ALV:n**, kun kopioit summat kuitista: ohjelma erottaa verottoman osan ja veron riveittäin sentin tarkkuudella ja tallentaa jaon. Anna kuitin loppusumma ja ALV, niin poikkeavat summat torjutaan. Anna pienempi vähennettävä osuus sekakäytössä tai vähennyskelvottomissa kuluissa; vähennyskelvoton vero lisätään kuluun eikä sitä jätetä pois.
 
 Jos myyjä veloitti Suomen ALV:n, valitse **Kotimaan osto** ja merkitse oikea verokanta myös ilman vähennysoikeutta. Valitse verottomalle ostolle 0 % ja verottomuuden peruste laskulla tai rivillä. Käytä vaihtoehtoa **Suomen ALV:n ulkopuolinen osto** vain, kun osto jää verotuksen ulkopuolelle, ei pelkän vähennyskelvottomuuden vuoksi.

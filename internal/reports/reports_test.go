@@ -62,7 +62,8 @@ func TestCalendarTurnoverSpansTwoFinancialYears(t *testing.T) {
 		}
 	}
 	if _, err := ledger.CreateEntry(ctx, database, ledger.EntryInput{
-		Date: "2025-02-15", Description: "Other income",
+		SupportReference: "Test archive #1",
+		Date:             "2025-02-15", Description: "Other income",
 		Lines: []ledger.PostingInput{
 			{AccountID: accountID(t, database, "1910"), DebitCents: 90000},
 			{AccountID: accountID(t, database, "4900"), CreditCents: 90000},
@@ -103,8 +104,9 @@ func TestTrialBalancePMAReportsAndCSV(t *testing.T) {
 
 	// 1. Share capital 2,500.00 EUR on 2026-01-10.
 	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
-		Date:        "2026-01-10",
-		Description: "Share capital",
+		SupportReference: "Test archive #1",
+		Date:             "2026-01-10",
+		Description:      "Share capital",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc1910, DebitCents: 250000},
 			{AccountID: acc2010, CreditCents: 250000},
@@ -115,8 +117,9 @@ func TestTrialBalancePMAReportsAndCSV(t *testing.T) {
 
 	// 2. Sales revenue 1,000.00 EUR on 2026-03-15.
 	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
-		Date:        "2026-03-15",
-		Description: "Cash sale",
+		SupportReference: "Test archive #1",
+		Date:             "2026-03-15",
+		Description:      "Cash sale",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc1910, DebitCents: 100000},
 			{AccountID: acc4000, CreditCents: 100000},
@@ -127,8 +130,9 @@ func TestTrialBalancePMAReportsAndCSV(t *testing.T) {
 
 	// 3. Cloud expense 200.00 EUR on 2026-04-05.
 	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
-		Date:        "2026-04-05",
-		Description: "Cloud hosting",
+		SupportReference: "Test archive #1",
+		Date:             "2026-04-05",
+		Description:      "Cloud hosting",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc6100, DebitCents: 20000},
 			{AccountID: acc1910, CreditCents: 20000},
@@ -139,8 +143,9 @@ func TestTrialBalancePMAReportsAndCSV(t *testing.T) {
 
 	// 4. Equipment purchase 600.00 EUR on 2026-06-01.
 	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
-		Date:        "2026-06-01",
-		Description: "Laptop",
+		SupportReference: "Test archive #1",
+		Date:             "2026-06-01",
+		Description:      "Laptop",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc1250, DebitCents: 60000},
 			{AccountID: acc1910, CreditCents: 60000},

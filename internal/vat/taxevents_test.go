@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing/invoicingtest"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
@@ -65,7 +66,7 @@ func seedQ2(t *testing.T, sqlDB *sql.DB) {
 		{SupplierName: "AWS", Date: "2026-06-01", DueDate: "2026-06-15", VATTreatment: "non_eu_services",
 			Lines: []invoicing.PurchaseLineInput{{Description: "Hosting", AccountID: exp, QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550}}},
 	} {
-		if _, err := invoicing.CreatePurchaseInvoice(ctx, sqlDB, in, nil); err != nil {
+		if _, err := invoicingtest.PostPurchase(t, sqlDB, in); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -99,7 +100,7 @@ func TestPurchaseTaxPointAndRecoveryOnReturn(t *testing.T) {
 	db := setupVATDB(t, "monthly")
 	exp := mustAccount(t, db, "6100")
 	half := 5000
-	id, err := invoicing.CreatePurchaseInvoice(t.Context(), db, invoicing.PurchaseInvoiceInput{
+	id, err := invoicingtest.PostPurchase(t, db, invoicing.PurchaseInvoiceInput{
 		SupplierName: "Supplier", Date: "2026-01-02", VATDate: "2025-12-31", DueDate: "2026-01-16",
 		VATTreatment: "out_of_scope", DeductiblePctBP: &half,
 		Lines: []invoicing.PurchaseLineInput{
@@ -108,7 +109,7 @@ func TestPurchaseTaxPointAndRecoveryOnReturn(t *testing.T) {
 			{Description: "EU goods", AccountID: exp, QtyMilli: 1000, UnitPriceCents: 100_00, VATCode: "eu_goods", VATRateBP: 1400},
 			{Description: "EU services", AccountID: exp, QtyMilli: 1000, UnitPriceCents: 200_00, VATCode: "eu_services", VATRateBP: 2550},
 		},
-	}, nil)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +167,7 @@ func TestLegacyDocumentsWithoutEventsKeepTotals(t *testing.T) {
 func TestManualVATPostingsMustBeClassified(t *testing.T) {
 	sqlDB := setupVATDB(t, "quarterly")
 	ctx := context.Background()
-	in := ledger.EntryInput{Date: "2025-05-10", Description: "Taxi receipt", SourceType: "manual", Lines: []ledger.PostingInput{
+	in := ledger.EntryInput{SupportReference: "Taxi receipt #1", Date: "2025-05-10", Description: "Taxi receipt", SourceType: "manual", Lines: []ledger.PostingInput{
 		{AccountID: mustAccount(t, sqlDB, "6100"), DebitCents: 100_00},
 		{AccountID: mustAccount(t, sqlDB, "1918"), DebitCents: 25_50},
 		{AccountID: mustAccount(t, sqlDB, "1910"), CreditCents: 125_50},

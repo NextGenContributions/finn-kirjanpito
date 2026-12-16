@@ -106,6 +106,7 @@
   <div class="two-col">
     <section class="card stack-md">
       <h2 class="section-title">{{T .Lang "journal.vouchers_title"}}</h2>
+      {{if .Detail.SupportReference}}<p>{{T .Lang "journal.support"}}: {{.Detail.SupportReference}}</p>{{end}}
       {{if .Vouchers}}
       <ul class="item-list">
         {{range .Vouchers}}
@@ -116,7 +117,7 @@
         {{end}}
       </ul>
       {{else}}
-      <p class="alert alert-warn">{{T .Lang "journal.voucher_missing"}}</p>
+      {{if not .Detail.SupportReference}}<p class="alert alert-warn">{{T .Lang "journal.voucher_missing"}}</p>{{end}}
       {{end}}
 
       <form method="post" action="/journal/{{.Detail.ID}}/vouchers" enctype="multipart/form-data" class="stack-md">

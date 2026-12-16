@@ -1,6 +1,6 @@
 # Receipts, Vouchers, and Retention Rules
 
-In Finnish bookkeeping, every single ledger entry must be backed by a verifiable **voucher** (*tosite*). Under the Accounting Act (**KPL 2:5**), a bookkeeping deduction without a valid receipt or invoice can be disallowed in a tax audit, and you may lose both the corporate tax deduction and the input VAT credit.
+Every entry needs a verifiable **voucher** (*tosite*, KPL 2:5). Missing proof can cost you both expense and VAT deductions.
 
 ## What counts as a valid voucher
 
@@ -12,9 +12,15 @@ A voucher must clearly show:
 - **Euro amount** and VAT breakdown (rate and euro amount of VAT)
 - **Counterparty** (supplier or customer name, and Business ID / VAT number on invoices)
 
-Bank statement lines alone are usually **not** enough for purchases because they do not show what was bought or how much VAT was charged. Always attach the original PDF invoice or a clear photo of the paper receipt.
+Bank statements rarely show what was bought or the VAT charged. Prefer an original invoice or clear receipt photo.
 
 ## Entering a receipt
+
+Under **Purchases → New purchase**, upload one or more PDF, JPG or PNG originals (10 MB each, 13 MB per request including the form). The draft saves evidence, not accounting lines. Open each file and verify its readability and details against the purchase. Check business use and VAT eligibility before posting. Upload alone never posts an expense or grants a deduction.
+
+Only if legally sufficient, start an exception draft. Identify the retained statement line (for example a separately itemised bank fee) or approved internal voucher, give its location and explain why no supplier voucher is available. The reason and reviewer are logged. Set the deductible share to zero. For manual journal entries attach a voucher or identify its archive location.
+
+Removal and archiving preserve history and prevent reuse of the same file. Correct a posted purchase by reversing it from its detail page and starting a new draft with corrected evidence.
 
 Choose **Including VAT** when copying amounts from a receipt: the app splits net and VAT per line, rounding to the cent, and stores the split. Type the receipt total and VAT to have mismatches refused. Set a lower deductible share for mixed-use or non-deductible costs; the non-deductible VAT is added to the expense, never dropped.
 
@@ -22,11 +28,11 @@ If the supplier charged Finnish VAT, choose **Domestic** and enter the actual ra
 
 ## Paper receipts can be digitised
 
-Under Finnish accounting law, you may photograph or scan paper receipts and store them digitally (PDF, JPG, or PNG), provided the digital image is complete, legible, and preserved safely for the entire statutory retention period. Thermal paper receipts fade quickly, so photographing them immediately is good practice.
+Scan or photograph fading receipts immediately. Keep every page legible and safely backed up for the entire retention period.
 
 ## Statutory retention periods (KPL 2:10)
 
-The Accounting Act defines two retention windows, both tracked automatically on the **Retention** page in Settings:
+Check **Retention** in Settings:
 
 - **6 years for vouchers (*tositteet*)**: Receipts, sales and purchase invoices, bank statements, and transaction correspondence must be kept for at least **6 years from the end of the calendar year in which the financial year ended**. For a 2026 calendar financial year, vouchers may be deleted only after **31 December 2032** (`2026 + 6`).
 - **10 years for financial statements and ledgers**: The adopted financial statements (*tilinpäätös*), general journal, general ledger, chart of accounts, and list of ledgers must be kept for at least **10 years from the end of the financial year**. For a 2026 financial year, statements must be kept until after **31 December 2036** (`2026 + 10`).

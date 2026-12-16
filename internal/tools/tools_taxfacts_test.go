@@ -3,11 +3,13 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing/invoicingtest"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 )
 
@@ -50,7 +52,11 @@ func TestTaxFactTools(t *testing.T) {
 	}
 	wantCode("purchase_invoice_create", `{"supplier_name":"Y","date":"2026-01-10","due_date":"2026-01-25","vat_treatment":"domestic","lines":[{"description":"Archived","account_code":"7000","unit_price_cents":10000,"vat_rate_bp":2550}]}`, "archived_account")
 	wantCode("purchase_invoice_create", `{"supplier_name":"Y","date":"2026-01-10","due_date":"2026-01-25","vat_treatment":"exempt","lines":[{"description":"Fee","account_code":"6100","unit_price_cents":10000,"vat_rate_bp":0}]}`, "exempt_grounds_required")
-	mixed := call("purchase_invoice_create", `{"supplier_name":"Y","date":"2026-01-10","due_date":"2026-01-25","vat_treatment":"out_of_scope","exempt_grounds":"financial","lines":[{"description":"Outside VAT","account_code":"6100","unit_price_cents":500,"vat_rate_bp":0},{"description":"Fee","account_code":"6100","unit_price_cents":10000,"vat_rate_bp":0,"vat_code":"exempt"},{"description":"Insurance","account_code":"6100","unit_price_cents":2000,"vat_rate_bp":0,"vat_code":"exempt","exempt_grounds":"insurance"}]}`)
+	post := func(args string) ToolResult {
+		e := invoicingtest.VerifiedDraft(t, database, cc.FileStore, userID)
+		return call("purchase_invoice_create", fmt.Sprintf(`{"draft_id":%d,"revision":%d,%s`, e.DraftID, e.Revision, args[1:]))
+	}
+	mixed := post(`{"supplier_name":"Y","date":"2026-01-10","due_date":"2026-01-25","vat_treatment":"out_of_scope","exempt_grounds":"financial","lines":[{"description":"Outside VAT","account_code":"6100","unit_price_cents":500,"vat_rate_bp":0},{"description":"Fee","account_code":"6100","unit_price_cents":10000,"vat_rate_bp":0,"vat_code":"exempt"},{"description":"Insurance","account_code":"6100","unit_price_cents":2000,"vat_rate_bp":0,"vat_code":"exempt","exempt_grounds":"insurance"}]}`)
 	if mixed.IsError {
 		t.Fatalf("purchase classifications: %+v", mixed)
 	}
@@ -63,7 +69,7 @@ func TestTaxFactTools(t *testing.T) {
 		t.Fatalf("purchase grounds: %+v", mixedLines)
 	}
 
-	created := call("purchase_invoice_create", `{"supplier_name":"Y","date":"2026-01-10","due_date":"2026-01-25","vat_treatment":"domestic","price_basis":"gross","deductible_pct_bp":5000,"expected_total_gross_cents":12550,"expected_total_vat_cents":2550,"lines":[{"description":"Car","account_code":"6100","unit_price_cents":12550,"vat_rate_bp":2550}]}`)
+	created := post(`{"supplier_name":"Y","date":"2026-01-10","due_date":"2026-01-25","vat_treatment":"domestic","price_basis":"gross","deductible_pct_bp":5000,"expected_total_gross_cents":12550,"expected_total_vat_cents":2550,"lines":[{"description":"Car","account_code":"6100","unit_price_cents":12550,"vat_rate_bp":2550}]}`)
 	if created.IsError {
 		t.Fatalf("purchase_invoice_create: %+v", created)
 	}
@@ -80,7 +86,7 @@ func TestTaxFactTools(t *testing.T) {
 		t.Fatalf("tax events: %+v", data["tax_events"])
 	}
 
-	entry := call("journal_entry_create", `{"date":"2026-02-03","description":"Manual VAT","lines":[{"account_code":"6100","debit_cents":10000,"credit_cents":0},{"account_code":"1918","debit_cents":2550,"credit_cents":0},{"account_code":"1910","debit_cents":0,"credit_cents":12550}]}`)
+	entry := call("journal_entry_create", `{"support_reference":"Archive #1","date":"2026-02-03","description":"Manual VAT","lines":[{"account_code":"6100","debit_cents":10000,"credit_cents":0},{"account_code":"1918","debit_cents":2550,"credit_cents":0},{"account_code":"1910","debit_cents":0,"credit_cents":12550}]}`)
 	if entry.IsError {
 		t.Fatalf("journal_entry_create: %+v", entry)
 	}
@@ -99,13 +105,13 @@ func TestTaxFactTools(t *testing.T) {
 		t.Fatalf("journal_vat_classify: %+v", result)
 	}
 	wantCode("journal_vat_classify", `{"posting_id":`+itoa(posting)+`,"vat_class":"settlement"}`, "invalid_vat_classification")
-	wantCode("journal_entry_create", `{"date":"2026-02-03","description":"Bad class","lines":[{"account_code":"6100","debit_cents":100,"credit_cents":0,"vat_class":"input_deductible","vat_rate_bp":2550},{"account_code":"1910","debit_cents":0,"credit_cents":100}]}`, "invalid_vat_classification")
-	wantCode("journal_entry_create", `{"date":"2026-02-03","description":"Missing rate","lines":[{"account_code":"6100","debit_cents":100,"credit_cents":0},{"account_code":"2960","debit_cents":0,"credit_cents":100,"vat_class":"reverse_charge_eu_goods"}]}`, "invalid_vat_classification")
+	wantCode("journal_entry_create", `{"support_reference":"Archive #1","date":"2026-02-03","description":"Bad class","lines":[{"account_code":"6100","debit_cents":100,"credit_cents":0,"vat_class":"input_deductible","vat_rate_bp":2550},{"account_code":"1910","debit_cents":0,"credit_cents":100}]}`, "invalid_vat_classification")
+	wantCode("journal_entry_create", `{"support_reference":"Archive #1","date":"2026-02-03","description":"Missing rate","lines":[{"account_code":"6100","debit_cents":100,"credit_cents":0},{"account_code":"2960","debit_cents":0,"credit_cents":100,"vat_class":"reverse_charge_eu_goods"}]}`, "invalid_vat_classification")
 	if _, err = database.Exec(`UPDATE company SET vat_end_date = '2026-02-28'`); err != nil {
 		t.Fatal(err)
 	}
 	wantCode("purchase_invoice_create", `{"supplier_name":"Y","date":"2026-03-01","due_date":"2026-03-20","vat_treatment":"eu_services","lines":[{"description":"Service","account_code":"6100","unit_price_cents":10000,"vat_rate_bp":2550}]}`, "invalid_vat_date")
-	wantCode("journal_entry_create", `{"date":"2026-03-01","description":"Late VAT","lines":[{"account_code":"1918","debit_cents":100,"credit_cents":0,"vat_class":"input_deductible","vat_rate_bp":2550},{"account_code":"1910","debit_cents":0,"credit_cents":100}]}`, "invalid_vat_date")
+	wantCode("journal_entry_create", `{"support_reference":"Archive #1","date":"2026-03-01","description":"Late VAT","lines":[{"account_code":"1918","debit_cents":100,"credit_cents":0,"vat_class":"input_deductible","vat_rate_bp":2550},{"account_code":"1910","debit_cents":0,"credit_cents":100}]}`, "invalid_vat_date")
 	wantCode("journal_entry_reverse", `{"entry_id":`+itoa(postings[0].EntryID)+`,"reverse_date":"2026-03-01"}`, "invalid_vat_date")
 }
 

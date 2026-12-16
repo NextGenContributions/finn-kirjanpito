@@ -43,13 +43,14 @@ type journalLineForm struct {
 
 type journalNewView struct {
 	baseView
-	Accounts    []ledger.AccountWithBalance
-	Date        string
-	Description string
-	Memo        string
-	Lines       []journalLineForm
-	VATClasses  []string
-	Rates       []tax.VATRateOption
+	SupportReference string
+	Accounts         []ledger.AccountWithBalance
+	Date             string
+	Description      string
+	Memo             string
+	Lines            []journalLineForm
+	VATClasses       []string
+	Rates            []tax.VATRateOption
 }
 
 // RateSelect returns the rate options for one journal line on the entry date.
@@ -172,7 +173,11 @@ func (s *Server) handleJournalNew(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
-	_ = r.ParseMultipartForm(maxMultipartMemory)
+	if err := r.ParseMultipartForm(maxMultipartMemory); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+		http.Error(w, i18n.T(i18n.DetectLang(r), "err.upload"), http.StatusUnprocessableEntity)
+		return
+	}
+	ref := strings.TrimSpace(r.FormValue("support_reference"))
 	dateStr := strings.TrimSpace(r.FormValue("date"))
 	desc := strings.TrimSpace(r.FormValue("description"))
 	memo := strings.TrimSpace(r.FormValue("memo"))
@@ -252,14 +257,15 @@ func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		v := journalNewView{
-			baseView:    s.newBaseView(r, "journal.new", "journal"),
-			Accounts:    allAccs,
-			Date:        dateStr,
-			Description: desc,
-			Memo:        memo,
-			Lines:       formLines,
-			VATClasses:  ledger.VATClasses(),
-			Rates:       tax.AllVATRates(),
+			baseView:         s.newBaseView(r, "journal.new", "journal"),
+			Accounts:         allAccs,
+			Date:             dateStr,
+			Description:      desc,
+			Memo:             memo,
+			SupportReference: ref,
+			Lines:            formLines,
+			VATClasses:       ledger.VATClasses(),
+			Rates:            tax.AllVATRates(),
 		}
 		v.ErrorMsg = i18n.T(i18n.DetectLang(r), errKey)
 		s.render(w, r, http.StatusUnprocessableEntity, "journal_new.html", v)
@@ -280,22 +286,39 @@ func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
 		renderErr("err.upload")
 		return
 	}
+	var upload *files.Upload
 	if hasReceipt {
 		defer receiptFile.Close()
+		upload = &files.Upload{Reader: receiptFile, Filename: receiptHeader.Filename}
 	}
 
 	userID := currentUserID(r)
 	entryID, err := s.writeJournalEntry(r, func(tx *sql.Tx) (int64, error) {
 		return tax.PostManualEntry(r.Context(), tx, ledger.EntryInput{
-			Date:        dateStr,
-			Description: desc,
-			Memo:        memo,
-			SourceType:  "manual",
-			CreatedBy:   userID,
-			Lines:       lines,
+			Date:             dateStr,
+			Description:      desc,
+			Memo:             memo,
+			SourceType:       "manual",
+			SupportReference: ref,
+			SupportFile:      upload,
+			Store:            s.fileStore,
+			CreatedBy:        userID,
+			Lines:            lines,
 		})
 	})
 	if err != nil {
+		if errors.Is(err, ledger.ErrSupportRequired) {
+			renderErr("journal.voucher_warn")
+			return
+		}
+		if errors.Is(err, files.ErrDuplicate) {
+			renderErr("purchases.duplicate")
+			return
+		}
+		if errors.Is(err, files.ErrUnsupportedType) || errors.Is(err, files.ErrFileTooLarge) || errors.Is(err, files.ErrEmptyFile) {
+			renderErr("err.upload")
+			return
+		}
 		if k := taxErrKey(err); k != "" {
 			renderErr(k)
 			return
@@ -306,19 +329,6 @@ func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		renderErr("journal.err_unbalanced")
 		return
-	}
-
-	if hasReceipt {
-		yr := time.Now().UTC().Year()
-		if len(dateStr) >= 4 {
-			if py, convErr := strconv.Atoi(dateStr[:4]); convErr == nil {
-				yr = py
-			}
-		}
-		if _, saveErr := files.SaveVoucher(r.Context(), s.db, s.fileStore, &entryID, userID, receiptFile, receiptHeader.Filename, yr); saveErr != nil {
-			s.renderJournalDetail(w, r, http.StatusUnprocessableEntity, entryID, "err.upload")
-			return
-		}
 	}
 
 	http.Redirect(w, r, fmt.Sprintf("/journal/%d", entryID), http.StatusSeeOther)
@@ -463,7 +473,11 @@ func (s *Server) handleJournalVoucher(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if _, err := files.SaveVoucher(r.Context(), s.db, s.fileStore, &id, currentUserID(r), f, header.Filename, yr); err != nil {
-		s.renderJournalDetail(w, r, http.StatusUnprocessableEntity, id, "err.upload")
+		key := "err.upload"
+		if errors.Is(err, files.ErrDuplicate) {
+			key = "purchases.duplicate"
+		}
+		s.renderJournalDetail(w, r, http.StatusUnprocessableEntity, id, key)
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/journal/%d", id), http.StatusSeeOther)

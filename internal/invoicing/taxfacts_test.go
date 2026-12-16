@@ -165,10 +165,10 @@ func TestTaxEventFailureRollsBackPosting(t *testing.T) {
 	if err != nil || d.Status != "draft" || d.Number != "" || d.JournalEntryID != nil {
 		t.Fatalf("sale not rolled back: %+v, %v", d, err)
 	}
-	_, err = CreatePurchaseInvoice(ctx, db, PurchaseInvoiceInput{
+	_, err = postWithReceipt(t, db, PurchaseInvoiceInput{
 		SupplierName: "Supplier", Date: "2025-09-01", DueDate: "2025-09-30",
 		Lines: []PurchaseLineInput{{Description: "Work", AccountID: accountID(t, db, "6100"), QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550}},
-	}, nil)
+	})
 	if err == nil {
 		t.Fatal("posted purchase despite failed event insert")
 	}
@@ -230,11 +230,11 @@ func TestGrossInputSplitIsStored(t *testing.T) {
 	if !errors.Is(err, ErrGrossNetMismatch) {
 		t.Fatalf("receipt total mismatch accepted: %v", err)
 	}
-	pid, err := CreatePurchaseInvoice(ctx, sqlDB, PurchaseInvoiceInput{
+	pid, err := postWithReceipt(t, sqlDB, PurchaseInvoiceInput{
 		SupplierName: "Kahvila", Date: "2026-03-05", DueDate: "2026-03-05", PriceBasis: PriceBasisGross,
 		ExpectedGrossCents: &gross, ExpectedVATCents: &vat,
 		Lines: []PurchaseLineInput{{Description: "Lunch receipt", AccountID: exp, QtyMilli: 1000, UnitPriceCents: 10_00, VATRateBP: 2550}},
-	}, nil)
+	})
 	if err != nil {
 		t.Fatalf("gross purchase: %v", err)
 	}
@@ -285,10 +285,10 @@ func TestPurchasePartialAndNoRecovery(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			sqlDB := setupCompanyDB(t, c.registered)
-			pid, err := CreatePurchaseInvoice(ctx, sqlDB, PurchaseInvoiceInput{
+			pid, err := postWithReceipt(t, sqlDB, PurchaseInvoiceInput{
 				SupplierName: "Toimittaja Oy", Date: "2026-04-01", DueDate: "2026-04-15", DeductiblePctBP: c.pct,
 				Lines: []PurchaseLineInput{{Description: "Car costs", AccountID: accountID(t, sqlDB, "6100"), QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550}},
-			}, nil)
+			})
 			if err != nil {
 				t.Fatalf("create: %v", err)
 			}
@@ -333,7 +333,7 @@ func TestPurchaseExemptionGroundsAndScope(t *testing.T) {
 		in.Lines = []PurchaseLineInput{line, line, line}
 		in.Lines[1].ExemptGrounds = "financial"
 		in.Lines[2].VATCode = "out_of_scope"
-		id, err := CreatePurchaseInvoice(ctx, db, in, nil)
+		id, err := postWithReceipt(t, db, in)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -372,7 +372,7 @@ func TestPurchaseReverseChargeLineRequiresLiability(t *testing.T) {
 	}
 	in.VATDate = "2025-12-31"
 	in.Lines[1].VATRateBP = 1400
-	id, err := CreatePurchaseInvoice(t.Context(), db, in, nil)
+	id, err := postWithReceipt(t, db, in)
 	if err != nil {
 		t.Fatalf("valid tax point despite later issue date: %v", err)
 	}
@@ -424,10 +424,10 @@ func TestUnsupportedScenariosAndAccountMisuseRefused(t *testing.T) {
 			if !errors.Is(err, tax.ErrUnsupportedVATTreatment) {
 				t.Errorf("registered=%v sales %s: %v", registered, tr, err)
 			}
-			_, err = CreatePurchaseInvoice(ctx, sqlDB, PurchaseInvoiceInput{
+			_, err = postWithReceipt(t, sqlDB, PurchaseInvoiceInput{
 				SupplierName: "Supplier", Date: "2026-02-01", DueDate: "2026-03-01",
 				Lines: []PurchaseLineInput{{Description: "Scrap", AccountID: exp, QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550, VATCode: tr}},
-			}, nil)
+			})
 			if !errors.Is(err, tax.ErrUnsupportedVATTreatment) {
 				t.Errorf("registered=%v purchase line %s: %v", registered, tr, err)
 			}

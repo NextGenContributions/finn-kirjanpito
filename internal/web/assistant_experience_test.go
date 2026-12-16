@@ -481,14 +481,17 @@ func TestAssistantRegistryHasDocsAndVoucherDependencies(t *testing.T) {
 	call("docs_search", `{"query":"VAT"}`)
 	call("docs_read", `{"path":"docs/maintenance-compliance.md"}`)
 	call("glossary_get", `{"lang":"en"}`)
-	entry := call("journal_entry_create", `{"date":"2026-01-01","description":"Capital","lines":[{"account_code":"1910","debit_cents":10000,"credit_cents":0},{"account_code":"2080","debit_cents":0,"credit_cents":10000}]}`)
-	purchase := call("purchase_invoice_create", `{"supplier_name":"Supplier","date":"2026-01-01","due_date":"2026-01-15","vat_treatment":"domestic","lines":[{"description":"Expense","account_code":"5000","unit_price_cents":10000,"vat_rate_bp":2550}]}`)
+	entry := call("journal_entry_create", `{"support_reference":"Archive #1","date":"2026-01-01","description":"Capital","lines":[{"account_code":"1910","debit_cents":10000,"credit_cents":0},{"account_code":"2080","debit_cents":0,"credit_cents":10000}]}`)
 	item, err := srv.agentAttachments.Save(ctx, userID, "", nil, strings.NewReader("%PDF-1.4\nreceipt"), "receipt.pdf")
 	if err != nil {
 		t.Fatal(err)
 	}
 	call("journal_entry_attach_voucher", fmt.Sprintf(`{"entry_id":%d,"attachment_id":%q}`, entry["id"].(int64), item.ID))
-	call("purchase_invoice_attach_voucher", fmt.Sprintf(`{"invoice_id":%d,"attachment_id":%q}`, purchase["id"].(int64), item.ID))
+	item, err = srv.agentAttachments.Save(ctx, userID, "", nil, strings.NewReader("%PDF-1.4\nsupplier"), "supplier.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call("purchase_invoice_attach_voucher", fmt.Sprintf(`{"attachment_id":%q}`, item.ID))
 }
 
 func TestAssistantMediaErrorReachesClient(t *testing.T) {

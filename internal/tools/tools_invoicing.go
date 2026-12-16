@@ -21,6 +21,9 @@ import (
 )
 
 const invoiceIDProperty = `"invoice_id":{"type":"integer","minimum":1}`
+const draftIDProperty = `"draft_id":{"type":"integer","minimum":1}`
+const evidenceFields = draftIDProperty + `,"revision":{"type":"integer","minimum":1},"override_type":{"type":"string","enum":["bank_statement","internal_voucher"]},"override_reference":{"type":"string","maxLength":300},"override_reason":{"type":"string","maxLength":500}`
+const reviewSchema = `{"type":"object","additionalProperties":false,"required":["draft_id","voucher_id"],"properties":{` + draftIDProperty + `,"voucher_id":{"type":"integer","minimum":1}}}`
 
 // enumJSON renders a JSON enum list for tool schemas.
 func enumJSON(values ...[]string) string {
@@ -81,6 +84,7 @@ func (l invoiceLineArgs) quantity() int64 {
 }
 
 type invoiceArgs struct {
+	invoicing.PurchaseEvidence
 	ID            int64             `json:"invoice_id"`
 	ContactID     *int64            `json:"contact_id"`
 	CustomerName  string            `json:"customer_name"`
@@ -108,7 +112,7 @@ func salesData(i invoicing.SalesInvoice, lang string) map[string]any {
 }
 
 func purchaseData(i invoicing.PurchaseInvoice) map[string]any {
-	return map[string]any{"id": i.ID, "supplier_name": i.SupplierName, "contact_id": i.ContactID, "invoice_ref": i.InvoiceRef, "date": i.Date, "due_date": i.DueDate, "vat_treatment": i.VATTreatment, "vat_scenario": i.VATScenario, "vat_date": i.VATDate, "price_basis": i.PriceBasis, "status": i.Status, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "missing_receipt": i.MissingReceipt(), "journal_entry_id": i.JournalEntryID, "voucher_id": i.VoucherID, "created_at": i.CreatedAt}
+	return map[string]any{"id": i.ID, "supplier_name": i.SupplierName, "contact_id": i.ContactID, "invoice_ref": i.InvoiceRef, "date": i.Date, "due_date": i.DueDate, "vat_treatment": i.VATTreatment, "vat_scenario": i.VATScenario, "vat_date": i.VATDate, "price_basis": i.PriceBasis, "status": i.Status, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "missing_receipt": i.MissingReceipt(), "journal_entry_id": i.JournalEntryID, "voucher_id": i.VoucherID, "created_at": i.CreatedAt, "draft_id": i.DraftID, "override_type": i.OverrideType}
 }
 
 func salesDetailData(d invoicing.SalesInvoiceDetail, lang string) map[string]any {
@@ -165,8 +169,13 @@ func (r *Registry) registerInvoicing() {
 		{Name: "sales_document_record_delivery", Description: "Record delivery of an issued sales invoice or credit note", Mode: ModeWrite, DirtyKeys: []string{"sales"}, InputSchema: deliverySchema(), Handler: recordDelivery},
 		{Name: "purchase_invoices_list", Description: "List purchase invoices", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["all","unpaid","paid","reversed","missing_receipt"]}}}`), Handler: listPurchases},
 		{Name: "purchase_invoice_get", Description: "Get a purchase invoice", InputSchema: idSchema(), Handler: getPurchase},
-		{Name: "purchase_invoice_create", Description: "Create a purchase invoice", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "vat", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["supplier_name","date","due_date","vat_treatment","lines"],"properties":{` + purchaseFields + `}}`), Handler: createPurchase},
-		{Name: "purchase_invoice_attach_voucher", Description: "Attach a purchase receipt", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "dashboard", "yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["invoice_id"],"properties":{` + invoiceIDProperty + `,"attachment_id":{"type":"string","minLength":1},"filename":{"type":"string","minLength":1},"content_base64":{"type":"string","minLength":1}}}`), Handler: attachPurchaseVoucher},
+		{Name: "purchase_draft_create", Description: "Start an unposted purchase evidence draft", Mode: ModeWrite, DirtyKeys: []string{"purchases"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`), Handler: purchaseDraftAction("create")},
+		{Name: "purchase_documents_list", Description: "List own purchase drafts, or get one draft's documents and current revision", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` + draftIDProperty + `}}`), Handler: purchaseDraftAction("list")},
+		{Name: "purchase_document_verify", Description: "Confirm the user reviewed this legible document against supplier, reference, supply, date, amount and VAT", Mode: ModeDestructive, DirtyKeys: []string{"purchases"}, InputSchema: json.RawMessage(reviewSchema), Handler: purchaseDraftAction("verify")},
+		{Name: "purchase_document_remove", Description: "Retire a draft document permanently without deleting its audit history", Mode: ModeDestructive, DirtyKeys: []string{"purchases"}, InputSchema: json.RawMessage(reviewSchema), Handler: purchaseDraftAction("remove")},
+		{Name: "purchase_draft_archive", Description: "Archive an unposted purchase draft and preserve its evidence", Mode: ModeDestructive, DirtyKeys: []string{"purchases"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["draft_id"],"properties":{` + draftIDProperty + `}}`), Handler: purchaseDraftAction("archive")},
+		{Name: "purchase_invoice_create", Description: "Post a reviewed draft with draft_id and current revision after verifying every document and VAT eligibility. Only for legally sufficient alternatives without VAT deduction, give override_type, retained override_reference and override_reason on an empty draft.", Mode: ModeDestructive, DirtyKeys: []string{"purchases", "journal", "vat", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["supplier_name","date","due_date","vat_treatment","lines"],"properties":{` + evidenceFields + `,` + purchaseFields + `}}`), Handler: createPurchase},
+		{Name: "purchase_invoice_attach_voucher", Description: "Stage a receipt on draft_id (omit for a new draft); invoice_id only for missing legacy receipts", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "dashboard", "yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` + draftIDProperty + `,` + invoiceIDProperty + `,"attachment_id":{"type":"string","minLength":1},"filename":{"type":"string","minLength":1},"content_base64":{"type":"string","minLength":1}}}`), Handler: attachPurchaseVoucher},
 		{Name: "purchase_invoice_mark_paid", Description: "Mark a purchase invoice paid", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "bank", "dashboard"}, InputSchema: actionSchema("pay_date", false), Handler: invoiceAction("purchases", "pay_date")},
 		{Name: "purchase_invoice_reverse", Description: "Reverse a purchase invoice", Mode: ModeDestructive, DirtyKeys: []string{"purchases", "journal", "vat", "dashboard"}, InputSchema: actionSchema("reverse_date", true), Handler: invoiceAction("purchases", "reverse_date")},
 	}
@@ -303,6 +312,8 @@ func getPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) ToolR
 		return domainError(err)
 	}
 	data := purchaseDetailData(d, voucher)
+	data["documents"] = documentsData(d.Documents)
+	data["evidence"] = d.PurchaseEvidence
 	data["tax_events"] = taxEventsData(events)
 	return ToolResult{Data: data, Summary: "Read purchase invoice", Link: fmt.Sprintf("/purchases/%d", a.ID)}
 }
@@ -313,6 +324,7 @@ func createPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) To
 		return toolError("invalid_arguments", err.Error())
 	}
 	in := invoicing.PurchaseInvoiceInput{ContactID: a.ContactID, SupplierName: a.SupplierName, InvoiceRef: a.InvoiceRef, Date: a.Date, DueDate: a.DueDate, VATTreatment: a.VATTreatment,
+		PurchaseEvidence: a.PurchaseEvidence, Store: cc.FileStore,
 		VATDate: a.VATDate, PriceBasis: a.PriceBasis, ExemptGrounds: a.ExemptGrounds, DeductiblePctBP: a.DeductiblePct, ExpectedGrossCents: a.ExpectedGross, ExpectedVATCents: a.ExpectedVAT}
 	for _, l := range a.Lines {
 		if (l.AccountID == nil) == (l.AccountCode == "") {
@@ -412,6 +424,7 @@ func invoiceAction(kind, action string) func(context.Context, CallContext, json.
 
 func attachPurchaseVoucher(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
 	var a struct {
+		DraftID      int64  `json:"draft_id"`
 		ID           int64  `json:"invoice_id"`
 		AttachmentID string `json:"attachment_id"`
 		Filename     string `json:"filename"`
@@ -423,19 +436,22 @@ func attachPurchaseVoucher(ctx context.Context, cc CallContext, raw json.RawMess
 	if (a.AttachmentID != "") == (a.Content != "") || a.AttachmentID != "" && a.Filename != "" || a.Content != "" && a.Filename == "" {
 		return toolError("invalid_arguments", "Provide either attachment_id or filename and content_base64")
 	}
-	d, err := invoicing.GetPurchaseInvoice(ctx, cc.DB, a.ID)
-	if err != nil {
-		return domainError(err)
+	if a.DraftID != 0 && a.ID != 0 {
+		return toolError("invalid_arguments", "Choose draft_id or legacy invoice_id, not both")
 	}
 	if cc.FileStore == nil {
 		return toolError("configuration_error", "File store is not configured")
 	}
 	var reader io.Reader
+	var expectedHash string
 	if a.AttachmentID != "" {
 		var path string
-		err = cc.DB.QueryRowContext(ctx, `SELECT filename, path FROM agent_attachments WHERE id = ? AND user_id = ?`, a.AttachmentID, cc.User.ID).Scan(&a.Filename, &path)
+		err := cc.DB.QueryRowContext(ctx, `SELECT filename, path, sha256 FROM agent_attachments WHERE id = ? AND user_id = ?`, a.AttachmentID, cc.User.ID).Scan(&a.Filename, &path, &expectedHash)
 		if err != nil {
 			return domainError(err)
+		}
+		if expectedHash == "" {
+			return domainError(files.ErrIntegrity)
 		}
 		root, openErr := os.OpenRoot(filepath.Join(cc.DataDir, "agent_files", strconv.FormatInt(cc.User.ID, 10)))
 		if openErr != nil {
@@ -463,19 +479,79 @@ func attachPurchaseVoucher(ctx context.Context, cc CallContext, raw json.RawMess
 		}
 		reader = bytes.NewReader(decoded)
 	}
-	date, err := time.Parse("2006-01-02", d.Date)
+	u := files.Upload{Reader: reader, Filename: a.Filename, ExpectedSHA256: expectedHash}
+	if a.ID != 0 {
+		if err := invoicing.AttachLegacyReceipt(ctx, cc.DB, cc.FileStore, a.ID, u, &cc.User.ID); err != nil {
+			return domainError(err)
+		}
+		return getPurchase(ctx, cc, raw)
+	}
+	id, err := invoicing.StagePurchase(ctx, cc.DB, cc.FileStore, a.DraftID, cc.User.ID, []files.Upload{u})
 	if err != nil {
 		return domainError(err)
 	}
-	v, err := files.SaveVoucher(ctx, cc.DB, cc.FileStore, d.JournalEntryID, &cc.User.ID, reader, a.Filename, date.Year())
+	return draftResult(ctx, cc, id)
+}
+
+func documentsData(docs []invoicing.PurchaseDocument) []map[string]any {
+	out := make([]map[string]any, 0, len(docs))
+	for _, doc := range docs {
+		m := voucherData(doc.Voucher)
+		m["verified_by"], m["verified_at"] = doc.VerifiedBy, doc.VerifiedAt
+		m["uploaded_by"], m["created_at"] = doc.UploadedBy, doc.UploadedAt
+		out = append(out, m)
+	}
+	return out
+}
+
+func draftResult(ctx context.Context, cc CallContext, id int64) ToolResult {
+	d, err := invoicing.GetPurchaseDraft(ctx, cc.DB, id, cc.User.ID)
 	if err != nil {
 		return domainError(err)
 	}
-	if err := invoicing.AttachPurchaseVoucher(ctx, cc.DB, a.ID, v.ID, &cc.User.ID); err != nil {
-		return domainError(err)
+	link := fmt.Sprintf("/purchases/new?draft_id=%d", id)
+	if d.Status == "archived" {
+		link = "/purchases"
 	}
-	link := fmt.Sprintf("/purchases/%d", a.ID)
-	data := voucherData(v)
-	data["link"] = link
-	return ToolResult{Data: data, Summary: "Attached purchase receipt", Link: link}
+	if d.InvoiceID != 0 {
+		link = fmt.Sprintf("/purchases/%d", d.InvoiceID)
+	}
+	return ToolResult{Summary: "Purchase draft: " + d.Status, Link: link, Data: map[string]any{"draft_id": id, "revision": d.Revision, "status": d.Status, "invoice_id": d.InvoiceID, "documents": documentsData(d.Documents)}}
+}
+
+func purchaseDraftAction(action string) func(context.Context, CallContext, json.RawMessage) ToolResult {
+	return func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+		var a struct {
+			ID        int64 `json:"draft_id"`
+			VoucherID int64 `json:"voucher_id"`
+		}
+		if err := json.Unmarshal(raw, &a); err != nil {
+			return toolError("invalid_arguments", err.Error())
+		}
+		var err error
+		switch action {
+		case "create":
+			a.ID, err = invoicing.StagePurchase(ctx, cc.DB, cc.FileStore, 0, cc.User.ID, nil)
+		case "verify", "remove":
+			err = invoicing.ReviewPurchaseDocument(ctx, cc.DB, cc.FileStore, a.ID, a.VoucherID, cc.User.ID, action == "remove")
+		case "archive":
+			err = invoicing.ArchivePurchaseDraft(ctx, cc.DB, a.ID, cc.User.ID)
+		case "list":
+			if a.ID == 0 {
+				drafts, listErr := invoicing.PurchaseDrafts(ctx, cc.DB, cc.User.ID)
+				if listErr != nil {
+					return domainError(listErr)
+				}
+				out := make([]map[string]any, 0, len(drafts))
+				for _, d := range drafts {
+					out = append(out, map[string]any{"draft_id": d.DraftID, "status": d.Status, "revision": d.Revision, "created_at": d.CreatedAt, "document_count": d.DocumentCount, "verified_count": d.VerifiedCount})
+				}
+				return ToolResult{Summary: "Open purchase drafts", Data: map[string]any{"drafts": out}}
+			}
+		}
+		if err != nil {
+			return domainError(err)
+		}
+		return draftResult(ctx, cc, a.ID)
+	}
 }

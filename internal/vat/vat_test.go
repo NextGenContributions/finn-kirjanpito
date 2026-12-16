@@ -11,6 +11,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing/invoicingtest"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
@@ -106,7 +107,7 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 	}
 
 	acc6100, _ := ledger.GetAccountByCode(ctx, sqlDB, "6100")
-	if _, pErr := invoicing.CreatePurchaseInvoice(ctx, sqlDB, invoicing.PurchaseInvoiceInput{
+	if _, pErr := invoicingtest.PostPurchase(t, sqlDB, invoicing.PurchaseInvoiceInput{
 		SupplierName: "Suomi Kauppa",
 		Date:         "2026-04-15",
 		DueDate:      "2026-04-29",
@@ -114,11 +115,11 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 		Lines: []invoicing.PurchaseLineInput{
 			{Description: "Desk", AccountID: acc6100.ID, QtyMilli: 1000, UnitPriceCents: 200_00, VATRateBP: 2550},
 		},
-	}, nil); pErr != nil {
+	}); pErr != nil {
 		t.Fatalf("CreatePurchaseInvoice domestic: %v", pErr)
 	}
 
-	rcID, rcErr := invoicing.CreatePurchaseInvoice(ctx, sqlDB, invoicing.PurchaseInvoiceInput{
+	rcID, rcErr := invoicingtest.PostPurchase(t, sqlDB, invoicing.PurchaseInvoiceInput{
 		SupplierName: "AWS",
 		Date:         "2026-06-01",
 		DueDate:      "2026-06-15",
@@ -126,7 +127,7 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 		Lines: []invoicing.PurchaseLineInput{
 			{Description: "Hosting", AccountID: acc6100.ID, QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550},
 		},
-	}, nil)
+	})
 	if rcErr != nil {
 		t.Fatalf("CreatePurchaseInvoice reverse_charge: %v", rcErr)
 	}
@@ -194,8 +195,9 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 	acc1910, _ := ledger.GetAccountByCode(ctx, sqlDB, "1910")
 	acc2960, _ := ledger.GetAccountByCode(ctx, sqlDB, "2960")
 	_, postErr := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
-		Date:        "2026-05-20",
-		Description: "Late VAT post",
+		SupportReference: "Test archive #1",
+		Date:             "2026-05-20",
+		Description:      "Late VAT post",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc1910.ID, DebitCents: 1000},
 			{AccountID: acc2960.ID, CreditCents: 1000},
@@ -206,8 +208,9 @@ func TestVATComputeReverseChargeNilAndLocking(t *testing.T) {
 		t.Fatalf("VAT post into filed VAT period err = %v, want vat_filing 2026-Q2 lock", postErr)
 	}
 	if _, err := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
-		Date:        "2026-05-20",
-		Description: "Late VAT-neutral post",
+		SupportReference: "Test archive #1",
+		Date:             "2026-05-20",
+		Description:      "Late VAT-neutral post",
 		Lines: []ledger.PostingInput{
 			{AccountID: acc1910.ID, DebitCents: 1000},
 			{AccountID: acc6100.ID, CreditCents: 1000},
