@@ -194,6 +194,7 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 
 	// Reports
 	mux.HandleFunc("GET /reports", s.requireAuth(s.handleReportsIndex))
+	mux.HandleFunc("GET /reports/books-export", s.requireAuth(s.handleReportBooksExport))
 	mux.HandleFunc("GET /reports/trial-balance", s.requireAuth(s.handleReportTrialBalance))
 	mux.HandleFunc("GET /reports/income-statement", s.requireAuth(s.handleReportIncomeStatement))
 	mux.HandleFunc("GET /reports/balance-sheet", s.requireAuth(s.handleReportBalanceSheet))

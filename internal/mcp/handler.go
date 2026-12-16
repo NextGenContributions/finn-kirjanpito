@@ -530,7 +530,7 @@ func (h *Handler) call(ctx context.Context, w http.ResponseWriter, req request, 
 		}
 	}()
 	tool, exists := h.registry.Lookup(name)
-	if !exists || tool.Exposure != tools.ExposureBoth {
+	if !exists || tool.Exposure == tools.ExposureAgentOnly {
 		reply(w, req.ID, nil, -32602, "Invalid params: unknown tool")
 		return
 	}

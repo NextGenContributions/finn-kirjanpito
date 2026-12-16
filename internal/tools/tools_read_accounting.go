@@ -1,9 +1,12 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
@@ -19,6 +22,9 @@ func (r *Registry) registerReadOnlyAccounting() {
 		{Name: "company_get", Description: "Read singleton company profile", InputSchema: empty, Handler: companyGet},
 		{Name: "period_locks_list", Description: "List active period lock reasons (vat_filing, year_close, manual); a month locked for two reasons is listed twice", InputSchema: empty, Handler: periodLocksList},
 		{Name: "audit_log_list", Description: "Read paginated audit log", AdminOnly: true, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0}}}`), Handler: auditLogList},
+		{Name: "reports_books_export", Description: "Export complete books as a ZIP (base64). Specify the financial-year start year or both inclusive dates. Includes journal, ledger, trial balance, chart, document index and manifest, not original attachments.",
+			Exposure: ExposureMCPOnly, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"fy_year":{"type":"integer","minimum":1990,"maximum":2200},"from_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"to_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"format":{"type":"string","enum":["zip"]}}}`),
+			Handler: booksExport},
 		{Name: "vat_periods_list", Description: "List VAT periods for configured schedule", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"years":{"type":"array","items":{"type":"integer","minimum":1990,"maximum":2200}}}}`), Handler: vatPeriodsList},
 		{Name: "vat_return_export_csv", Description: "Export the VAT return period breakdown as UTF-8 CSV text; with revision, the frozen summary of that confirmed revision for manual entry in OmaVero (not a Vero submission file)", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7},"revision":{"type":"integer","minimum":1},"lang":{"type":"string","enum":["en","fi"]}}}`), Handler: vatReturnCSV},
 		{Name: "vat_return_confirm", Description: "Confirm the reviewed VAT return locally: nothing is sent to Vero. Requires summary.input_digest from vat_return_get. Refuses future, off-schedule, changed or unreconciled returns, and changed figures of a confirmed return (use vat_return_correct). Freezes the revision, transfers deductible VAT to 2960 once and locks the period. Submit in OmaVero and record it with vat_return_submit.", Mode: ModeDestructive, DirtyKeys: vatConfirmDirtyKeys, InputSchema: vatConfirmSchema, Handler: vatReturnConfirm},
@@ -43,6 +49,25 @@ func (r *Registry) registerReadOnlyAccounting() {
 			panic(err)
 		}
 	}
+}
+
+func booksExport(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var request reports.BooksExportRequest
+	if err := json.Unmarshal(raw, &request); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	var bundle bytes.Buffer
+	filename, err := reports.WriteBooksExport(ctx, cc.DB, &bundle, request, time.Now())
+	if errors.Is(err, reports.ErrBooksExportPeriod) {
+		return toolError("invalid_arguments", err.Error())
+	}
+	if err != nil {
+		slog.Error("export complete books", "error", err)
+		return toolError("internal_error", "Complete books export failed")
+	}
+	// encoding/json represents the ZIP bytes as standard base64.
+	return ToolResult{Data: map[string]any{"filename": filename, "content_type": "application/zip", "content_base64": bundle.Bytes()},
+		Summary: "Exported complete books"}
 }
 
 func vatReturnCSV(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {

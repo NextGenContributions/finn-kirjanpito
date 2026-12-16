@@ -1,6 +1,7 @@
 package web
 
 import (
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -18,6 +19,7 @@ type trialBalanceView struct {
 	Company invoicing.CompanyProfile
 	AsOf    string
 	Report  reports.TrialBalanceReport
+	Year    int
 }
 
 type incomeStatementView struct {
@@ -86,6 +88,28 @@ func (s *Server) handleReportTrialBalance(w http.ResponseWriter, r *http.Request
 		Company:  comp,
 		AsOf:     asOf,
 		Report:   rep,
+		Year:     currentFYYear(comp.FYStartMonth),
+	})
+}
+
+func (s *Server) handleReportBooksExport(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	var year int
+	if raw := query.Get("year"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n == 0 {
+			http.Error(w, i18n.T(i18n.DetectLang(r), "reports.books_invalid_period"), http.StatusBadRequest)
+			return
+		}
+		year = n
+	}
+	if format := query.Get("format"); format != "" && format != "zip" {
+		http.Error(w, i18n.T(i18n.DetectLang(r), "reports.books_invalid_format"), http.StatusBadRequest)
+		return
+	}
+	request := reports.BooksExportRequest{Year: year, FromDate: query.Get("from"), ToDate: query.Get("to")}
+	serveReportDownload(w, r, "application/zip", func(dst io.Writer) (string, error) {
+		return reports.WriteBooksExport(r.Context(), s.db, dst, request, time.Now())
 	})
 }
 

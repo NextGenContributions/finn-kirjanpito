@@ -1,11 +1,11 @@
 package web
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -114,47 +114,36 @@ func (s *Server) handleJournalList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleJournalCSV(w http.ResponseWriter, r *http.Request) {
 	lang := i18n.DetectLang(r)
-	period := strings.TrimSpace(r.URL.Query().Get("period"))
-	accID, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("account")), 10, 64)
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	query := r.URL.Query()
+	accID, _ := strconv.ParseInt(strings.TrimSpace(query.Get("account")), 10, 64)
+	filter := ledger.EntryFilter{Period: query.Get("period"), AccountID: accID, Query: query.Get("q")}
 
-	entries, err := ledger.ListEntries(r.Context(), s.db, ledger.EntryFilter{
-		Period:    period,
-		AccountID: accID,
-		Query:     q,
-		Limit:     5000,
-	})
-	if err != nil {
-		slog.Error("export journal csv", "error", err)
-		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
-		return
-	}
-
-	var buf bytes.Buffer
-	cw := csv.NewWriter(&buf)
-	_ = cw.Write([]string{"entry_no", "date", "period", "description", "source_type", "account_code", "account_name", "debit_eur", "credit_eur", "line_description"})
-	for _, es := range entries {
-		detail, dErr := ledger.GetEntry(r.Context(), s.db, es.ID)
-		if dErr != nil {
-			continue
+	serveReportDownload(w, r, "text/csv; charset=utf-8", func(dst io.Writer) (string, error) {
+		cw := csv.NewWriter(dst)
+		cw.UseCRLF = true
+		if err := cw.Write([]string{"entry_no", "date", "period", "description", "source_type", "account_code", "account_name", "debit_eur", "credit_eur", "line_description"}); err != nil {
+			return "", err
 		}
-		for _, p := range detail.Postings {
-			_ = cw.Write([]string{
-				int64Str(detail.Number),
-				detail.Date,
-				detail.Period,
-				csvsafe.Cell(detail.Description),
-				csvsafe.Cell(detail.SourceType),
+		err := ledger.WalkBookPostings(r.Context(), s.db, filter, false, func(p ledger.BookPosting) error {
+			return cw.Write([]string{
+				int64Str(p.Number),
+				p.Date,
+				p.Period,
+				csvsafe.Cell(p.EntryDescription),
+				csvsafe.Cell(p.SourceType),
 				csvsafe.Cell(p.AccountCode),
 				csvsafe.Cell(p.AccountName(lang)),
 				money.FormatAmount(p.DebitCents, lang),
 				money.FormatAmount(p.CreditCents, lang),
 				csvsafe.Cell(p.Description),
 			})
+		})
+		if err != nil {
+			return "", err
 		}
-	}
-	cw.Flush()
-	writeCSVDownload(w, "general-journal.csv", buf.Bytes())
+		cw.Flush()
+		return "general-journal.csv", cw.Error()
+	})
 }
 
 func (s *Server) handleJournalNew(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,294 @@
+package reports
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/csv"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nextgencontributions/finn-kirjanpito/internal/csvsafe"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
+)
+
+var ErrBooksExportPeriod = errors.New("choose a financial year (1990–2200) or an inclusive, ordered pair of dates (YYYY-MM-DD)")
+
+const booksSeries = "journal"
+
+// BooksExportRequest selects either a financial-year start year or a date range.
+type BooksExportRequest struct {
+	Year     int    `json:"fy_year"`
+	FromDate string `json:"from_date"`
+	ToDate   string `json:"to_date"`
+}
+
+func (r BooksExportRequest) dates(fyStartMonth int) (time.Time, time.Time, error) {
+	if r.Year != 0 {
+		if r.Year < 1990 || r.Year > 2200 || r.FromDate != "" || r.ToDate != "" {
+			return time.Time{}, time.Time{}, ErrBooksExportPeriod
+		}
+		from, to := tax.FinancialYearBounds(r.Year, fyStartMonth)
+		return from, to, nil
+	}
+	from, fromErr := time.Parse(time.DateOnly, r.FromDate)
+	to, toErr := time.Parse(time.DateOnly, r.ToDate)
+	if fromErr != nil || toErr != nil || from.Year() < 1 || to.Before(from) {
+		return time.Time{}, time.Time{}, ErrBooksExportPeriod
+	}
+	return from, to, nil
+}
+
+type booksManifest struct {
+	FormatVersion int                  `json:"format_version"`
+	GeneratedAt   time.Time            `json:"generated_at"`
+	MoneyUnit     string               `json:"money_unit"`
+	Company       booksCompany         `json:"company"`
+	Period        booksPeriod          `json:"period"`
+	Files         map[string]booksFile `json:"files"`
+}
+
+type booksCompany struct {
+	Name      string `json:"name"`
+	Business  string `json:"business_id"`
+	VATNumber string `json:"vat_number"`
+}
+
+type booksPeriod struct {
+	FromDate string `json:"from_date"`
+	ToDate   string `json:"to_date"`
+	Year     int    `json:"fy_year,omitempty"`
+}
+
+type booksFile struct {
+	SHA256   string `json:"sha256"`
+	RowCount int64  `json:"row_count"`
+}
+
+// WriteBooksExport writes the ZIP from one database snapshot. Callers must stage
+// the output and only release it on success; dst may contain an unfinished ZIP on error.
+func WriteBooksExport(ctx context.Context, db *sql.DB, dst io.Writer, request BooksExportRequest, now time.Time) (string, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return "", fmt.Errorf("begin books export: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	company, err := invoicing.LoadCompanyProfile(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	from, to, err := request.dates(company.FYStartMonth)
+	if err != nil {
+		return "", err
+	}
+	period := booksPeriod{FromDate: from.Format(time.DateOnly), ToDate: to.Format(time.DateOnly), Year: request.Year}
+	filter := ledger.EntryFilter{FromDate: period.FromDate, ToDate: period.ToDate}
+	balances, err := bookBalances(ctx, tx, from.AddDate(0, 0, -1).Format(time.DateOnly), period.ToDate)
+	if err != nil {
+		return "", err
+	}
+
+	manifest := booksManifest{
+		FormatVersion: 1, GeneratedAt: now.UTC(), MoneyUnit: "EUR_cent",
+		Company: booksCompany{Name: company.Name, Business: company.BusinessID, VATNumber: company.VATNumber},
+		Period:  period, Files: make(map[string]booksFile),
+	}
+	z := zip.NewWriter(dst)
+	for _, file := range []struct {
+		name   string
+		header string
+		write  func(*booksCSV) error
+	}{
+		{"journal.csv", "date,voucher_id,voucher_number,voucher_series,source_type,source_id,entry_id,posting_id,account_code,account_name_fi,account_name_en,entry_description,memo,line_description,debit_cents,credit_cents,is_vat_account,vat_classification,vat_rate_bp,vat_note,tax_event_ids,attachment_ids,support_reference,reverses_entry_id,reversed_by_entry_id",
+			func(c *booksCSV) error { return writeBooksJournal(ctx, tx, c, filter) }},
+		{"general_ledger.csv", "account_code,row_type,date,entry_id,voucher_number,posting_id,description,debit_cents,credit_cents,balance_cents",
+			func(c *booksCSV) error { return writeBooksLedger(ctx, tx, c, filter, balances) }},
+		{"trial_balance.csv", "account_code,account_name_fi,account_name_en,account_type,opening_cents,period_debit_cents,period_credit_cents,closing_cents",
+			func(c *booksCSV) error { return writeBooksTrialBalance(c, balances) }},
+		{"chart_of_accounts.csv", "account_id,account_code,account_name_fi,account_name_en,account_type,pma_group,is_vat_account,is_bank,is_system,archived",
+			func(c *booksCSV) error { return writeBooksChart(ctx, tx, c) }},
+		{"voucher_index.csv", "voucher_id,voucher_number,voucher_series,date,source_type,source_id,source_document_number,issued_document_sha256,support_reference,attachment_id,attachment_filename,attachment_mime,attachment_size_bytes,attachment_sha256",
+			func(c *booksCSV) error { return writeBooksVouchers(ctx, tx, c, period) }},
+		{"vat_events.csv", "event_id,entry_id,source_type,source_id,line_id,role,treatment,jurisdiction,rate_bp,tax_date,base_cents,vat_cents,deductible_cents,adjustment_of",
+			func(c *booksCSV) error { return writeBooksVAT(ctx, tx, c, period) }},
+	} {
+		info, writeErr := writeBooksCSV(z, file.name, file.header, file.write)
+		if writeErr != nil {
+			return "", fmt.Errorf("export %s: %w", file.name, writeErr)
+		}
+		manifest.Files[file.name] = info
+	}
+	w, err := z.Create("manifest.json")
+	if err != nil {
+		return "", fmt.Errorf("create books manifest: %w", err)
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(manifest); err != nil {
+		return "", fmt.Errorf("encode books manifest: %w", err)
+	}
+	if err := z.Close(); err != nil {
+		return "", fmt.Errorf("finish books ZIP: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("finish books export snapshot: %w", err)
+	}
+	return "books-" + period.FromDate + "-" + period.ToDate + ".zip", nil
+}
+
+type booksCSV struct {
+	writer *csv.Writer
+	count  int64
+}
+
+func (c *booksCSV) row(cells ...string) error {
+	for _, cell := range cells {
+		if !utf8.ValidString(cell) {
+			return errors.New("invalid UTF-8 in books data")
+		}
+	}
+	if err := c.writer.Write(cells); err != nil {
+		return err
+	}
+	c.count++
+	return nil
+}
+
+func writeBooksCSV(z *zip.Writer, name, header string, write func(*booksCSV) error) (booksFile, error) {
+	entry, err := z.Create(name)
+	if err != nil {
+		return booksFile{}, err
+	}
+	hash := sha256.New()
+	c := booksCSV{writer: csv.NewWriter(io.MultiWriter(entry, hash))}
+	c.writer.UseCRLF = true
+	if err := c.writer.Write(strings.Split(header, ",")); err != nil {
+		return booksFile{}, err
+	}
+	if err := write(&c); err != nil {
+		return booksFile{}, err
+	}
+	c.writer.Flush()
+	if err := c.writer.Error(); err != nil {
+		return booksFile{}, err
+	}
+	return booksFile{SHA256: hex.EncodeToString(hash.Sum(nil)), RowCount: c.count}, nil
+}
+
+func booksText(s string) string {
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	// Double existing leading apostrophes so decoders can undo spreadsheet escaping.
+	if strings.HasPrefix(s, "'") {
+		return "'" + s
+	}
+	return csvsafe.Cell(s)
+}
+
+func decimal(n int64) string {
+	return strconv.FormatInt(n, 10)
+}
+
+func optionalInt(n *int64) string {
+	if n == nil {
+		return ""
+	}
+	return decimal(*n)
+}
+
+func nullableInt(n sql.NullInt64) string {
+	if !n.Valid {
+		return ""
+	}
+	return decimal(n.Int64)
+}
+
+func writeBooksJournal(ctx context.Context, q ledger.Querier, c *booksCSV, filter ledger.EntryFilter) error {
+	return ledger.WalkBookPostings(ctx, q, filter, false, func(p ledger.BookPosting) error {
+		return c.row(p.Date, decimal(p.EntryID), decimal(p.Number), booksSeries, booksText(p.SourceType), optionalInt(p.SourceID),
+			decimal(p.EntryID), decimal(p.ID), booksText(p.AccountCode), booksText(p.AccountFI), booksText(p.AccountEN),
+			booksText(p.EntryDescription), booksText(p.Memo), booksText(p.Description), decimal(p.DebitCents), decimal(p.CreditCents),
+			strconv.FormatBool(p.VATAccount), p.VATClass, nullableInt(p.VATRateBP), booksText(p.VATNote), p.TaxEventIDs, p.AttachmentIDs,
+			booksText(p.SupportReference), optionalInt(p.Reverses), optionalInt(p.ReversedBy))
+	})
+}
+
+func writeBooksQuery(ctx context.Context, q ledger.Querier, query string, args []any, write func(*sql.Rows) error) error {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := write(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func writeBooksChart(ctx context.Context, q ledger.Querier, c *booksCSV) error {
+	return writeBooksQuery(ctx, q, `
+		SELECT a.id, a.code, a.name_fi, a.name_en, a.type, a.pma_group, `+ledger.VATAccountsSQL+`, a.is_bank, a.is_system, a.archived
+		FROM accounts a ORDER BY a.code`, nil, func(rows *sql.Rows) error {
+		var a ledger.Account
+		if err := rows.Scan(&a.ID, &a.Code, &a.NameFI, &a.NameEN, &a.Type, &a.PMAGroup, &a.IsVATAccount, &a.IsBank, &a.IsSystem, &a.Archived); err != nil {
+			return err
+		}
+		return c.row(decimal(a.ID), booksText(a.Code), booksText(a.NameFI), booksText(a.NameEN), a.Type, booksText(a.PMAGroup),
+			strconv.FormatBool(a.IsVATAccount), strconv.FormatBool(a.IsBank), strconv.FormatBool(a.IsSystem), strconv.FormatBool(a.Archived))
+	})
+}
+
+func writeBooksVouchers(ctx context.Context, q ledger.Querier, c *booksCSV, period booksPeriod) error {
+	return writeBooksQuery(ctx, q, `
+		SELECT j.id, j.number, j.date, j.source_type, j.source_id, COALESCE(s.number, n.number, p.invoice_ref, ''),
+		       COALESCE(d.content_sha256, ''), j.support_reference, v.id, COALESCE(v.filename, ''), COALESCE(v.mime, ''), v.size, COALESCE(v.sha256, '')
+		FROM journal_entries j
+		LEFT JOIN sales_invoices s ON j.source_type = 'sales_invoice' AND s.id = j.source_id
+		LEFT JOIN sales_credit_notes n ON j.source_type = 'sales_credit_note' AND n.id = j.source_id
+		LEFT JOIN purchase_invoices p ON j.source_type = 'purchase_invoice' AND p.id = j.source_id
+		LEFT JOIN issued_documents d ON d.doc_type = j.source_type AND d.doc_id = j.source_id
+		LEFT JOIN vouchers v ON v.journal_entry_id = j.id
+		WHERE j.date BETWEEN ? AND ? ORDER BY j.date, j.id, v.id`,
+		[]any{period.FromDate, period.ToDate}, func(rows *sql.Rows) error {
+			var id, number int64
+			var source, attachment, size sql.NullInt64
+			var date, sourceType, document, issuedHash, support, filename, mimeType, hash string
+			if err := rows.Scan(&id, &number, &date, &sourceType, &source, &document, &issuedHash, &support,
+				&attachment, &filename, &mimeType, &size, &hash); err != nil {
+				return err
+			}
+			return c.row(decimal(id), decimal(number), booksSeries, date, booksText(sourceType), nullableInt(source), booksText(document),
+				booksText(issuedHash), booksText(support), nullableInt(attachment), booksText(filename), booksText(mimeType), nullableInt(size), booksText(hash))
+		})
+}
+
+func writeBooksVAT(ctx context.Context, q ledger.Querier, c *booksCSV, period booksPeriod) error {
+	return writeBooksQuery(ctx, q, `
+		SELECT t.id, t.journal_entry_id, t.source_type, t.source_id, t.line_id, t.role, t.treatment, t.jurisdiction,
+		       t.rate_bp, t.tax_date, t.base_cents, t.vat_cents, t.deductible_cents, t.adjustment_of
+		FROM journal_entries j JOIN tax_events t ON t.journal_entry_id = j.id
+		WHERE j.date BETWEEN ? AND ? ORDER BY j.date, j.id, t.id`,
+		[]any{period.FromDate, period.ToDate}, func(rows *sql.Rows) error {
+			var e ledger.TaxEvent
+			var adjustment sql.NullInt64
+			if err := rows.Scan(&e.ID, &e.JournalEntryID, &e.SourceType, &e.SourceID, &e.LineID, &e.Role, &e.Treatment, &e.Jurisdiction,
+				&e.RateBP, &e.TaxDate, &e.BaseCents, &e.VATCents, &e.DeductibleCents, &adjustment); err != nil {
+				return err
+			}
+			return c.row(decimal(e.ID), decimal(e.JournalEntryID), e.SourceType, decimal(e.SourceID), decimal(e.LineID), e.Role,
+				booksText(e.Treatment), e.Jurisdiction, strconv.Itoa(e.RateBP), e.TaxDate, decimal(e.BaseCents), decimal(e.VATCents),
+				decimal(e.DeductibleCents), nullableInt(adjustment))
+		})
+}

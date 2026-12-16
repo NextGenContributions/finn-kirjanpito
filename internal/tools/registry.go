@@ -31,7 +31,12 @@ type Exposure int
 const (
 	ExposureBoth Exposure = iota
 	ExposureAgentOnly
+	ExposureMCPOnly
 )
+
+func (e Exposure) allows(source string) bool {
+	return e == ExposureBoth || e == ExposureAgentOnly && source == "agent" || e == ExposureMCPOnly && source == "mcp"
+}
 
 type ConfirmationPrompt struct {
 	Summary string         `json:"summary"`
@@ -134,7 +139,7 @@ func (r *Registry) List(cc CallContext) []Tool {
 	}
 	var result []Tool
 	for _, tool := range r.tools {
-		if tool.Exposure == ExposureAgentOnly && cc.Actor.Source != "agent" ||
+		if !tool.Exposure.allows(cc.Actor.Source) ||
 			cc.Scope == "read" && tool.Mode != ModeRead || tool.AdminOnly && cc.User.Role != "admin" ||
 			(tool.Name == "memory_read" || tool.Name == "memory_update") && cc.Memory == nil ||
 			(tool.Name == "web_search" || tool.Name == "web_scrape") && !webSearchToolVisible(cc, tool.Name) {
@@ -152,8 +157,11 @@ func (r *Registry) Execute(ctx context.Context, cc CallContext, name string, arg
 	if !ok {
 		return toolError("unknown_tool", "Unknown tool")
 	}
-	if tool.Exposure == ExposureAgentOnly && cc.Actor.Source != "agent" {
-		return toolError("not_exposed", "Tool is available only in Agent mode")
+	if !tool.Exposure.allows(cc.Actor.Source) {
+		if tool.Exposure == ExposureAgentOnly {
+			return toolError("not_exposed", "Tool is available only in Agent mode")
+		}
+		return toolError("not_exposed", "Tool is available only via MCP")
 	}
 	if cc.Scope != "write" && (cc.Scope != "read" || tool.Mode != ModeRead) {
 		return toolError("insufficient_scope", "A write scope is required")

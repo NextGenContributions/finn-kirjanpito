@@ -29,6 +29,31 @@
     </form>
   </section>
 
+  <section class="card stack-md no-print">
+    <h2 class="section-title">{{T .Lang "reports.books_title"}}</h2>
+    <p class="page-subtitle">{{T .Lang "reports.books_guidance"}}</p>
+    <form method="get" action="/reports/books-export" class="form-inline">
+      <input type="hidden" name="format" value="zip">
+      <div class="field">
+        <label for="books-year">{{T .Lang "reports.books_year"}}</label>
+        <input id="books-year" type="number" name="year" min="1990" max="2200" value="{{.Year}}" required>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "reports.books_download"}}</button>
+    </form>
+    <form method="get" action="/reports/books-export" class="form-inline">
+      <input type="hidden" name="format" value="zip">
+      <div class="field">
+        <label for="books-from">{{T .Lang "reports.books_from"}}</label>
+        <input id="books-from" type="date" name="from" required>
+      </div>
+      <div class="field">
+        <label for="books-to">{{T .Lang "reports.books_to"}}</label>
+        <input id="books-to" type="date" name="to" required>
+      </div>
+      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "reports.books_download"}}</button>
+    </form>
+  </section>
+
   <article class="print-sheet stack-md">
     <header class="print-header">
       <div>

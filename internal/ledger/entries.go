@@ -133,6 +133,8 @@ type EntryFilter struct {
 	Period    string
 	AccountID int64
 	Query     string
+	FromDate  string
+	ToDate    string
 	Limit     int
 }
 
@@ -545,17 +547,24 @@ func GetEntry(ctx context.Context, q Querier, id int64) (EntryDetail, error) {
 	return d, nil
 }
 
-// ListEntries returns journal entries ordered newest-first matching filter.
-func ListEntries(ctx context.Context, q Querier, filter EntryFilter) ([]EntrySummary, error) {
+func entryWhere(filter EntryFilter) (string, []any) {
 	var conds []string
 	var args []any
 
+	if filter.FromDate != "" {
+		conds = append(conds, "j.date >= ?")
+		args = append(args, filter.FromDate)
+	}
+	if filter.ToDate != "" {
+		conds = append(conds, "j.date <= ?")
+		args = append(args, filter.ToDate)
+	}
 	if p := strings.TrimSpace(filter.Period); p != "" {
 		conds = append(conds, "j.period = ?")
 		args = append(args, p)
 	}
 	if filter.AccountID > 0 {
-		conds = append(conds, "EXISTS (SELECT 1 FROM postings px WHERE px.entry_id = j.id AND px.account_id = ?)")
+		conds = append(conds, "j.id IN (SELECT px.entry_id FROM postings px WHERE px.account_id = ?)")
 		args = append(args, filter.AccountID)
 	}
 	if search := strings.TrimSpace(filter.Query); search != "" {
@@ -564,10 +573,15 @@ func ListEntries(ctx context.Context, q Querier, filter EntryFilter) ([]EntrySum
 		args = append(args, like, like, like)
 	}
 
-	where := ""
-	if len(conds) > 0 {
-		where = "WHERE " + strings.Join(conds, " AND ")
+	if len(conds) == 0 {
+		return "", nil
 	}
+	return "WHERE " + strings.Join(conds, " AND "), args
+}
+
+// ListEntries returns journal entries ordered newest-first matching filter.
+func ListEntries(ctx context.Context, q Querier, filter EntryFilter) ([]EntrySummary, error) {
+	where, args := entryWhere(filter)
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = 200
@@ -618,6 +632,85 @@ func ListEntries(ctx context.Context, q Querier, filter EntryFilter) ([]EntrySum
 		return nil, fmt.Errorf("iterate journal entries: %w", err)
 	}
 	return out, nil
+}
+
+// BookPosting is a journal line with its voucher and recorded VAT references.
+type BookPosting struct {
+	PostingDetail
+	Number           int64
+	Date             string
+	Period           string
+	EntryDescription string
+	Memo             string
+	SourceType       string
+	SourceID         *int64
+	Reverses         *int64
+	ReversedBy       *int64
+	SupportReference string
+	VATAccount       bool
+	VATClass         string
+	VATRateBP        sql.NullInt64
+	VATNote          string
+	TaxEventIDs      string
+	AttachmentIDs    string
+}
+
+// BalanceChangeCents returns the line's change in the account's natural balance.
+func (p BookPosting) BalanceChangeCents() int64 {
+	return naturalBalance(p.AccountType, p.DebitCents, p.CreditCents)
+}
+
+// WalkBookPostings streams all matching postings, including all legs of each
+// matching entry. Limit is only for ListEntries. Account order groups lines by
+// chart code; within each group (or in the journal) lines follow date, entry ID, posting ID.
+func WalkBookPostings(ctx context.Context, q Querier, filter EntryFilter, byAccount bool, visit func(BookPosting) error) error {
+	where, args := entryWhere(filter)
+	order := "j.date, j.id, p.id"
+	if byAccount {
+		order = "a.code, " + order
+	}
+	rows, err := q.QueryContext(ctx, `
+		WITH attachments AS (
+			SELECT journal_entry_id, group_concat(id, ';' ORDER BY id) AS ids
+			FROM vouchers WHERE journal_entry_id IS NOT NULL GROUP BY journal_entry_id
+		)
+		SELECT j.id, j.number, j.date, j.period, j.description, j.memo, j.source_type, j.source_id,
+		       j.reverses, j.reversed_by, j.support_reference,
+		       p.id, p.account_id, a.code, a.name_fi, a.name_en, a.type, p.debit_cents, p.credit_cents, p.description,
+		       `+VATAccountsSQL+`, COALESCE(c.classification, ''), c.rate_bp, COALESCE(c.note, ''),
+		       COALESCE((SELECT group_concat(t.id, ';' ORDER BY t.id) FROM tax_events t WHERE t.journal_entry_id = j.id), ''),
+		       COALESCE(v.ids, '')
+		FROM journal_entries j
+		JOIN postings p ON p.entry_id = j.id
+		LEFT JOIN accounts a ON a.id = p.account_id
+		LEFT JOIN journal_vat_classifications c ON c.posting_id = p.id
+		LEFT JOIN attachments v ON v.journal_entry_id = j.id
+		`+where+` ORDER BY `+order, args...)
+	if err != nil {
+		return fmt.Errorf("query book postings: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var line BookPosting
+		var source, reverses, reversedBy sql.NullInt64
+		if err := rows.Scan(
+			&line.EntryID, &line.Number, &line.Date, &line.Period, &line.EntryDescription, &line.Memo,
+			&line.SourceType, &source, &reverses, &reversedBy, &line.SupportReference,
+			&line.ID, &line.AccountID, &line.AccountCode, &line.AccountFI, &line.AccountEN, &line.AccountType,
+			&line.DebitCents, &line.CreditCents, &line.Description,
+			&line.VATAccount, &line.VATClass, &line.VATRateBP, &line.VATNote, &line.TaxEventIDs, &line.AttachmentIDs,
+		); err != nil {
+			return fmt.Errorf("scan book posting: %w", err)
+		}
+		line.SourceID, line.Reverses, line.ReversedBy = nullIntPtr(source), nullIntPtr(reverses), nullIntPtr(reversedBy)
+		if err := visit(line); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate book postings: %w", err)
+	}
+	return nil
 }
 
 // TrialBalance returns debit/credit totals and balances per account within [fromDate, toDate].
