@@ -104,23 +104,6 @@ func TestMultipartUploadsNeverSpill(t *testing.T) {
 	}
 }
 
-func TestLibraryAttachControls(t *testing.T) {
-	page, err := embeddedFS.ReadFile("templates/assistant.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	script, err := embeddedFS.ReadFile("static/app.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(page), `data-library-attach="{{.ID}}"`) ||
-		!strings.Contains(string(script), "attachPageFile({id:") ||
-		!strings.Contains(string(script), "attachWidgetFile(file)") {
-		t.Fatal("library attach controls are not wired for both composers")
-	}
-}
-
 func TestMultipartCSRFParsingDoesNotSpillOtherForms(t *testing.T) {
 	srv, database := newTestServer(t)
 	userID, err := auth.CreateUser(context.Background(), database, "form@example.test", "Form", "a sufficiently long password", "admin")

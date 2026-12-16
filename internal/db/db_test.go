@@ -1,8 +1,13 @@
 package db
 
 import (
+	"database/sql"
+	"io/fs"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestOpenAndMigrateIdempotent(t *testing.T) {
@@ -22,8 +27,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 9 {
-		t.Fatalf("schema_migrations count = %d, want 9", migCount)
+	if migCount != 11 {
+		t.Fatalf("schema_migrations count = %d, want 11", migCount)
 	}
 
 	var accCount int
@@ -41,6 +46,75 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 		t.Fatalf("reopen failed: %v", err)
 	}
 	defer sqlDB2.Close()
+}
+
+func TestChatUXV13MigrationBackfillAndCleanup(t *testing.T) {
+	sqlDB, openErr := sql.Open("sqlite", ":memory:")
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	defer sqlDB.Close()
+	sqlDB.SetMaxOpenConns(1)
+	if _, err := sqlDB.Exec(`CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var versions []string
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".sql") && entry.Name() < "0010_chat_ux_v13.sql" {
+			versions = append(versions, entry.Name())
+		}
+	}
+	sort.Strings(versions)
+	for _, version := range versions {
+		raw, err := fs.ReadFile(migrationsFS, "migrations/"+version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sqlDB.Exec(string(raw)); err != nil {
+			t.Fatalf("apply %s: %v", version, err)
+		}
+		if _, err := sqlDB.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, version, time.Now().UTC().Format(time.RFC3339)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := sqlDB.Exec(`INSERT INTO users (id,email,name,password_hash,role,created_at)
+		VALUES (1,'migration@example.test','Migration','x','admin','now')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.Exec(`INSERT INTO agent_conversations (id,user_id,title,created_at,updated_at)
+		VALUES ('empty',1,'New conversation','now','now'), ('legacy',1,'Q1 VAT review','now','now')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sqlDB.Exec(`INSERT INTO agent_messages (conversation_id,role,content,tool_calls_json,created_at)
+		VALUES ('legacy','user','[User confirmed and executed test: {}]','[]','now'),
+		       ('legacy','assistant','','[]','now'),
+		       ('legacy','assistant','Existing answer','','now')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(sqlDB); err != nil {
+		t.Fatal(err)
+	}
+	var emptyCount, manual, auto, internal, orphanCount int
+	if err := sqlDB.QueryRow(`SELECT COUNT(*) FROM agent_conversations WHERE id='empty'`).Scan(&emptyCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRow(`SELECT title_manual, title_auto_generated FROM agent_conversations WHERE id='legacy'`).Scan(&manual, &auto); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRow(`SELECT is_internal FROM agent_messages WHERE content LIKE '[User confirmed and executed %]'`).Scan(&internal); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqlDB.QueryRow(`SELECT COUNT(*) FROM agent_messages WHERE role='assistant' AND TRIM(content)=''`).Scan(&orphanCount); err != nil {
+		t.Fatal(err)
+	}
+	if emptyCount != 0 || manual != 1 || auto != 1 || internal != 1 || orphanCount != 0 {
+		t.Fatalf("v1.3 migration result: empty=%d manual=%d auto=%d internal=%d orphans=%d",
+			emptyCount, manual, auto, internal, orphanCount)
+	}
 }
 
 func TestForeignKeysAndPostingsConstraints(t *testing.T) {

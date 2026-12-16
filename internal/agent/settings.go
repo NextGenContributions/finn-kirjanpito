@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/agent/llm"
 	settingscrypto "github.com/nextgencontributions/finn-kirjanpito/internal/crypto"
@@ -40,9 +41,10 @@ type SettingsInput struct {
 
 // SettingsStore persists LLM settings. Web search settings are managed by websearch.SettingsStore.
 type SettingsStore struct {
-	DB   *sql.DB
-	Box  settingscrypto.SecretBox
-	HTTP *http.Client
+	DB                *sql.DB
+	Box               settingscrypto.SecretBox
+	HTTP              *http.Client
+	StreamIdleTimeout time.Duration
 }
 
 func (s *SettingsStore) load(ctx context.Context) (Settings, string, error) {
@@ -178,5 +180,5 @@ func (s *SettingsStore) streamChat(ctx context.Context, req llm.Request, referer
 		req.MaxTokens = settings.MaxOutputTokens
 	}
 	return (&llm.Client{Provider: settings.Provider, BaseURL: settings.BaseURL, APIStyle: settings.APIStyle,
-		APIKey: key, Referer: referer, HTTP: client}).StreamChat(ctx, req, emit)
+		APIKey: key, Referer: referer, HTTP: client, IdleTimeout: s.StreamIdleTimeout}).StreamChat(ctx, req, emit)
 }

@@ -23,6 +23,7 @@ func (s *Server) newBaseView(r *http.Request, titleKey, activeNav string) baseVi
 	lang := i18n.DetectLang(r)
 	bv := baseView{
 		Lang:         lang,
+		ChatI18nJSON: chatI18nJSON(lang),
 		Theme:        themeFromCookie(r),
 		DefaultVATBP: tax.CurrentRates(time.Now().UTC()).VATStandardBP,
 		TitleKey:     titleKey,

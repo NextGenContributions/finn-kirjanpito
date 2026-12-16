@@ -6,129 +6,107 @@
   {{if .IsAdmin}}<a class="btn btn-primary" href="/settings/assistant">{{T .Lang "assistant.settings"}}</a>{{end}}
 </section>
 {{else}}
-<section class="assistant-page" data-assistant-page{{if .Conversation}} data-conversation-id="{{.Conversation.ID}}"{{end}} data-csrf="{{.CSRFToken}}"
-  data-you-label="{{T .Lang "assistant.you"}}" data-name-label="{{T .Lang "assistant.name"}}"
-  data-error-label="{{T .Lang "assistant.stream_error"}}" data-reconnect-label="{{T .Lang "assistant.reconnect"}}"
-  data-open-label="{{T .Lang "assistant.open_result"}}" data-confirm-label="{{T .Lang "assistant.confirm"}}"
-  data-cancel-label="{{T .Lang "common.cancel"}}"
-  data-tool-success-label="{{T .Lang "assistant.tool_success"}}" data-tool-error-label="{{T .Lang "assistant.tool_error"}}"
-  data-preview-label="{{T .Lang "assistant.preview_download"}}" data-delete-label="{{T .Lang "assistant.delete"}}" data-attach-label="{{T .Lang "assistant.attach"}}"
-  data-empty-library-label="{{T .Lang "assistant.library_empty"}}">
+<section class="assistant-page" data-assistant-page data-conversation-id="{{if .Conversation}}{{.Conversation.ID}}{{end}}"
+  data-csrf="{{.CSRFToken}}" data-chat-i18n="{{.ChatI18nJSON}}">
   <header class="page-head assistant-heading">
     <h1 class="page-title">{{T .Lang "assistant.title"}}</h1>
-    <a class="btn btn-ghost" href="/settings/assistant">{{T .Lang "assistant.memory_link"}}</a>
+    <a class="btn btn-sm btn-ghost" href="/settings/assistant">{{T .Lang "assistant.memory_link"}}</a>
   </header>
   <div class="assistant-layout">
     <aside class="card assistant-sidebar" aria-label="{{T .Lang "assistant.conversations"}}">
-      <form method="post" action="/assistant">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <button type="submit" class="btn btn-primary assistant-new">{{T .Lang "assistant.new_conversation"}}</button>
-      </form>
-      <nav class="assistant-conversations">
+      <a class="btn btn-primary assistant-new" href="/assistant" data-chat-new>
+        + {{T .Lang "assistant.new_conversation"}}
+      </a>
+      <nav class="assistant-conversations" data-assistant-sidebar-list>
         {{range .Conversations}}
-        <a class="assistant-conversation{{if and $.Conversation (eq $.Conversation.ID .ID)}} is-active{{end}}" data-conversation-id="{{.ID}}" href="/assistant/{{.ID}}">
-          <strong>{{.Title}}</strong>
-          {{if .LastMessagePreview}}<span>{{.LastMessagePreview}}</span>{{end}}
+        <a class="assistant-conversation{{if and $.Conversation (eq $.Conversation.ID .ID)}} is-active{{end}}"
+          data-conversation-id="{{.ID}}" href="/assistant/{{.ID}}">
+          <strong data-conv-title>{{.Title}}</strong>
+          {{if .LastMessagePreview}}<span data-conv-preview>{{.LastMessagePreview}}</span>{{end}}
         </a>
         {{else}}
-        <p class="muted">{{T $.Lang "assistant.no_conversations"}}</p>
+        <p class="muted" data-no-conversations>{{T $.Lang "assistant.no_conversations"}}</p>
         {{end}}
       </nav>
     </aside>
     <div class="assistant-workspace">
-      <nav class="assistant-tabs" aria-label="{{T .Lang "assistant.workspace"}}">
-        <button type="button" class="btn btn-sm btn-primary" data-assistant-tab="chat" aria-pressed="true">{{T .Lang "assistant.chat_tab"}}</button>
-        <button type="button" class="btn btn-sm btn-ghost" data-assistant-tab="library" aria-pressed="false">{{T .Lang "assistant.library_tab"}}</button>
-      </nav>
-      <section class="card assistant-chat" data-assistant-panel="chat">
-        {{if .Conversation}}
-        <header class="assistant-chat-head">
-          <h2 class="section-title">{{.Conversation.Title}}</h2>
+      <div class="assistant-tabs" role="tablist" aria-label="{{T .Lang "assistant.workspace"}}">
+        <button type="button" class="chat-tab is-active" role="tab" id="asst-tab-chat"
+          aria-selected="true" aria-controls="asst-panel-chat" data-chat-tab="chat">{{T .Lang "assistant.chat_tab"}}</button>
+        <button type="button" class="chat-tab" role="tab" id="asst-tab-library"
+          aria-selected="false" aria-controls="asst-panel-library" data-chat-tab="library">{{T .Lang "assistant.library_tab"}}</button>
+      </div>
+      <section id="asst-panel-chat" class="card assistant-chat" role="tabpanel"
+        aria-labelledby="asst-tab-chat" data-chat-panel="chat">
+        <header class="assistant-chat-head" data-chat-conv-header{{if not .Conversation}} hidden{{end}}>
+          <h2 class="section-title chat-conv-title" data-chat-title>{{if .Conversation}}{{.Conversation.Title}}{{end}}</h2>
           <div class="btn-group">
-            <form method="post" action="/assistant/{{.Conversation.ID}}/rename" class="assistant-rename">
+            <form method="post" action="{{if .Conversation}}/assistant/{{.Conversation.ID}}/rename{{end}}"
+              class="assistant-rename" data-chat-rename-form>
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
               <label class="sr-only" for="assistant-title">{{T .Lang "assistant.rename"}}</label>
-              <input id="assistant-title" name="title" value="{{.Conversation.Title}}" maxlength="120">
+              <input id="assistant-title" name="title" value="{{if .Conversation}}{{.Conversation.Title}}{{end}}"
+                maxlength="120" data-chat-rename-input>
               <button type="submit" class="btn btn-sm btn-ghost">{{T .Lang "assistant.rename"}}</button>
             </form>
-            <form method="post" action="/assistant/{{.Conversation.ID}}/delete">
+            <form method="post" action="{{if .Conversation}}/assistant/{{.Conversation.ID}}/delete{{end}}" data-chat-delete-form>
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
               <button type="submit" class="btn btn-sm btn-ghost">{{T .Lang "assistant.delete"}}</button>
             </form>
           </div>
         </header>
-        <div class="assistant-transcript" data-assistant-transcript aria-live="polite">
-          {{range .Messages}}
-            {{if eq .Role "user"}}
-            <article class="assistant-message assistant-message-user"><h3>{{T $.Lang "assistant.you"}}</h3><div>{{assistantMarkdown .Content}}</div>
-              {{range assistantAttachments .ContentParts}}<a class="assistant-attachment-chip" href="/assistant/api/attachments/{{.ID}}" target="_blank" rel="noopener">{{.Filename}}</a>{{end}}
-            </article>
-            {{else if eq .Role "assistant"}}
-            {{if .Content}}<article class="assistant-message assistant-message-agent"><h3>{{T $.Lang "assistant.name"}}</h3><div>{{assistantMarkdown .Content}}</div></article>{{end}}
-            {{range .ToolCalls}}
-              {{if eq .Status "awaiting_confirmation"}}
-              <article class="assistant-tool-row" data-call-id="{{.ID}}">
-                <strong>{{.Name}}</strong><p>{{T $.Lang "assistant.confirmation_pending"}}</p>
-              </article>
-              {{end}}
-            {{end}}
-            {{else if eq .Role "tool"}}
-            <article class="assistant-tool-row">
-              <strong>{{.ToolName}}</strong>
-              <p>{{if .ToolSummary}}{{.ToolSummary}}{{else}}{{printf "%s" .ToolArgs}}{{end}}</p>
-              {{if .ToolLink}}<a href="{{.ToolLink}}">{{T $.Lang "assistant.open_result"}}</a>{{end}}
-            </article>
-            {{end}}
-          {{end}}
-          {{range .Pending}}
-          <article class="assistant-confirmation">
-            <strong>{{T $.Lang "assistant.confirmation_pending"}}</strong>
-            <p>{{.Summary}}</p>
-            <button type="button" class="btn btn-primary" data-confirm-token="{{.Token}}">{{T $.Lang "assistant.confirm"}}</button>
-            <button type="button" class="btn btn-ghost" data-cancel-confirm-token="{{.Token}}">{{T $.Lang "common.cancel"}}</button>
-          </article>
-          {{end}}
+        <div class="chat-transcript-wrap">
+          <div class="chat-transcript" data-chat-messages data-chat-turns="{{.TurnsJSON}}" role="log" aria-live="polite" aria-relevant="additions text">
+              <div class="chat-empty-state" data-chat-empty>
+                <h2 class="section-title">{{T .Lang "assistant.welcome"}}</h2>
+                <p class="muted">{{T .Lang "assistant.empty_subtitle"}}</p>
+                <div class="chat-prompt-chips">
+                  <button type="button" class="btn btn-sm btn-ghost" data-prompt-chip>{{T .Lang "assistant.prompt_example_1"}}</button>
+                  <button type="button" class="btn btn-sm btn-ghost" data-prompt-chip>{{T .Lang "assistant.prompt_example_2"}}</button>
+                  <button type="button" class="btn btn-sm btn-ghost" data-prompt-chip>{{T .Lang "assistant.prompt_example_3"}}</button>
+                </div>
+              </div>
+          </div>
+          <button type="button" class="btn btn-sm btn-ghost chat-jump-latest" data-chat-jump-latest hidden>
+            ↓ {{T .Lang "assistant.jump_latest"}}
+          </button>
         </div>
-        <div class="assistant-live-error" data-assistant-error role="alert" hidden></div>
-        <div class="assistant-composer-wrap">
-          <div class="assistant-attached" data-assistant-attached aria-live="polite"></div>
-          <form class="assistant-composer" data-assistant-composer>
+        <div class="chat-toast" data-chat-error role="alert" hidden></div>
+        <div class="chat-composer-wrap">
+          <div class="chat-attached" data-chat-attached aria-live="polite"></div>
+          <form class="chat-composer" data-chat-composer>
             <label class="sr-only" for="assistant-message">{{T .Lang "assistant.message_label"}}</label>
-            <textarea id="assistant-message" name="message" rows="3" maxlength="32768" required placeholder="{{T .Lang "assistant.message_placeholder"}}"></textarea>
-            <div class="assistant-composer-actions">
-              <label class="btn btn-ghost assistant-attach">
-                {{T .Lang "assistant.attach"}}
-                <input type="file" data-assistant-file accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.csv,.md">
+            <textarea id="assistant-message" class="chat-input" name="message" rows="2" maxlength="32768"
+              data-chat-input placeholder="{{T .Lang "assistant.message_placeholder"}}"></textarea>
+            <div class="chat-composer-bar">
+              <label class="btn btn-sm btn-ghost chat-attach-btn">
+                <span aria-hidden="true">📎</span> {{T .Lang "assistant.attach"}}
+                <input type="file" data-chat-file accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.csv,.md">
               </label>
-              <button type="submit" class="btn btn-primary">{{T .Lang "assistant.send"}}</button>
+              <span class="chat-shortcut-hint">{{T .Lang "assistant.shortcut_hint"}}</span>
+              <div class="chat-composer-submit">
+                <button type="submit" class="btn btn-sm btn-primary" data-chat-send>{{T .Lang "assistant.send"}}</button>
+                <button type="button" class="btn btn-sm btn-danger" data-chat-stop hidden>{{T .Lang "assistant.stop"}}</button>
+              </div>
             </div>
           </form>
         </div>
-        {{else}}
-        <div class="assistant-empty">
-          <h2 class="section-title">{{T .Lang "assistant.welcome"}}</h2>
-          <p>{{T .Lang "assistant.start_conversation"}}</p>
-        </div>
-        {{end}}
       </section>
-      <section class="card assistant-library" data-assistant-panel="library" hidden>
+      <section id="asst-panel-library" class="card assistant-library" role="tabpanel"
+        aria-labelledby="asst-tab-library" data-chat-panel="library" hidden>
         <h2 class="section-title">{{T .Lang "assistant.library_title"}}</h2>
-        {{if .Attachments}}
-        <ul class="assistant-library-list">
+        <div class="chat-library-body" data-chat-library>
           {{range .Attachments}}
-          <li data-library-item="{{.ID}}">
-            <div><strong>{{.Filename}}</strong><span>{{.MIME}} · {{.Size}} bytes</span></div>
-            <div class="btn-group">
-              <a class="btn btn-sm btn-ghost" href="/assistant/library/{{.ID}}" target="_blank" rel="noopener">{{T $.Lang "assistant.preview_download"}}</a>
-              {{if $.Conversation}}<button type="button" class="btn btn-sm btn-ghost" data-library-attach="{{.ID}}">{{T $.Lang "assistant.attach"}}</button>{{end}}
-              <button type="button" class="btn btn-sm btn-ghost" data-library-delete="{{.ID}}">{{T $.Lang "assistant.delete"}}</button>
-            </div>
-          </li>
+          <div data-library-item="{{.ID}}">
+            <strong>{{.Filename}}</strong>
+            <a class="btn btn-sm btn-ghost" href="/assistant/api/attachments/{{.ID}}" target="_blank" rel="noopener">{{T $.Lang "assistant.preview_download"}}</a>
+            <button type="button" class="btn btn-sm btn-ghost" data-library-attach="{{.ID}}">{{T $.Lang "assistant.attach"}}</button>
+            <button type="button" class="btn btn-sm btn-ghost" data-library-delete="{{.ID}}">{{T $.Lang "assistant.delete"}}</button>
+          </div>
+          {{else}}
+          <p class="muted">{{T .Lang "assistant.library_empty"}}</p>
           {{end}}
-        </ul>
-        {{else}}
-        <p class="muted">{{T .Lang "assistant.library_empty"}}</p>
-        {{end}}
+        </div>
       </section>
     </div>
   </div>

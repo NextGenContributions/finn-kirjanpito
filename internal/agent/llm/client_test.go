@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestStreamingStyles(t *testing.T) {
@@ -131,7 +132,7 @@ func TestRetryAndProviderError(t *testing.T) {
 	var providerErr *ProviderError
 	if !errors.As(err, &providerErr) || providerErr.Status != 400 || providerErr.Code != "provider_error" ||
 		strings.Contains(err.Error(), "super-secret") || !strings.Contains(err.Error(), "[redacted]") || calls.Load() != 2 ||
-		len(events) != 1 || events[0].Type != "error" {
+		len(events) != 2 || events[0].Type != "error" || events[1].Type != "done" {
 		t.Fatalf("error %v, events %+v, calls %d", err, events, calls.Load())
 	}
 }
@@ -149,9 +150,53 @@ func TestRateLimitAndIncompleteStream(t *testing.T) {
 	if !errors.As(err, &pe) || pe.Code != "rate_limit" || calls.Load() != 2 {
 		t.Fatalf("error: %v", err)
 	}
-	err = parseStream(context.Background(), strings.NewReader("data: {\"choices\":[]}\n\n"), ChatCompletions, "", func(Event) error { return nil })
+	err = parseStream(context.Background(), strings.NewReader("data: {\"choices\":[]}\n\n"), ChatCompletions, "", time.Second, func() {}, func(Event) error { return nil })
 	if err == nil {
 		t.Fatal("incomplete stream accepted")
+	}
+}
+
+func TestFinishReasonWithoutDoneMarker(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"complete\"},\"finish_reason\":\"stop\"}]}\n\n")
+	}))
+	defer server.Close()
+	client := Client{BaseURL: server.URL, APIStyle: ChatCompletions, HTTP: &http.Client{}}
+	var events []Event
+	err := client.StreamChat(context.Background(), Request{Messages: json.RawMessage(`[]`)}, func(event Event) error {
+		events = append(events, event)
+		return nil
+	})
+	if err != nil || len(events) != 2 || events[0].Type != "text_delta" || events[1].Type != "done" {
+		t.Fatalf("finish_reason EOF: error=%v events=%+v", err, events)
+	}
+}
+
+func TestChunkIdleTimeoutIsTypedAndTerminal(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[]}\n\n")
+		w.(http.Flusher).Flush()
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	client := Client{BaseURL: server.URL, APIStyle: ChatCompletions, HTTP: &http.Client{}, IdleTimeout: 25 * time.Millisecond}
+	var events []Event
+	err := client.StreamChat(context.Background(), Request{Messages: json.RawMessage(`[]`)}, func(event Event) error {
+		events = append(events, event)
+		return nil
+	})
+	var provider *ProviderError
+	if !errors.As(err, &provider) || provider.Code != "timeout" || !strings.Contains(provider.Message, "stalled") ||
+		len(events) != 2 || events[0].Type != "error" || events[1].Type != "done" {
+		t.Fatalf("idle timeout: error=%v events=%+v", err, events)
+	}
+	select {
+	case <-started:
+	default:
+		t.Fatal("provider stream never started")
 	}
 }
 

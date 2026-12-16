@@ -102,7 +102,7 @@ func testAgent(t *testing.T, style string, replies []fakeReply) (*Agent, string,
 		t.Fatal(err)
 	}
 	store := NewStore(database)
-	conversation, err := store.CreateConversation(context.Background(), 1, "")
+	conversation, err := store.CreateConversation(context.Background(), 1, "Agent test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,13 +129,14 @@ func TestAgentTurnsBothStyles(t *testing.T) {
 			if err := a.Turn(context.Background(), 1, conversation, "Show invoices", &PageContext{Route: "/sales"}, func(e Event) { events = append(events, e) }); err != nil {
 				t.Fatal(err)
 			}
-			want := []string{"message_start", "tool_start", "tool_result", "message_start", "tool_start", "tool_result", "message_start", "text_delta", "done"}
+			want := []string{"turn_start", "tool_start", "tool_result", "tool_start", "tool_result", "text_delta", "message_done", "done"}
 			if !reflect.DeepEqual(eventTypes(events), want) {
 				t.Fatalf("events: %+v", events)
 			}
 			messages, err := a.Store.ListMessages(context.Background(), 1, conversation)
-			if err != nil || len(messages) != 6 || messages[1].ToolCalls[0].Status != "succeeded" ||
-				messages[2].ToolCallID != "call_0" || messages[4].ToolCallID != "call_1" || messages[5].Content != "All done." {
+			if err != nil || len(messages) != 2 || messages[1].ToolCalls[0].Status != "succeeded" ||
+				messages[1].ToolCalls[1].Status != "succeeded" || messages[1].Content != "All done." ||
+				len(messages[1].TurnParts) != 3 {
 				t.Fatalf("messages: %+v; %v", messages, err)
 			}
 			key := "messages"
@@ -242,7 +243,7 @@ func TestAgentTextAndCancellation(t *testing.T) {
 	if err := a.Turn(context.Background(), 1, conversation, "Hi", nil, func(e Event) { events = append(events, e) }); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(eventTypes(events), []string{"message_start", "text_delta", "done"}) || events[1].Delta != "Hello" {
+	if !reflect.DeepEqual(eventTypes(events), []string{"turn_start", "text_delta", "message_done", "done"}) || events[1].Delta != "Hello" {
 		t.Fatalf("events: %+v", events)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -252,12 +253,31 @@ func TestAgentTextAndCancellation(t *testing.T) {
 	}
 }
 
+func TestAgentProviderErrorPersistsErrorTurnAndTerminalEvents(t *testing.T) {
+	a, conversation, _ := testAgent(t, llm.ChatCompletions, []fakeReply{{fail: true}})
+	var events []Event
+	err := a.Turn(context.Background(), 1, conversation, "Fail safely", nil, func(event Event) {
+		events = append(events, event)
+	})
+	var provider *llm.ProviderError
+	if !errors.As(err, &provider) || !reflect.DeepEqual(eventTypes(events), []string{"turn_start", "turn_error", "done"}) ||
+		events[1].Code != "provider_error" || events[len(events)-1].StoppedReason != "error" {
+		t.Fatalf("provider error contract: err=%v events=%+v", err, events)
+	}
+	messages, listErr := a.Store.ListMessages(context.Background(), 1, conversation)
+	if listErr != nil || len(messages) != 2 || messages[1].TurnStatus != "error" || messages[1].ErrorCode != "provider_error" {
+		t.Fatalf("error turn persistence: %+v %v", messages, listErr)
+	}
+}
+
 func TestAgentCancellationPersistsPartialStreamAndToolPairs(t *testing.T) {
 	t.Run("stream", func(t *testing.T) {
 		a, conversation, _ := testAgent(t, llm.ChatCompletions, []fakeReply{{text: "Partial"}})
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		var events []Event
 		err := a.Turn(ctx, 1, conversation, "Hi", nil, func(e Event) {
+			events = append(events, e)
 			if e.Type == "text_delta" {
 				cancel()
 			}
@@ -268,6 +288,9 @@ func TestAgentCancellationPersistsPartialStreamAndToolPairs(t *testing.T) {
 		messages, err := a.Store.ListMessages(context.Background(), 1, conversation)
 		if err != nil || len(messages) != 2 || messages[1].Content != "Partial" {
 			t.Fatalf("messages: %+v %v", messages, err)
+		}
+		if !reflect.DeepEqual(eventTypes(events[len(events)-2:]), []string{"turn_aborted", "done"}) {
+			t.Fatalf("cancellation terminal events: %+v", events)
 		}
 	})
 	t.Run("tool", func(t *testing.T) {
@@ -287,7 +310,8 @@ func TestAgentCancellationPersistsPartialStreamAndToolPairs(t *testing.T) {
 			t.Fatalf("cancellation: %v", err)
 		}
 		messages, err := a.Store.ListMessages(context.Background(), 1, conversation)
-		if err != nil || len(messages) != 3 || messages[2].ToolCallID != "call_0" || messages[2].ToolStatus != "failed" {
+		if err != nil || len(messages) != 2 || messages[1].ToolCalls[0].ID != "call_0" ||
+			messages[1].ToolCalls[0].Status != "failed" || messages[1].TurnStatus != "aborted" {
 			t.Fatalf("messages: %+v %v", messages, err)
 		}
 	})
@@ -302,7 +326,7 @@ func TestAgentConfirmation(t *testing.T) {
 	if err := a.Turn(context.Background(), 1, conversation, "File VAT", nil, emit); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(eventTypes(events), []string{"message_start", "tool_start", "confirm_required", "done"}) {
+	if !reflect.DeepEqual(eventTypes(events), []string{"turn_start", "tool_start", "confirm_required", "message_done", "done"}) {
 		t.Fatalf("events: %+v", events)
 	}
 	token := events[2].Token
@@ -320,7 +344,7 @@ func TestAgentConfirmation(t *testing.T) {
 	if err = a.ConfirmForUser(context.Background(), 1, conversation, token, emit); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(eventTypes(events), []string{"tool_result", "page_dirty", "message_start", "text_delta", "done"}) {
+	if !reflect.DeepEqual(eventTypes(events), []string{"tool_result", "page_dirty", "text_delta", "message_done", "done"}) {
 		t.Fatalf("confirmed events: %+v", events)
 	}
 	locks, err = ledger.ListPeriodLocks(context.Background(), a.Store.DB)
@@ -336,7 +360,7 @@ func TestAgentConfirmation(t *testing.T) {
 		t.Fatalf("reused token: %v", err)
 	}
 	request := string((*requests)[1]["messages"])
-	if !strings.Contains(request, "awaiting_user_confirmation") || !strings.Contains(request, "User confirmed and executed") {
+	if !strings.Contains(request, "User confirmed and executed") || !strings.Contains(request, "tool_call_id") {
 		t.Fatalf("confirmation history: %s", request)
 	}
 }
@@ -409,7 +433,7 @@ func TestAgentEnforcesScopeAndRole(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			a, conversation, _ := testAgent(t, llm.ChatCompletions, []fakeReply{{name: tt.tool, args: tt.args}, {text: "Denied"}})
 			if tt.userID == 2 {
-				c, err := a.Store.CreateConversation(context.Background(), 2, "")
+				c, err := a.Store.CreateConversation(context.Background(), 2, "Agent test")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -429,8 +453,8 @@ func TestAgentEnforcesScopeAndRole(t *testing.T) {
 }
 
 func TestAgentIterationLimit(t *testing.T) {
-	a, conversation, _ := testAgent(t, llm.ChatCompletions, []fakeReply{
-		{name: "context_get", args: "{}"}, {name: "sales_invoices_list", args: "{}"},
+	a, conversation, requests := testAgent(t, llm.ChatCompletions, []fakeReply{
+		{name: "context_get", args: "{}"}, {name: "sales_invoices_list", args: "{}"}, {text: "Summary"},
 	})
 	if _, err := a.Store.DB.Exec(`UPDATE agent_settings SET max_tool_iterations = 1`); err != nil {
 		t.Fatal(err)
@@ -443,8 +467,13 @@ func TestAgentIterationLimit(t *testing.T) {
 		t.Fatalf("events: %+v", events)
 	}
 	messages, err := a.Store.ListMessages(context.Background(), 1, conversation)
-	if err != nil || len(messages) != 5 || messages[4].ToolStatus != "cancelled" {
+	if err != nil || len(messages) != 2 || messages[1].TurnStatus != "max_iterations" ||
+		messages[1].ToolCalls[1].Status != "cancelled" || messages[1].Content != "Summary" {
 		t.Fatalf("paired history: %+v %v", messages, err)
+	}
+	if len(*requests) != 3 || string((*requests)[2]["max_tokens"]) != "1024" || len((*requests)[2]["tools"]) != 0 ||
+		eventIndex(events, "message_done") < 0 || events[eventIndex(events, "message_done")].NoticeCode != "max_iterations" {
+		t.Fatalf("max_iterations synthesis request/events: requests=%+v events=%+v", *requests, events)
 	}
 }
 

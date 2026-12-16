@@ -58,8 +58,6 @@ func loadTemplates() (*pageTemplates, error) {
 		"EqInt64Ptr": func(p *int64, v int64) bool {
 			return p != nil && *p == v
 		},
-		"assistantMarkdown":    assistantMarkdown,
-		"assistantAttachments": assistantAttachments,
 		"otherLang": func(lang string) string {
 			if i18n.Normalize(lang) == i18n.LangFI {
 				return i18n.LangEN
@@ -137,6 +135,7 @@ type baseView struct {
 	DefaultVATBP     int
 	PageContext      agent.PageContext
 	PageContextJSON  string
+	ChatI18nJSON     string
 	TitleKey         string
 	Version          string
 	CSRFToken        string
@@ -286,6 +285,32 @@ func setPageContextSummary(view *baseView, summary string) {
 		return
 	}
 	view.PageContextJSON = string(encoded)
+}
+
+var chatI18nKeys = []string{
+	"assistant.working", "assistant.tool_used_one", "assistant.tool_used_many",
+	"assistant.tool_running_suffix", "assistant.tool_failed_suffix", "assistant.tool_args_label",
+	"assistant.tool_result_label", "assistant.tool_cancelled", "assistant.turn_aborted",
+	"assistant.turn_max_iterations", "assistant.stream_stalled", "assistant.stream_interrupted",
+	"assistant.stream_timeout", "assistant.copy", "assistant.copied", "assistant.jump_latest",
+	"assistant.shortcut_hint", "assistant.resize_hint", "assistant.empty_subtitle",
+	"assistant.prompt_example_1", "assistant.prompt_example_2", "assistant.prompt_example_3",
+	"assistant.loading", "assistant.remove_attachment", "assistant.dismiss", "assistant.welcome",
+	"assistant.no_conversations", "assistant.library_empty",
+	"assistant.retry", "assistant.confirm", "assistant.confirmation_pending", "assistant.open_result",
+}
+
+func chatI18nJSON(lang string) string {
+	translations := make(map[string]string, len(chatI18nKeys))
+	for _, key := range chatI18nKeys {
+		translations[key] = i18n.T(lang, key)
+	}
+	encoded, err := json.Marshal(translations)
+	if err != nil {
+		slog.Error("encode chat translations", "error", err)
+		return "{}"
+	}
+	return string(encoded)
 }
 
 func (v baseView) fragmentPageContext() agent.PageContext {

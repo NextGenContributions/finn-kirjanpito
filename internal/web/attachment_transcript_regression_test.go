@@ -56,15 +56,18 @@ func TestDeletedLibraryAttachmentRemainsInTranscript(t *testing.T) {
 	}
 	path := "/assistant/api/attachments/" + item.ID
 	page := request("/assistant/" + conversation.ID)
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), `href="`+path+`"`) || !strings.Contains(page.Body.String(), "notes.txt") {
-		t.Fatalf("transcript missing attachment link: %d %s", page.Code, page.Body.String())
+	turns := pageTranscript(t, page.Body.String())
+	if page.Code != http.StatusOK || len(turns) != 1 || len(turns[0].Attachments) != 1 ||
+		turns[0].Attachments[0].ID != item.ID || turns[0].Attachments[0].Filename != "notes.txt" {
+		t.Fatalf("transcript missing attachment: %d %+v", page.Code, turns)
 	}
 	download := request(path)
 	if download.Code != http.StatusOK || download.Body.String() != "hello" {
 		t.Fatalf("download = %d %q", download.Code, download.Body.String())
 	}
-	script, err := embeddedFS.ReadFile("static/app.js")
-	if err != nil || !strings.Contains(string(script), "message.content_parts") {
-		t.Fatal("widget history must render attachment links")
+	script, err := embeddedFS.ReadFile("static/chat-core.js")
+	if err != nil || !strings.Contains(string(script), "turn.attachments") ||
+		!strings.Contains(string(script), "/assistant/api/attachments/") {
+		t.Fatal("transcript projection must render attachment links")
 	}
 }

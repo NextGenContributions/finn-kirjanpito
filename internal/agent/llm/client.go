@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/netguard"
@@ -96,29 +97,45 @@ type ProviderError struct {
 	Code    string
 	Status  int
 	Message string
+	Cause   error
 }
 
 func (e *ProviderError) Error() string { return e.Message }
+func (e *ProviderError) Unwrap() error { return e.Cause }
 
 // Client holds connection configuration. APIKey must not be logged.
 type Client struct {
-	Provider string
-	BaseURL  string
-	APIStyle string
-	APIKey   string
-	Referer  string
-	HTTP     *http.Client
+	Provider    string
+	BaseURL     string
+	APIStyle    string
+	APIKey      string
+	Referer     string
+	HTTP        *http.Client
+	IdleTimeout time.Duration
 }
 
 // StreamChat streams events until completion, callback failure, or cancellation.
 // Errors are also emitted as an error event unless the callback itself failed.
 func (c *Client) StreamChat(ctx context.Context, req Request, emit func(Event) error) error {
-	err := c.stream(ctx, req, emit)
+	if emit == nil {
+		return c.stream(ctx, req, nil)
+	}
+	done := false
+	wrapped := func(event Event) error {
+		if event.Type == "done" {
+			done = true
+		}
+		return emit(event)
+	}
+	err := c.stream(ctx, req, wrapped)
 	if err != nil {
 		var callbackErr *callbackError
 		if emit != nil && !errors.As(err, &callbackErr) {
-			_ = emit(Event{Type: "error", Err: err})
+			_ = wrapped(Event{Type: "error", Err: err})
 		}
+	}
+	if emit != nil && !done {
+		_ = wrapped(Event{Type: "done"})
 	}
 	return err
 }
@@ -160,6 +177,8 @@ func (c *Client) stream(ctx context.Context, req Request, emit func(Event) error
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	readCtx, cancelRead := context.WithCancel(ctx)
+	defer cancelRead()
 	httpClient := http.Client{}
 	if c.HTTP != nil {
 		httpClient = *c.HTTP
@@ -169,7 +188,7 @@ func (c *Client) stream(ctx context.Context, req Request, emit func(Event) error
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	var res *http.Response
 	for attempt := 0; attempt < 2; attempt++ {
-		httpReq, requestErr := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(body))
+		httpReq, requestErr := http.NewRequestWithContext(readCtx, http.MethodPost, base+path, bytes.NewReader(body))
 		if requestErr != nil {
 			return errors.New("create LLM request failed")
 		}
@@ -187,9 +206,9 @@ func (c *Client) stream(ctx context.Context, req Request, emit func(Event) error
 		res, err = httpClient.Do(httpReq)
 		if err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return streamContextError(ctx)
 			}
-			return errors.New("LLM provider connection failed")
+			return &ProviderError{Code: "provider_error", Message: "LLM provider connection failed"}
 		}
 		if attempt == 0 && (res.StatusCode == 429 || res.StatusCode >= 500) {
 			_ = res.Body.Close()
@@ -224,7 +243,18 @@ func (c *Client) stream(ctx context.Context, req Request, emit func(Event) error
 		}
 		return err
 	}
-	return parseStream(ctx, res.Body, c.APIStyle, c.APIKey, emit)
+	idleTimeout := c.IdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = 45 * time.Second
+	}
+	return parseStream(readCtx, res.Body, c.APIStyle, c.APIKey, idleTimeout, cancelRead, emit)
+}
+
+func streamContextError(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &ProviderError{Code: "timeout", Message: "LLM provider request timed out", Cause: ctx.Err()}
+	}
+	return ctx.Err()
 }
 
 func providerError(status int, data []byte, key string) error {
@@ -257,7 +287,7 @@ type toolState struct {
 	ended    bool
 }
 
-func parseStream(ctx context.Context, body io.Reader, style, key string, emit func(Event) error) error {
+func parseStream(ctx context.Context, body io.Reader, style, key string, idleTimeout time.Duration, cancel context.CancelFunc, emit func(Event) error) error {
 	send := func(e Event) error {
 		if err := emit(e); err != nil {
 			return &callbackError{err}
@@ -266,6 +296,7 @@ func parseStream(ctx context.Context, body io.Reader, style, key string, emit fu
 	}
 	states := map[int]*toolState{}
 	done := false
+	sawFinishReason := false
 	handle := func(data string) error {
 		if data == "[DONE]" {
 			done = true
@@ -302,7 +333,7 @@ func parseStream(ctx context.Context, body io.Reader, style, key string, emit fu
 			Error json.RawMessage `json:"error"`
 		}
 		if err := json.Unmarshal([]byte(data), &v); err != nil {
-			return errors.New("invalid LLM streaming event")
+			return &ProviderError{Code: "provider_error", Message: "Invalid LLM streaming event"}
 		}
 		if len(v.Error) > 0 && string(v.Error) != "null" {
 			return providerError(0, []byte(`{"error":`+string(v.Error)+`}`), key)
@@ -335,6 +366,7 @@ func parseStream(ctx context.Context, body io.Reader, style, key string, emit fu
 					}
 				}
 				if choice.FinishReason != nil {
+					sawFinishReason = true
 					indices := make([]int, 0, len(states))
 					for i := range states {
 						indices = append(indices, i)
@@ -366,7 +398,7 @@ func parseStream(ctx context.Context, body io.Reader, style, key string, emit fu
 		case "response.output_text.delta":
 			var text string
 			if err := json.Unmarshal(v.Delta, &text); err != nil {
-				return errors.New("invalid LLM text delta")
+				return &ProviderError{Code: "provider_error", Message: "Invalid LLM text delta"}
 			}
 			return send(Event{Type: "text_delta", Text: text})
 		case "response.output_item.added":
@@ -377,7 +409,7 @@ func parseStream(ctx context.Context, body io.Reader, style, key string, emit fu
 		case "response.function_call_arguments.delta":
 			var text string
 			if err := json.Unmarshal(v.Delta, &text); err != nil {
-				return errors.New("invalid LLM function arguments delta")
+				return &ProviderError{Code: "provider_error", Message: "Invalid LLM function arguments"}
 			}
 			s := states[v.OutputIndex]
 			if s == nil {
@@ -403,8 +435,20 @@ func parseStream(ctx context.Context, body io.Reader, style, key string, emit fu
 	}
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 4096), 2*1024*1024)
+	var timedOut atomic.Bool
+	timer := time.AfterFunc(idleTimeout, func() {
+		timedOut.Store(true)
+		cancel()
+	})
+	defer timer.Stop()
 	var data []string
-	for scanner.Scan() {
+	for {
+		timer.Reset(idleTimeout)
+		scanned := scanner.Scan()
+		timer.Stop()
+		if !scanned {
+			break
+		}
 		line := strings.TrimSuffix(scanner.Text(), "\r")
 		if line == "" {
 			if len(data) != 0 {
@@ -421,21 +465,30 @@ func parseStream(ctx context.Context, body io.Reader, style, key string, emit fu
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if timedOut.Load() {
+			return &ProviderError{Code: "timeout", Message: "LLM provider stalled while streaming"}
 		}
-		return errors.New("read LLM stream failed")
+		if ctx.Err() != nil {
+			return streamContextError(ctx)
+		}
+		return &ProviderError{Code: "provider_error", Message: "LLM provider stream read failed"}
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		if timedOut.Load() {
+			return &ProviderError{Code: "timeout", Message: "LLM provider stalled while streaming"}
+		}
+		return streamContextError(ctx)
 	}
 	if !done && len(data) != 0 {
 		if err := handle(strings.Join(data, "\n")); err != nil {
 			return err
 		}
 	}
+	if !done && style == ChatCompletions && sawFinishReason {
+		done = true
+	}
 	if !done {
-		return errors.New("LLM stream ended before completion")
+		return &ProviderError{Code: "provider_error", Message: "LLM stream ended before completion"}
 	}
 	return send(Event{Type: "done"})
 }

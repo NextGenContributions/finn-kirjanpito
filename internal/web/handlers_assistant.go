@@ -5,18 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
-	"html/template"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/agent"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/agent/llm"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 )
 
@@ -24,23 +22,8 @@ type assistantPageView struct {
 	baseView
 	Conversations []agent.Conversation
 	Conversation  *agent.Conversation
-	Messages      []agent.Message
-	Pending       []agent.PendingConfirmation
+	TurnsJSON     string
 	Attachments   []agent.Attachment
-}
-
-func assistantAttachments(parts []json.RawMessage) []struct{ ID, Filename string } {
-	var result []struct{ ID, Filename string }
-	for _, raw := range parts {
-		var part struct {
-			ID       string `json:"attachment_id"`
-			Filename string `json:"filename"`
-		}
-		if json.Unmarshal(raw, &part) == nil && part.ID != "" && part.Filename != "" {
-			result = append(result, struct{ ID, Filename string }{part.ID, part.Filename})
-		}
-	}
-	return result
 }
 
 func (s *Server) renderAssistantPage(w http.ResponseWriter, r *http.Request, conversation *agent.Conversation, messages []agent.Message) {
@@ -63,12 +46,19 @@ func (s *Server) renderAssistantPage(w http.ResponseWriter, r *http.Request, con
 			return
 		}
 	}
+	turns := agent.BuildTranscriptTurns(messages, pending, func(content string) string {
+		return string(RenderChatMarkdown(content))
+	})
+	turnsJSON, err := json.Marshal(turns)
+	if err != nil {
+		agentError(w, err)
+		return
+	}
 	view := assistantPageView{
 		baseView:      s.newBaseView(r, "assistant.title", "assistant"),
 		Conversations: conversations,
 		Conversation:  conversation,
-		Messages:      messages,
-		Pending:       pending,
+		TurnsJSON:     string(turnsJSON),
 		Attachments:   attachments,
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -105,8 +95,17 @@ func (s *Server) handleAssistantConversationPage(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleAssistantCreate(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+	title := strings.TrimSpace(r.FormValue("title"))
+	if title == "" {
+		http.Redirect(w, r, "/assistant", http.StatusSeeOther)
+		return
+	}
 	sess, _ := sessionFromContext(r.Context())
-	conversation, err := s.agentStore.CreateConversation(r.Context(), sess.UserID, "")
+	conversation, err := s.agentStore.CreateConversation(r.Context(), sess.UserID, title)
 	if err != nil {
 		agentError(w, err)
 		return
@@ -139,19 +138,18 @@ func (s *Server) handleAssistantDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 type assistantMessageInput struct {
-	Message       string             `json:"message"`
-	Content       string             `json:"content"`
-	PageContext   *agent.PageContext `json:"page_context"`
-	AttachmentIDs []string           `json:"attachment_ids"`
+	ConversationID          string             `json:"conversation_id"`
+	Message                 string             `json:"message"`
+	Content                 string             `json:"content"`
+	PageContext             *agent.PageContext `json:"page_context"`
+	AttachmentIDs           []string           `json:"attachment_ids"`
+	RetryUserMessageID      int64              `json:"retry_user_message_id"`
+	RetryAssistantMessageID int64              `json:"retry_assistant_message_id"`
 }
 
 func (s *Server) handleAssistantMessage(w http.ResponseWriter, r *http.Request) {
 	sess, _ := sessionFromContext(r.Context())
 	id := r.PathValue("id")
-	if _, err := s.agentStore.GetConversation(r.Context(), sess.UserID, id); err != nil {
-		agentError(w, err)
-		return
-	}
 	var input assistantMessageInput
 	if !decodeAssistantJSON(w, r, &input, 64<<10) {
 		return
@@ -168,11 +166,68 @@ func (s *Server) handleAssistantMessage(w http.ResponseWriter, r *http.Request) 
 		agentJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limit", "message": "Too many assistant messages"})
 		return
 	}
+	if id == "" {
+		id = input.ConversationID
+	}
+	retry := input.RetryUserMessageID != 0 || input.RetryAssistantMessageID != 0
+	if retry && (id == "" || input.RetryUserMessageID <= 0 || input.RetryAssistantMessageID <= 0) {
+		agentError(w, agent.ErrInvalidInput)
+		return
+	}
+	var created *agent.Conversation
+	var firstMessageID int64
+	var claim string
+	if id == "" {
+		title := agent.FallbackTitle(input.Message)
+		if title == "" {
+			title = i18n.T(i18n.DetectLang(r), "assistant.new_conversation")
+		}
+		conversation, message, token, err := s.agentStore.CreateConversationWithClaim(r.Context(), sess.UserID,
+			title, agent.Message{Role: "user", Content: input.Message}, input.AttachmentIDs)
+		if err != nil {
+			agentError(w, err)
+			return
+		}
+		id = conversation.ID
+		firstMessageID = message.ID
+		created = &conversation
+		claim = token
+	} else if _, err := s.agentStore.GetConversation(r.Context(), sess.UserID, id); err != nil {
+		agentError(w, err)
+		return
+	}
+	if claim == "" {
+		var err error
+		claim, err = s.agentStore.ClaimTurn(r.Context(), sess.UserID, id)
+		if err != nil {
+			agentError(w, err)
+			return
+		}
+	}
+	defer func() {
+		if err := s.agentStore.ReleaseTurn(context.Background(), id, claim); err != nil {
+			slog.Error("release assistant turn", "error", err)
+		}
+	}()
+	if retry {
+		if err := s.agentStore.DeleteErroredAssistantTurn(r.Context(), sess.UserID, id, input.RetryAssistantMessageID, input.RetryUserMessageID); err != nil {
+			agentError(w, err)
+			return
+		}
+	}
 	a := *s.assistant
 	a.Tools.Lang = i18n.DetectLang(r)
 	ctx, cancel := contextWithRequest(r)
 	defer cancel()
-	streamAssistantEvents(w, cancel, func(emit func(agent.Event)) error {
+	streamAssistantEvents(w, r, cancel, func(emit func(agent.Event)) error {
+		if created != nil {
+			emit(agent.Event{Type: "conversation_created", ConversationID: id, Title: created.Title,
+				CreatedAt: created.CreatedAt, UpdatedAt: created.UpdatedAt})
+			return a.RunPersistedTurn(ctx, sess.UserID, id, firstMessageID, input.PageContext, emit)
+		}
+		if retry {
+			return a.RunPersistedTurn(ctx, sess.UserID, id, input.RetryUserMessageID, input.PageContext, emit)
+		}
 		return a.TurnWithAttachments(ctx, sess.UserID, id, input.Message, input.PageContext, input.AttachmentIDs, emit)
 	})
 }
@@ -194,7 +249,22 @@ func (s *Server) handleAssistantCancelConfirm(w http.ResponseWriter, r *http.Req
 		agentError(w, err)
 		return
 	}
-	agentJSON(w, http.StatusOK, map[string]bool{"cancelled": true})
+	messages, err := s.agentStore.ListMessages(r.Context(), sess.UserID, id)
+	if err != nil {
+		agentError(w, err)
+		return
+	}
+	turns := agent.BuildTranscriptTurns(messages, nil, func(content string) string {
+		return string(RenderChatMarkdown(content))
+	})
+	var turn *agent.TranscriptTurn
+	for i := len(turns) - 1; i >= 0; i-- {
+		if turns[i].Role == "assistant" {
+			turn = &turns[i]
+			break
+		}
+	}
+	agentJSON(w, http.StatusOK, map[string]any{"cancelled": true, "turn": turn})
 }
 
 func (s *Server) handleAssistantConfirm(w http.ResponseWriter, r *http.Request) {
@@ -214,11 +284,21 @@ func (s *Server) handleAssistantConfirm(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "confirmation token is required", http.StatusBadRequest)
 		return
 	}
+	claim, err := s.agentStore.ClaimTurn(r.Context(), sess.UserID, id)
+	if err != nil {
+		agentError(w, err)
+		return
+	}
+	defer func() {
+		if err := s.agentStore.ReleaseTurn(context.Background(), id, claim); err != nil {
+			slog.Error("release assistant turn", "error", err)
+		}
+	}()
 	a := *s.assistant
 	a.Tools.Lang = i18n.DetectLang(r)
 	ctx, cancel := contextWithRequest(r)
 	defer cancel()
-	streamAssistantEvents(w, cancel, func(emit func(agent.Event)) error {
+	streamAssistantEvents(w, r, cancel, func(emit func(agent.Event)) error {
 		return a.ConfirmForUser(ctx, sess.UserID, id, input.Token, emit)
 	})
 }
@@ -242,7 +322,7 @@ func decodeAssistantJSON(w http.ResponseWriter, r *http.Request, dst any, maxByt
 	return true
 }
 
-func streamAssistantEvents(w http.ResponseWriter, cancel context.CancelFunc, run func(func(agent.Event)) error) {
+func streamAssistantEvents(w http.ResponseWriter, r *http.Request, cancel context.CancelFunc, run func(func(agent.Event)) error) {
 	controller := http.NewResponseController(w)
 	if err := controller.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		slog.Error("clear assistant stream deadline", "error", err)
@@ -257,15 +337,28 @@ func streamAssistantEvents(w http.ResponseWriter, cancel context.CancelFunc, run
 	var mu sync.Mutex
 	started := false
 	writeErr := error(nil)
-	hadErrorEvent := false
+	terminalSent := false
+	doneSent := false
 	emit := func(event agent.Event) {
 		mu.Lock()
 		defer mu.Unlock()
 		if writeErr != nil {
 			return
 		}
-		if event.Type == "error" {
-			hadErrorEvent = true
+		switch event.Type {
+		case "turn_error", "turn_aborted", "message_done":
+			terminalSent = true
+		case "done":
+			terminalSent, doneSent = true, true
+		}
+		if event.Type == "message_done" && event.ContentHTML == "" && event.Content != "" {
+			event.ContentHTML = string(RenderChatMarkdown(event.Content))
+		}
+		if (event.Type == "turn_error" || event.Type == "turn_aborted") && event.PartialHTML == "" && event.Content != "" {
+			event.PartialHTML = string(RenderChatMarkdown(event.Content))
+		}
+		if event.Turn != nil && event.Turn.Content != "" {
+			event.Turn.ContentHTML = string(RenderChatMarkdown(event.Turn.Content))
 		}
 		started = true
 		data, err := json.Marshal(event)
@@ -314,12 +407,40 @@ func streamAssistantEvents(w http.ResponseWriter, cancel context.CancelFunc, run
 		agentError(w, err)
 		return
 	}
-	if writeErr != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if writeErr != nil {
 		return
 	}
-	if err != nil && !hadErrorEvent {
-		emit(agent.Event{Type: "error", Code: "provider_error", Message: err.Error()})
+	if err != nil && !terminalSent {
+		if r.Context().Err() != nil || errors.Is(err, context.Canceled) {
+			emit(agent.Event{Type: "turn_aborted", Content: ""})
+		} else {
+			code, message, retryable := streamError(err)
+			emit(agent.Event{Type: "turn_error", Code: code, Message: message, Retryable: retryable})
+		}
 	}
+	if !doneSent {
+		reason := "error"
+		if r.Context().Err() != nil || errors.Is(err, context.Canceled) {
+			reason = "aborted"
+		} else if err == nil {
+			reason = "stop"
+		}
+		emit(agent.Event{Type: "done", StoppedReason: reason})
+	}
+}
+
+func streamError(err error) (code, message string, retryable bool) {
+	code, message, retryable = "provider_error", "The assistant could not complete this turn. Please try again.", true
+	var provider *llm.ProviderError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout", "The assistant turn timed out. Please try again.", true
+	case errors.As(err, &provider):
+		return provider.Code, provider.Message, provider.Code != "disabled"
+	case errors.Is(err, agent.ErrAssistantDisabled):
+		return "disabled", "The assistant is disabled.", false
+	}
+	return
 }
 
 func (s *Server) handleAssistantConversationUpload(w http.ResponseWriter, r *http.Request) {
@@ -382,41 +503,4 @@ func (s *Server) handleAssistantLibraryDelete(w http.ResponseWriter, r *http.Req
 		return
 	}
 	http.Redirect(w, r, "/assistant", http.StatusSeeOther)
-}
-
-var markdownToken = regexp.MustCompile(`\*\*[^*\n]+\*\*|` + "`[^`\n]+`" + `|\*[^*\n]+\*|\[[^\]\n]+\]\([^) \n]+\)`)
-
-func assistantMarkdown(source string) template.HTML {
-	var out strings.Builder
-	last := 0
-	for _, match := range markdownToken.FindAllStringIndex(source, -1) {
-		out.WriteString(html.EscapeString(source[last:match[0]]))
-		token := source[match[0]:match[1]]
-		switch {
-		case strings.HasPrefix(token, "**"):
-			out.WriteString("<strong>" + html.EscapeString(token[2:len(token)-2]) + "</strong>")
-		case strings.HasPrefix(token, "`"):
-			out.WriteString("<code>" + html.EscapeString(token[1:len(token)-1]) + "</code>")
-		case strings.HasPrefix(token, "*"):
-			out.WriteString("<em>" + html.EscapeString(token[1:len(token)-1]) + "</em>")
-		default:
-			parts := strings.SplitN(token[1:len(token)-1], "](", 2)
-			if len(parts) != 2 || !safeAssistantLink(parts[1]) {
-				out.WriteString(html.EscapeString(token))
-			} else {
-				out.WriteString(`<a href="` + html.EscapeString(parts[1]) + `">` + html.EscapeString(parts[0]) + "</a>")
-			}
-		}
-		last = match[1]
-	}
-	out.WriteString(html.EscapeString(source[last:]))
-	return template.HTML(strings.ReplaceAll(out.String(), "\n", "<br>"))
-}
-
-func safeAssistantLink(raw string) bool {
-	if strings.HasPrefix(raw, "/") && !strings.HasPrefix(raw, "//") {
-		return true
-	}
-	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil
 }

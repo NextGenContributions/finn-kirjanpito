@@ -6,6 +6,7 @@
   <title>{{T .Lang .TitleKey}} — {{T .Lang "app.name"}}</title>
   <script src="/static/theme-init.js"></script>
   <link rel="stylesheet" href="/static/app.css">
+  {{if and .Authenticated .AssistantEnabled (not .IsPrint)}}<script src="/static/chat-core.js" defer></script>{{end}}
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -91,58 +92,76 @@
     </div>
   </footer>
   {{if and .Authenticated .AssistantEnabled (ne .ActiveNav "assistant") (not .IsPrint)}}
-  <div class="fk-chat-launcher-wrap no-print">
+  <div class="fk-chat-launcher-wrap no-print" data-chat-launcher-wrap>
     <button type="button" class="fk-chat-launcher" data-chat-launcher aria-controls="fk-chat-widget" aria-expanded="false">
-      <span aria-hidden="true">+</span> {{T .Lang "assistant.open_btn"}} <span class="fk-chat-busy" data-chat-busy hidden aria-label="{{T .Lang "assistant.busy"}}"></span>
+      <span class="fk-chat-launcher-icon" aria-hidden="true">💬</span>
+      <span class="fk-chat-launcher-label">{{T .Lang "assistant.open_btn"}}</span>
+      <span class="fk-chat-busy" data-chat-busy hidden aria-label="{{T .Lang "assistant.busy"}}"></span>
     </button>
   </div>
-  <section id="fk-chat-widget" class="fk-chat-widget no-print is-hidden" data-chat-widget data-csrf="{{.CSRFToken}}" data-page-root
-    data-you-label="{{T .Lang "assistant.you"}}" data-name-label="{{T .Lang "assistant.name"}}"
-    data-error-label="{{T .Lang "assistant.stream_error"}}" data-reconnect-label="{{T .Lang "assistant.retry"}}"
-    data-open-label="{{T .Lang "assistant.open_result"}}" data-confirm-label="{{T .Lang "assistant.confirm"}}"
-    data-cancel-label="{{T .Lang "common.cancel"}}"
-    data-tool-success-label="{{T .Lang "assistant.tool_success"}}" data-tool-error-label="{{T .Lang "assistant.tool_error"}}"
-    data-preview-label="{{T .Lang "assistant.preview_download"}}" data-delete-label="{{T .Lang "assistant.delete"}}" data-attach-label="{{T .Lang "assistant.attach"}}"
-    data-empty-library-label="{{T .Lang "assistant.library_empty"}}" data-no-conversations-label="{{T .Lang "assistant.no_conversations"}}"
-    data-new-label="{{T .Lang "assistant.new_conversation"}}"
-    aria-label="{{T .Lang "assistant.widget_title"}}" aria-modal="true" role="dialog" tabindex="-1">
+  <section id="fk-chat-widget" class="fk-chat-widget no-print" data-chat-widget data-csrf="{{.CSRFToken}}"
+    data-chat-i18n="{{.ChatI18nJSON}}" role="dialog" aria-modal="false"
+    aria-labelledby="fk-chat-widget-title" tabindex="-1" hidden>
     <header class="fk-chat-header" data-chat-drag-handle>
-      <strong>{{T .Lang "assistant.widget_title"}}</strong>
+      <h2 id="fk-chat-widget-title" class="fk-chat-title" data-chat-title>{{T .Lang "assistant.widget_title"}}</h2>
       <div class="fk-chat-header-actions">
-        <button type="button" class="btn btn-sm btn-ghost" data-chat-conversations aria-expanded="false">{{T .Lang "assistant.conversations"}}</button>
-        <a class="btn btn-sm btn-ghost" data-chat-full-link href="/assistant">{{T .Lang "assistant.open_full"}}</a>
-        <button type="button" class="btn btn-sm btn-ghost" data-chat-minimize aria-label="{{T .Lang "assistant.minimize"}}">−</button>
+        <button type="button" class="btn btn-icon btn-ghost" data-chat-conversations aria-expanded="false"
+          aria-haspopup="menu" aria-controls="fk-chat-conv-popover"
+          aria-label="{{T .Lang "assistant.conversations"}}" title="{{T .Lang "assistant.conversations"}}">☰</button>
+        <button type="button" class="btn btn-icon btn-ghost" data-chat-new
+          aria-label="{{T .Lang "assistant.new_conversation"}}" title="{{T .Lang "assistant.new_conversation"}}">+</button>
+        <a class="btn btn-icon btn-ghost" data-chat-full-link href="/assistant"
+          aria-label="{{T .Lang "assistant.open_full"}}" title="{{T .Lang "assistant.open_full"}}">⤢</a>
+        <button type="button" class="btn btn-icon btn-ghost" data-chat-minimize
+          aria-label="{{T .Lang "assistant.minimize"}}" title="{{T .Lang "assistant.minimize"}}">−</button>
       </div>
-      <div class="fk-chat-conversation-popover is-hidden" data-chat-conversation-list></div>
+      <div id="fk-chat-conv-popover" class="fk-chat-conversation-popover" data-chat-conversation-list role="menu" hidden></div>
     </header>
-    <nav class="assistant-tabs fk-chat-tabs" aria-label="{{T .Lang "assistant.workspace"}}">
-      <button type="button" class="btn btn-sm btn-primary" data-chat-tab="chat" aria-pressed="true">{{T .Lang "assistant.chat_tab"}}</button>
-      <button type="button" class="btn btn-sm btn-ghost" data-chat-tab="library" aria-pressed="false">{{T .Lang "assistant.library_tab"}}</button>
-    </nav>
-    <section class="fk-chat-panel" data-chat-panel="chat">
-      <div class="assistant-transcript fk-chat-messages" data-chat-messages aria-live="polite" aria-relevant="additions text"></div>
-      <div class="assistant-live-error" data-chat-error role="alert" hidden></div>
-      <div class="fk-chat-updates is-hidden" data-chat-updates role="status">
-        {{T .Lang "assistant.page_updated"}} <button type="button" class="btn btn-sm btn-ghost" data-chat-refresh>{{T .Lang "assistant.refresh"}}</button>
+    <div class="fk-chat-tabs" role="tablist" aria-label="{{T .Lang "assistant.workspace"}}">
+      <button type="button" class="chat-tab is-active" role="tab" id="fk-tab-chat"
+        aria-selected="true" aria-controls="fk-panel-chat" data-chat-tab="chat">{{T .Lang "assistant.chat_tab"}}</button>
+      <button type="button" class="chat-tab" role="tab" id="fk-tab-library"
+        aria-selected="false" aria-controls="fk-panel-library" data-chat-tab="library">{{T .Lang "assistant.library_tab"}}</button>
+    </div>
+    <section id="fk-panel-chat" class="fk-chat-panel" role="tabpanel" aria-labelledby="fk-tab-chat" data-chat-panel="chat">
+      <div class="chat-transcript-wrap">
+        <div class="chat-transcript" data-chat-messages role="log" aria-live="polite" aria-relevant="additions text"></div>
+        <button type="button" class="btn btn-sm btn-ghost chat-jump-latest" data-chat-jump-latest hidden>
+          ↓ {{T .Lang "assistant.jump_latest"}}
+        </button>
       </div>
-      <div class="assistant-composer-wrap">
-        <div class="assistant-attached" data-chat-attached aria-live="polite"></div>
-        <form class="assistant-composer" data-chat-composer>
+      <div class="chat-toast" data-chat-error role="alert" hidden></div>
+      <div class="fk-chat-updates" data-chat-updates role="status" hidden>
+        <span>{{T .Lang "assistant.page_updated"}}</span>
+        <button type="button" class="btn btn-sm btn-ghost" data-chat-refresh>{{T .Lang "assistant.refresh"}}</button>
+      </div>
+      <div class="chat-composer-wrap">
+        <div class="chat-attached" data-chat-attached aria-live="polite"></div>
+        <form class="chat-composer" data-chat-composer>
           <label class="sr-only" for="fk-chat-message">{{T .Lang "assistant.message_label"}}</label>
-          <textarea id="fk-chat-message" name="message" rows="2" maxlength="32768" required placeholder="{{T .Lang "assistant.message_placeholder"}}"></textarea>
-          <div class="assistant-composer-actions">
-            <label class="btn btn-ghost assistant-attach">{{T .Lang "assistant.attach"}}<input type="file" data-chat-file accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.csv,.md"></label>
-            <button type="submit" class="btn btn-primary">{{T .Lang "assistant.send"}}</button>
-            <button type="button" class="btn btn-ghost" data-chat-stop hidden>{{T .Lang "assistant.stop"}}</button>
+          <textarea id="fk-chat-message" class="chat-input" name="message" rows="2" maxlength="32768"
+            data-chat-input placeholder="{{T .Lang "assistant.message_placeholder"}}"></textarea>
+          <div class="chat-composer-bar">
+            <label class="btn btn-sm btn-ghost chat-attach-btn">
+              <span aria-hidden="true">📎</span> {{T .Lang "assistant.attach"}}
+              <input type="file" data-chat-file accept=".jpg,.jpeg,.png,.webp,.pdf,.txt,.csv,.md">
+            </label>
+            <span class="chat-shortcut-hint">{{T .Lang "assistant.shortcut_hint"}}</span>
+            <div class="chat-composer-submit">
+              <button type="submit" class="btn btn-sm btn-primary" data-chat-send>{{T .Lang "assistant.send"}}</button>
+              <button type="button" class="btn btn-sm btn-danger" data-chat-stop hidden>{{T .Lang "assistant.stop"}}</button>
+            </div>
           </div>
         </form>
       </div>
     </section>
-    <section class="fk-chat-panel" data-chat-panel="library" hidden>
+    <section id="fk-panel-library" class="fk-chat-panel fk-chat-library-panel" role="tabpanel"
+      aria-labelledby="fk-tab-library" data-chat-panel="library" hidden>
       <h2 class="section-title">{{T .Lang "assistant.library_title"}}</h2>
-      <div data-chat-library></div>
+      <div class="chat-library-body" data-chat-library></div>
     </section>
-    <button type="button" class="fk-chat-resize-handle" data-chat-resize aria-label="{{T .Lang "assistant.resize"}}"></button>
+    <button type="button" class="fk-chat-resize-handle" data-chat-resize
+      aria-label="{{T .Lang "assistant.resize"}}" title="{{T .Lang "assistant.resize_hint"}}"></button>
   </section>
   {{end}}
 </body>

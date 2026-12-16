@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"sort"
 	"strings"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/agent/llm"
@@ -185,13 +186,22 @@ func (a *Agent) history(ctx context.Context, userID int64, conversation, style s
 	return messages, summary, nil
 }
 
-// groupBoundary moves forward past tool responses, never separating them from their call.
+// groupBoundary keeps legacy assistant tool-call rows paired with all their results.
 func groupBoundary(messages []Message, cut int) int {
 	if cut > len(messages) {
 		cut = len(messages)
 	}
-	for cut < len(messages) && messages[cut].Role == "tool" {
-		cut++
+	if cut < len(messages) && messages[cut].Role == "tool" {
+		callID := messages[cut].ToolCallID
+		for i := cut - 1; i >= 0; i-- {
+			if messages[i].Role == "assistant" {
+				for _, call := range messages[i].ToolCalls {
+					if call.ID == callID {
+						return i
+					}
+				}
+			}
+		}
 	}
 	if cut == len(messages) {
 		return 0
@@ -203,6 +213,9 @@ func estimateHistory(messages []Message) int {
 	size := 0
 	for _, m := range messages {
 		size += len([]rune(m.Content))
+		for _, part := range m.TurnParts {
+			size += len(part.Text) + len(part.Args) + len(part.Result)
+		}
 		for _, call := range m.ToolCalls {
 			size += len(call.Name) + len(call.Args) + len(call.Result)
 		}
@@ -239,6 +252,12 @@ func buildRequest(style, system, summary string, messages []Message, available [
 			return llm.Request{}, err
 		}
 		hasMedia = hasMedia || media
+		if len(m.TurnParts) > 0 && m.Role == "assistant" {
+			if err := appendTurnParts(&items, style, m.TurnParts); err != nil {
+				return llm.Request{}, err
+			}
+			continue
+		}
 		if style == llm.Responses {
 			switch m.Role {
 			case "tool":
@@ -298,4 +317,93 @@ func buildRequest(style, system, summary string, messages []Message, available [
 		}
 	}
 	return req, nil
+}
+
+func appendTurnParts(items *[]any, style string, parts []TurnPart) error {
+	iterations := make(map[int][]TurnPart)
+	for _, part := range parts {
+		iterations[part.Iteration] = append(iterations[part.Iteration], part)
+	}
+	keys := make([]int, 0, len(iterations))
+	for iteration := range iterations {
+		keys = append(keys, iteration)
+	}
+	sort.Ints(keys)
+	for _, iteration := range keys {
+		iterParts := iterations[iteration]
+		var text strings.Builder
+		var calls []TurnPart
+		for _, part := range iterParts {
+			switch part.Type {
+			case "text":
+				if strings.TrimSpace(part.Text) != "" {
+					if text.Len() > 0 {
+						text.WriteString("\n\n")
+					}
+					text.WriteString(part.Text)
+				}
+			case "tool_call":
+				calls = append(calls, part)
+			}
+		}
+		if len(calls) == 0 {
+			if text.Len() > 0 {
+				if style == llm.Responses {
+					*items = append(*items, map[string]any{"type": "message", "role": "assistant", "content": text.String()})
+				} else {
+					*items = append(*items, map[string]any{"role": "assistant", "content": text.String()})
+				}
+			}
+			continue
+		}
+		if style == llm.Responses {
+			if text.Len() > 0 {
+				*items = append(*items, map[string]any{"type": "message", "role": "assistant", "content": text.String()})
+			}
+			for _, call := range calls {
+				*items = append(*items, map[string]any{"type": "function_call", "call_id": call.CallID,
+					"name": call.Name, "arguments": rawString(call.Args)})
+			}
+			for _, call := range calls {
+				*items = append(*items, map[string]any{"type": "function_call_output", "call_id": call.CallID,
+					"output": toolOutput(call)})
+			}
+			continue
+		}
+		var content any
+		if text.Len() > 0 {
+			content = text.String()
+		}
+		encodedCalls := make([]any, 0, len(calls))
+		for _, call := range calls {
+			encodedCalls = append(encodedCalls, map[string]any{"id": call.CallID, "type": "function",
+				"function": map[string]any{"name": call.Name, "arguments": rawString(call.Args)}})
+		}
+		*items = append(*items, map[string]any{"role": "assistant", "content": content, "tool_calls": encodedCalls})
+		for _, call := range calls {
+			*items = append(*items, map[string]any{"role": "tool", "tool_call_id": call.CallID, "content": toolOutput(call)})
+		}
+	}
+	return nil
+}
+
+func rawString(raw json.RawMessage) string {
+	if len(raw) == 0 || !json.Valid(raw) {
+		return "{}"
+	}
+	return string(raw)
+}
+
+func toolOutput(call TurnPart) string {
+	if call.Status == "awaiting_confirmation" {
+		raw, _ := json.Marshal(map[string]string{"status": "awaiting_user_confirmation", "summary": call.Summary})
+		return string(raw)
+	}
+	if len(call.Result) > 0 && json.Valid(call.Result) {
+		return string(call.Result)
+	}
+	if call.Status == "cancelled" {
+		return `{"status":"cancelled"}`
+	}
+	return `{"status":"pending"}`
 }

@@ -29,6 +29,24 @@ func TestCatalogueParity(t *testing.T) {
 	}
 }
 
+func TestChatUXV13TranslationKeyParity(t *testing.T) {
+	keys := []string{
+		"assistant.working", "assistant.tool_used_one", "assistant.tool_used_many",
+		"assistant.tool_running_suffix", "assistant.tool_failed_suffix", "assistant.tool_args_label",
+		"assistant.tool_result_label", "assistant.tool_cancelled", "assistant.turn_aborted",
+		"assistant.turn_max_iterations", "assistant.stream_stalled", "assistant.stream_interrupted",
+		"assistant.stream_timeout", "assistant.copy", "assistant.copied", "assistant.jump_latest",
+		"assistant.shortcut_hint", "assistant.resize_hint", "assistant.empty_subtitle",
+		"assistant.prompt_example_1", "assistant.prompt_example_2", "assistant.prompt_example_3",
+		"assistant.loading", "assistant.remove_attachment", "assistant.dismiss",
+	}
+	for _, key := range keys {
+		if !HasKey(LangEN, key) || !HasKey(LangFI, key) {
+			t.Errorf("translation key %q is missing from one or both catalogues", key)
+		}
+	}
+}
+
 func TestDetectLang(t *testing.T) {
 	t.Run("accept-language fi defaults to fi", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)

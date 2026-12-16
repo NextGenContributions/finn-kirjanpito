@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -22,6 +24,7 @@ func TestAssistantAPIIsolationAndUploadLimits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+
 		token, session, err := auth.CreateSession(context.Background(), database, id)
 		if err != nil {
 			t.Fatal(err)
@@ -39,6 +42,9 @@ func TestAssistantAPIIsolationAndUploadLimits(t *testing.T) {
 		res := httptest.NewRecorder()
 		srv.Handler().ServeHTTP(res, req)
 		return res
+	}
+	if empty := request(users[0], "POST", "/assistant/api/conversations", "application/json", []byte(`{"title":"  "}`), true); empty.Code != http.StatusBadRequest {
+		t.Fatalf("empty create: %d %s", empty.Code, empty.Body.String())
 	}
 	res := request(users[0], "POST", "/assistant/api/conversations", "application/json", []byte(`{"title":"private"}`), true)
 	if res.Code != http.StatusCreated {
@@ -98,5 +104,64 @@ func TestAssistantAPIIsolationAndUploadLimits(t *testing.T) {
 	}
 	if res = request(users[0], "GET", attachmentPath, "", nil, false); res.Code != http.StatusOK || res.Body.String() != "private text" {
 		t.Fatalf("owner download: %d %s", res.Code, res.Body.String())
+	}
+}
+
+func TestCanonicalMessageSendLazilyCreatesOneConversation(t *testing.T) {
+	fakeLLM := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hello from the assistant.\"},\"finish_reason\":\"stop\"}]}\n\n")
+	}))
+	defer fakeLLM.Close()
+	srv, database := newTestServer(t)
+	if _, err := database.Exec(`INSERT INTO company
+		(id, name, business_id, vat_registered, vat_period, fy_start_month, created_at)
+		VALUES (1, 'Canonical Oy', '1234567-8', 0, 'monthly', 1, '2026-01-01')`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := database.Exec(`UPDATE agent_settings SET enabled = 1, provider_preset = 'custom',
+		base_url = ?, api_style = 'chat_completions', model = 'fake'`, fakeLLM.URL); err != nil {
+		t.Fatal(err)
+	}
+	srv.assistant.Settings.HTTP = fakeLLM.Client()
+	userID, err := auth.CreateUser(context.Background(), database, "canonical-chat@example.test", "Test User", "a sufficiently long password", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, session, err := auth.CreateSession(context.Background(), database, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/assistant/api/messages",
+		strings.NewReader(`{"message":"Review Q1 VAT"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-CSRF-Token", session.CSRFToken)
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: token})
+	res := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(res, req)
+	body := res.Body.String()
+	if res.Code != http.StatusOK {
+		t.Fatalf("canonical send: %d %s", res.Code, body)
+	}
+	var events []string
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "event: ") {
+			events = append(events, strings.TrimPrefix(line, "event: "))
+		}
+	}
+	want := []string{"conversation_created", "turn_start", "text_delta", "message_done", "title_updated", "done"}
+	if !reflect.DeepEqual(events, want) {
+		var errorMessage string
+		_ = database.QueryRow(`SELECT error_message FROM agent_messages WHERE role='assistant' ORDER BY id DESC LIMIT 1`).Scan(&errorMessage)
+		t.Fatalf("SSE events %v, want %v; error=%s body=%s", events, want, errorMessage, body)
+	}
+	var conversations int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM agent_conversations WHERE user_id = ?`, userID).Scan(&conversations); err != nil || conversations != 1 {
+		t.Fatalf("lazy conversation count %d: %v", conversations, err)
+	}
+	var messages int
+	if err := database.QueryRow(`SELECT COUNT(*) FROM agent_messages m JOIN agent_conversations c ON c.id=m.conversation_id WHERE c.user_id=?`, userID).Scan(&messages); err != nil || messages != 2 {
+		t.Fatalf("persisted message count %d: %v", messages, err)
 	}
 }

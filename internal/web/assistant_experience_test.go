@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -65,22 +66,47 @@ func TestAssistantWidgetAndFragmentContract(t *testing.T) {
 			t.Errorf("%s missing busy-state elements", path)
 		}
 	}
-	js, jsErr := embeddedFS.ReadFile("static/app.js")
-	if jsErr != nil {
-		t.Fatal(jsErr)
-	}
-	if !strings.Contains(string(js), `launcher.querySelector("[data-chat-busy]").hidden = !busy`) ||
-		strings.Count(string(js), "setBusy(true)") < 2 {
-		t.Fatal("send and confirmation must use a busy indicator scoped to the rendered launcher")
-	}
-
 	sales := request("/sales", false)
 	if !strings.Contains(sales.Body.String(), `id="fk-chat-widget"`) || !strings.Contains(sales.Body.String(), "data-chat-launcher") {
 		t.Fatal("enabled assistant widget was not rendered on a regular page")
 	}
+	for _, hook := range []string{
+		`data-chat-composer`, `data-chat-input`, `data-chat-send`, `data-chat-stop`,
+		`data-chat-minimize`, `data-chat-tab="library"`, `data-chat-library`,
+		`data-chat-refresh`, `data-chat-resize`,
+	} {
+		if !strings.Contains(sales.Body.String(), hook) {
+			t.Errorf("rendered widget missing %s", hook)
+		}
+	}
+	updatesIndex := strings.Index(sales.Body.String(), `data-chat-updates`)
+	composerIndex := strings.Index(sales.Body.String(), `data-chat-composer`)
+	if updatesIndex < 0 || composerIndex < 0 || updatesIndex > composerIndex {
+		t.Error("page update control must render before the composer")
+	}
+	if !strings.Contains(sales.Body.String(), `<script src="/static/chat-core.js" defer></script>`) {
+		t.Fatal("shared chat core was not loaded on a widget page")
+	}
 	assistant := request("/assistant", false)
 	if strings.Contains(assistant.Body.String(), `id="fk-chat-widget"`) || strings.Contains(assistant.Body.String(), "data-chat-launcher") {
 		t.Fatal("widget markup rendered on the full-page assistant")
+	}
+	if !strings.Contains(assistant.Body.String(), `<script src="/static/chat-core.js" defer></script>`) {
+		t.Fatal("shared chat core was not loaded on the assistant page")
+	}
+	for _, hook := range []string{
+		`data-assistant-page`, `data-chat-i18n=`, `data-assistant-sidebar-list`,
+		`data-chat-new`, `data-chat-messages`, `data-chat-composer`, `data-chat-stop`,
+		`data-chat-jump-latest`, `data-chat-tab="library"`, `data-chat-library`,
+		`data-chat-rename-form`, `data-chat-delete-form`,
+	} {
+		if !strings.Contains(assistant.Body.String(), hook) {
+			t.Errorf("full-page assistant missing shared chat contract %s", hook)
+		}
+	}
+	if strings.Contains(assistant.Body.String(), `data-assistant-composer`) ||
+		strings.Contains(assistant.Body.String(), `data-assistant-transcript`) {
+		t.Fatal("full-page assistant retained the legacy rendering contract")
 	}
 	printRequest := httptest.NewRequest(http.MethodGet, "/sales/1/print", nil).
 		WithContext(context.WithValue(context.Background(), ctxKeySession, session))
@@ -102,6 +128,135 @@ func TestAssistantWidgetAndFragmentContract(t *testing.T) {
 	if fragment.Header().Get("X-FK-Page-Resource") != "contacts" ||
 		!pageContextHeaderContains(fragment.Header().Get("X-FK-Page-Context"), `"resource":"contacts"`) {
 		t.Fatalf("fragment page context headers: %v", fragment.Header())
+	}
+}
+
+func TestAssistantWidgetAndPageUseIdenticalTranscriptProjection(t *testing.T) {
+	const answer = "## Result\n\n| Account | Amount |\n|:---|---:|\n| Sales | 125.50 |"
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%q},\"finish_reason\":\"stop\"}]}\n\n", answer)
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer provider.Close()
+	srv, database := newTestServer(t)
+	if _, err := database.Exec(`INSERT INTO company
+		(id, name, business_id, vat_registered, vat_period, fy_start_month, created_at)
+		VALUES (1, 'Parity Oy', '1234567-8', 0, 'monthly', 1, '2026-01-01')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`UPDATE agent_settings SET enabled = 1, provider_preset = 'custom',
+		base_url = ?, api_style = 'chat_completions', model = 'fake'`, provider.URL); err != nil {
+		t.Fatal(err)
+	}
+	srv.assistant.Settings.HTTP = provider.Client()
+	userID, err := auth.CreateUser(context.Background(), database, "parity@example.test", "Parity User", "a sufficiently long password", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, session, err := auth.CreateSession(context.Background(), database, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: token})
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", session.CSRFToken)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	send := func(route string) string {
+		t.Helper()
+		payload, marshalErr := json.Marshal(map[string]any{
+			"conversation_id": "", "message": "Summarize sales", "attachment_ids": []string{},
+			"page_context": map[string]string{"route": route, "title": "Assistant", "resource": "assistant"},
+		})
+		if marshalErr != nil {
+			t.Fatal(marshalErr)
+		}
+		rec := request(http.MethodPost, "/assistant/api/messages", string(payload))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("send from %s: %d %s", route, rec.Code, rec.Body.String())
+		}
+		var conversationID string
+		var eventName string
+		var liveTurn *agent.TranscriptTurn
+		var userCreatedAt string
+		for _, line := range strings.Split(rec.Body.String(), "\n") {
+			if strings.HasPrefix(line, "event: ") {
+				eventName = strings.TrimPrefix(line, "event: ")
+			} else if eventName == "conversation_created" && strings.HasPrefix(line, "data: ") {
+				var event struct {
+					ConversationID string `json:"conversation_id"`
+				}
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &event); err != nil {
+					t.Fatal(err)
+				}
+				conversationID = event.ConversationID
+			} else if eventName == "turn_start" && strings.HasPrefix(line, "data: ") {
+				var event agent.Event
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &event); err != nil {
+					t.Fatal(err)
+				}
+				userCreatedAt = event.CreatedAt
+			} else if eventName == "message_done" && strings.HasPrefix(line, "data: ") {
+				var event agent.Event
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &event); err != nil {
+					t.Fatal(err)
+				}
+				liveTurn = event.Turn
+			}
+		}
+		if conversationID == "" || !strings.Contains(rec.Body.String(), "event: done") {
+			t.Fatalf("send from %s did not create and complete a conversation: %s", route, rec.Body.String())
+		}
+		history := request(http.MethodGet, "/assistant/api/conversations/"+conversationID, "")
+		var result struct {
+			Turns []agent.TranscriptTurn `json:"turns"`
+		}
+		if err := json.Unmarshal(history.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if history.Code != http.StatusOK || len(result.Turns) != 2 || liveTurn == nil ||
+			!reflect.DeepEqual(*liveTurn, result.Turns[1]) || userCreatedAt != result.Turns[0].CreatedAt {
+			t.Fatalf("live and history projections differ: live=%+v history=%+v", liveTurn, result.Turns)
+		}
+		return conversationID
+	}
+
+	widgetConversation := send("/sales")
+	pageConversation := send("/assistant")
+	loadTurns := func(id string) []agent.TranscriptTurn {
+		t.Helper()
+		rec := request(http.MethodGet, "/assistant/api/conversations/"+id, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("load turns %s: %d %s", id, rec.Code, rec.Body.String())
+		}
+		var result struct {
+			Turns []agent.TranscriptTurn `json:"turns"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		for i := range result.Turns {
+			result.Turns[i].ID = ""
+			result.Turns[i].MessageID = 0
+			result.Turns[i].CreatedAt = ""
+		}
+		return result.Turns
+	}
+	widgetTurns := loadTurns(widgetConversation)
+	pageTurns := loadTurns(pageConversation)
+	if !reflect.DeepEqual(widgetTurns, pageTurns) || len(widgetTurns) != 2 || widgetTurns[1].Content != answer {
+		t.Fatalf("widget/page rendering projections differ:\nwidget: %+v\npage: %+v", widgetTurns, pageTurns)
+	}
+	page := request(http.MethodGet, "/assistant/"+pageConversation, "")
+	hydratedTurns := pageTranscript(t, page.Body.String())
+	if page.Code != http.StatusOK || len(hydratedTurns) != 2 || !strings.Contains(hydratedTurns[1].ContentHTML, `class="md-table-wrap"`) {
+		t.Fatalf("full-page SSR did not render the shared transcript projection: %d %s", page.Code, page.Body.String())
 	}
 }
 
@@ -197,7 +352,7 @@ func TestAssistantMutationRefreshAndPageContextToolSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conversation, err := srv.agentStore.CreateConversation(context.Background(), userID, "")
+	conversation, err := srv.agentStore.CreateConversation(context.Background(), userID, "Smoke test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,10 +532,6 @@ func TestAssistantMediaErrorReachesClient(t *testing.T) {
 	srv.Handler().ServeHTTP(rec, req)
 	if !strings.Contains(rec.Body.String(), `"code":"unsupported_media"`) || !strings.Contains(rec.Body.String(), "multimodal model") {
 		t.Fatalf("media error not surfaced: %s", rec.Body.String())
-	}
-	js, err := embeddedFS.ReadFile("static/app.js")
-	if err != nil || !strings.Contains(string(js), `showError(payload.message)`) || !strings.Contains(string(js), `showStreamError(payload.message)`) {
-		t.Fatal("both chat interfaces must display the provider error")
 	}
 }
 

@@ -19,25 +19,64 @@ import (
 
 // Event is a transport-independent representation of an agent SSE event.
 type Event struct {
-	Type           string         `json:"-"`
-	ConversationID string         `json:"conversation_id,omitempty"`
-	MessageID      int64          `json:"message_id,omitempty"`
-	Delta          string         `json:"delta,omitempty"`
-	CallID         string         `json:"call_id,omitempty"`
-	Name           string         `json:"name,omitempty"`
-	ArgsSummary    string         `json:"args_summary,omitempty"`
-	IsError        bool           `json:"is_error"`
-	Summary        string         `json:"summary,omitempty"`
-	Link           string         `json:"link,omitempty"`
-	Token          string         `json:"token,omitempty"`
-	ToolName       string         `json:"tool_name,omitempty"`
-	Details        map[string]any `json:"details,omitempty"`
-	ExpiresAt      string         `json:"expires_at,omitempty"`
-	Resources      []string       `json:"resources,omitempty"`
-	EntityURL      string         `json:"entity_url,omitempty"`
-	Code           string         `json:"code,omitempty"`
-	Message        string         `json:"message,omitempty"`
-	StoppedReason  string         `json:"stopped_reason,omitempty"`
+	Type           string          `json:"-"`
+	ConversationID string          `json:"conversation_id,omitempty"`
+	Title          string          `json:"title,omitempty"`
+	TurnID         string          `json:"turn_id,omitempty"`
+	UserMessageID  int64           `json:"user_message_id,omitempty"`
+	MessageID      int64           `json:"message_id,omitempty"`
+	CreatedAt      string          `json:"created_at,omitempty"`
+	UpdatedAt      string          `json:"updated_at,omitempty"`
+	Delta          string          `json:"delta,omitempty"`
+	CallID         string          `json:"call_id,omitempty"`
+	Name           string          `json:"name,omitempty"`
+	ArgsSummary    string          `json:"args_summary,omitempty"`
+	Args           json.RawMessage `json:"args,omitempty"`
+	Result         json.RawMessage `json:"result,omitempty"`
+	Status         string          `json:"status,omitempty"`
+	IsError        bool            `json:"is_error,omitempty"`
+	Summary        string          `json:"summary,omitempty"`
+	Link           string          `json:"link,omitempty"`
+	Token          string          `json:"token,omitempty"`
+	ToolName       string          `json:"tool_name,omitempty"`
+	Details        map[string]any  `json:"details,omitempty"`
+	ExpiresAt      string          `json:"expires_at,omitempty"`
+	Resources      []string        `json:"resources,omitempty"`
+	EntityURL      string          `json:"entity_url,omitempty"`
+	Code           string          `json:"code,omitempty"`
+	Message        string          `json:"message,omitempty"`
+	Content        string          `json:"content,omitempty"`
+	ContentHTML    string          `json:"content_html,omitempty"`
+	PartialHTML    string          `json:"partial_content_html,omitempty"`
+	NoticeCode     string          `json:"notice_code,omitempty"`
+	Retryable      bool            `json:"retryable,omitempty"`
+	StoppedReason  string          `json:"stopped_reason,omitempty"`
+	Turn           *TranscriptTurn `json:"turn,omitempty"`
+}
+
+func (event Event) MarshalJSON() ([]byte, error) {
+	type eventJSON Event
+	raw, err := json.Marshal(eventJSON(event))
+	if err != nil {
+		return nil, err
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, err
+	}
+	switch event.Type {
+	case "tool_result":
+		payload["is_error"], _ = json.Marshal(event.IsError)
+	case "message_done":
+		payload["content"], _ = json.Marshal(event.Content)
+		payload["content_html"], _ = json.Marshal(event.ContentHTML)
+	case "turn_error", "turn_aborted":
+		payload["partial_content_html"], _ = json.Marshal(event.PartialHTML)
+		if event.Type == "turn_error" {
+			payload["retryable"], _ = json.Marshal(event.Retryable)
+		}
+	}
+	return json.Marshal(payload)
 }
 
 // Agent runs conversations using the shared registry. Scope must be "read" or
@@ -98,9 +137,9 @@ func (a *Agent) TurnWithAttachments(ctx context.Context, userID int64, conversat
 	if emit == nil || strings.TrimSpace(userMessage) == "" {
 		return ErrInvalidInput
 	}
-	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
+	turnCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
-	cc, err := a.context(ctx, userID, conversationID)
+	cc, err := a.context(turnCtx, userID, conversationID)
 	if err != nil {
 		return err
 	}
@@ -111,10 +150,27 @@ func (a *Agent) TurnWithAttachments(ctx context.Context, userID int64, conversat
 	if len(ids) > 0 && a.Attachments == nil {
 		return errors.New("attachment store is unavailable")
 	}
-	if _, err = a.Store.AddUserMessageWithAttachments(ctx, userID, Message{Conversation: conversationID, Role: "user", Content: userMessage, PageContext: page}, ids); err != nil {
+	user, err := a.Store.AddUserMessageWithAttachments(turnCtx, userID, Message{Conversation: conversationID, Role: "user", Content: userMessage, PageContext: page}, ids)
+	if err != nil {
 		return err
 	}
-	return a.run(ctx, cc, conversationID, pageContext, false, emit)
+	return a.run(turnCtx, cc, conversationID, pageContext, false, user.ID, emit)
+}
+
+// RunPersistedTurn runs the agent for a user message already committed by the
+// caller, as used by the atomic lazy-conversation creation endpoint.
+func (a *Agent) RunPersistedTurn(ctx context.Context, userID int64, conversationID string, userMessageID int64,
+	pageContext *PageContext, emit func(Event)) error {
+	if emit == nil || userID <= 0 || conversationID == "" || userMessageID <= 0 {
+		return ErrInvalidInput
+	}
+	turnCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+	defer cancel()
+	cc, err := a.context(turnCtx, userID, conversationID)
+	if err != nil {
+		return err
+	}
+	return a.run(turnCtx, cc, conversationID, pageContext, false, userMessageID, emit)
 }
 
 // ConfirmForUser additionally binds confirmation to the authenticated user and conversation.
@@ -122,7 +178,9 @@ func (a *Agent) ConfirmForUser(ctx context.Context, userID int64, conversationID
 	if userID <= 0 || conversationID == "" {
 		return ErrInvalidInput
 	}
-	return a.confirm(ctx, userID, conversationID, token, emit)
+	turnCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
+	defer cancel()
+	return a.confirm(turnCtx, userID, conversationID, token, emit)
 }
 
 func (a *Agent) confirm(ctx context.Context, userID int64, conversationID, token string, emit func(Event)) error {
@@ -195,51 +253,197 @@ func (a *Agent) confirm(ctx context.Context, userID int64, conversationID, token
 		return err
 	}
 	_, err = a.Store.AddMessage(persistCtx, cc.User.ID, Message{Conversation: pending.ConversationID, Role: "user",
-		Content: fmt.Sprintf("[User confirmed and executed %s: %s]", pending.ToolName, raw)})
+		Content: fmt.Sprintf("[User confirmed and executed %s: %s]", pending.ToolName, raw), IsInternal: true})
 	if err != nil {
 		return err
 	}
 	emitResult(emit, pending.ToolCallID, pending.ToolName, result)
 	if err := ctx.Err(); err != nil {
+		messages, loadErr := a.Store.ListMessages(persistCtx, pending.UserID, pending.ConversationID)
+		if loadErr == nil {
+			for i := len(messages) - 1; i >= 0; i-- {
+				message := messages[i]
+				if message.Role != "assistant" || !hasToolCall(message, pending.ToolCallID) {
+					continue
+				}
+				message.TurnStatus = "aborted"
+				if len(message.TurnParts) == 0 {
+					_, updateErr := a.Store.DB.ExecContext(persistCtx, `UPDATE agent_messages SET turn_status = 'aborted'
+						WHERE id = ? AND conversation_id = ? AND role = 'assistant'`, message.ID, pending.ConversationID)
+					if updateErr != nil {
+						err = errors.Join(err, updateErr)
+					}
+				} else {
+					updated, updateErr := a.Store.UpdateAssistantTurn(persistCtx, pending.UserID, message)
+					if updateErr == nil {
+						message = updated
+					} else {
+						err = errors.Join(err, updateErr)
+					}
+				}
+				emit(Event{Type: "turn_aborted", MessageID: message.ID, Content: message.Content})
+				emit(Event{Type: "done", StoppedReason: "aborted"})
+				break
+			}
+		} else {
+			err = errors.Join(err, loadErr)
+		}
 		return err
 	}
-	return a.run(ctx, cc, pending.ConversationID, nil, true, emit)
+	return a.run(ctx, cc, pending.ConversationID, nil, true, 0, emit)
+}
+
+func hasToolCall(message Message, callID string) bool {
+	for _, call := range message.ToolCalls {
+		if call.ID == callID {
+			return true
+		}
+	}
+	for _, part := range message.TurnParts {
+		if part.Type == "tool_call" && part.CallID == callID {
+			return true
+		}
+	}
+	return false
 }
 
 type streamedCall struct {
 	id, name string
 	args     strings.Builder
+	part     int
 	ended    bool
 }
 
-func (a *Agent) run(ctx context.Context, cc tools.CallContext, conversation string, page *PageContext, followup bool, emit func(Event)) (runErr error) {
+func (a *Agent) run(ctx context.Context, cc tools.CallContext, conversation string, page *PageContext, followup bool, userMessageID int64, emit func(Event)) (runErr error) {
+	assistant := Message{Conversation: conversation, Role: "assistant", TurnStatus: "streaming"}
+	hasAssistant := false
+	iterationBase := 0
+	if followup {
+		if messages, loadErr := a.Store.ListMessages(ctx, cc.User.ID, conversation); loadErr == nil {
+			for i := len(messages) - 1; i >= 0; i-- {
+				if messages[i].Role != "assistant" {
+					continue
+				}
+				assistant, hasAssistant = messages[i], true
+				for _, part := range assistant.TurnParts {
+					if part.Iteration >= iterationBase {
+						iterationBase = part.Iteration + 1
+					}
+				}
+				break
+			}
+		} else {
+			return loadErr
+		}
+	}
+	ensureAssistant := func() error {
+		if hasAssistant {
+			return nil
+		}
+		var err error
+		assistant, err = a.Store.AddMessage(ctx, cc.User.ID, assistant)
+		if err != nil {
+			return err
+		}
+		hasAssistant = true
+		return nil
+	}
+	saveAssistant := func(status string) error {
+		if err := ensureAssistant(); err != nil {
+			return err
+		}
+		assistant.TurnStatus = status
+		updated, err := a.Store.UpdateAssistantTurn(ctx, cc.User.ID, assistant)
+		if err == nil {
+			assistant = updated
+		}
+		return err
+	}
 	pageJSON, err := json.Marshal(page)
 	if err != nil {
 		return fmt.Errorf("encode page context for tools: %w", err)
 	}
 	cc.PageContext = pageJSON
 	defer func() {
-		if runErr != nil {
-			code := "provider_error"
-			var provider *llm.ProviderError
-			switch {
-			case errors.Is(runErr, context.Canceled):
-				emit(Event{Type: "done", StoppedReason: "cancelled"})
-				return
-			case errors.Is(runErr, context.DeadlineExceeded):
-				code = "timeout"
-			case errors.As(runErr, &provider):
-				code = provider.Code
-			}
-			emit(Event{Type: "error", Code: code, Message: runErr.Error()})
+		if runErr == nil {
+			return
 		}
+		status := "error"
+		code := "provider_error"
+		var provider *llm.ProviderError
+		switch {
+		case errors.Is(runErr, context.Canceled):
+			status = "aborted"
+			code = "aborted"
+		case errors.Is(runErr, context.DeadlineExceeded):
+			code = "timeout"
+		case errors.As(runErr, &provider):
+			code = provider.Code
+		case errors.Is(runErr, ErrAssistantDisabled):
+			code = "disabled"
+		}
+		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if !hasAssistant {
+			assistant, err = a.Store.AddMessage(persistCtx, cc.User.ID, assistant)
+			if err == nil {
+				hasAssistant = true
+			}
+		}
+		if hasAssistant {
+			assistant.Content = contentFromTurnParts(assistant.TurnParts)
+			for i := range assistant.TurnParts {
+				part := &assistant.TurnParts[i]
+				if part.Type == "tool_call" && (part.Status == "running" || part.Status == "pending") {
+					part.Status = "cancelled"
+					part.Result = json.RawMessage(`{"status":"cancelled"}`)
+				}
+			}
+			assistant.TurnStatus = status
+			if status == "error" {
+				assistant.ErrorCode = code
+				assistant.ErrorMessage = safeTurnError(runErr)
+			}
+			if _, updateErr := a.Store.UpdateAssistantTurn(persistCtx, cc.User.ID, assistant); updateErr != nil {
+				runErr = errors.Join(runErr, updateErr)
+			}
+		}
+		if status == "aborted" {
+			emit(Event{Type: "turn_aborted", MessageID: assistant.ID, Content: assistant.Content, CreatedAt: assistant.CreatedAt,
+				Turn: projectAssistantTurn(assistant)})
+			emit(Event{Type: "done", StoppedReason: "aborted"})
+			return
+		}
+		emit(Event{Type: "turn_error", MessageID: assistant.ID, Code: code, Message: safeTurnError(runErr),
+			Content: assistant.Content, CreatedAt: assistant.CreatedAt,
+			Retryable: code != "disabled", Turn: projectAssistantTurn(assistant)})
+		emit(Event{Type: "done", StoppedReason: "error"})
 	}()
+	if userMessageID > 0 {
+		messages, loadErr := a.Store.ListMessages(ctx, cc.User.ID, conversation)
+		if loadErr != nil {
+			return loadErr
+		}
+		var userCreatedAt string
+		for i := len(messages) - 1; i >= 0; i-- {
+			if messages[i].ID == userMessageID {
+				userCreatedAt = messages[i].CreatedAt
+				break
+			}
+		}
+		turnID, idErr := randomID()
+		if idErr != nil {
+			return fmt.Errorf("generate turn ID: %w", idErr)
+		}
+		emit(Event{Type: "turn_start", ConversationID: conversation, TurnID: turnID, UserMessageID: userMessageID,
+			CreatedAt: userCreatedAt})
+	}
 	settings, err := a.Settings.Load(ctx)
 	if err != nil {
 		return err
 	}
 	if !settings.Enabled {
-		return errors.New("assistant is disabled")
+		return ErrAssistantDisabled
 	}
 	var maxIterations int
 	if err = a.Store.DB.QueryRowContext(ctx, `SELECT max_tool_iterations FROM agent_settings WHERE id = 1`).Scan(&maxIterations); err != nil {
@@ -253,36 +457,56 @@ func (a *Agent) run(ctx context.Context, cc tools.CallContext, conversation stri
 		return err
 	}
 	webObserved := false
-	for iteration := 0; ; iteration++ {
+	synthesisPending := false
+	for iteration := iterationBase; ; iteration++ {
 		messages, summary, err := a.history(ctx, cc.User.ID, conversation, settings.APIStyle)
 		if err != nil {
 			return err
 		}
 		var available []tools.Tool
-		if !followup {
+		if !followup && !synthesisPending {
 			available = a.Registry.List(cc)
 		}
 		if err = a.loadAttachments(ctx, cc.User.ID, messages); err != nil {
 			return err
 		}
-		req, err := buildRequest(settings.APIStyle, system, summary, messages, available)
+		requestSystem := system
+		if synthesisPending {
+			requestSystem += "\nYou have reached the maximum number of tool calls for this turn. Summarize what you found and what remains for the user."
+		}
+		req, err := buildRequest(settings.APIStyle, requestSystem, summary, messages, available)
 		if err != nil {
 			return err
 		}
-		assistant, err := a.Store.AddMessage(ctx, cc.User.ID, Message{Conversation: conversation, Role: "assistant"})
-		if err != nil {
-			return err
+		if synthesisPending {
+			req.MaxTokens = 1024
 		}
-		emit(Event{Type: "message_start", ConversationID: conversation, MessageID: assistant.ID})
-		var text strings.Builder
 		calls := map[int]*streamedCall{}
 		streamErr := a.Settings.StreamChat(ctx, req, a.Referer, a.HTTP, func(e llm.Event) error {
 			switch e.Type {
 			case "text_delta":
-				text.WriteString(e.Text)
+				if strings.TrimSpace(e.Text) != "" {
+					if ensureErr := ensureAssistant(); ensureErr != nil {
+						return ensureErr
+					}
+					if n := len(assistant.TurnParts); n > 0 && assistant.TurnParts[n-1].Type == "text" &&
+						assistant.TurnParts[n-1].Iteration == iteration {
+						assistant.TurnParts[n-1].Text += e.Text
+					} else {
+						assistant.TurnParts = append(assistant.TurnParts, TurnPart{Type: "text", Iteration: iteration, Text: e.Text})
+					}
+				}
 				emit(Event{Type: "text_delta", Delta: e.Text})
 			case "tool_call_start":
-				calls[e.Index] = &streamedCall{id: e.CallID, name: e.Name}
+				if ensureErr := ensureAssistant(); ensureErr != nil {
+					return ensureErr
+				}
+				if _, exists := calls[e.Index]; exists {
+					return errors.New("duplicate tool call index")
+				}
+				calls[e.Index] = &streamedCall{id: e.CallID, name: e.Name, part: len(assistant.TurnParts)}
+				assistant.TurnParts = append(assistant.TurnParts, TurnPart{Type: "tool_call", Iteration: iteration,
+					CallID: e.CallID, Name: e.Name, Args: json.RawMessage(`{}`), Status: "pending"})
 			case "tool_call_args":
 				if calls[e.Index] == nil {
 					return errors.New("tool arguments without call")
@@ -296,7 +520,6 @@ func (a *Agent) run(ctx context.Context, cc tools.CallContext, conversation stri
 			}
 			return ctx.Err()
 		})
-		assistant.Content = text.String()
 		if streamErr == nil {
 			indices := make([]int, 0, len(calls))
 			for index := range calls {
@@ -312,78 +535,106 @@ func (a *Agent) run(ctx context.Context, cc tools.CallContext, conversation stri
 				}
 				ids[call.id] = true
 				args := []byte(call.args.String())
-				if !json.Valid(args) {
+				if len(args) == 0 {
+					args = []byte("{}")
+				} else if !json.Valid(args) {
 					args, _ = json.Marshal(call.args.String())
 				}
-				assistant.ToolCalls = append(assistant.ToolCalls, ToolCallRecord{ID: call.id, Name: call.name, Args: args, Status: "pending"})
+				assistant.TurnParts[call.part].Args = args
+				assistant.TurnParts[call.part].ArgsSummary = SummarizeToolArgs(call.name, args)
 			}
 		}
 		if streamErr != nil {
-			assistant.ToolCalls = nil
-		}
-		// Preserve already streamed text even when the provider or caller stops.
-		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		err = a.updateAssistant(persistCtx, assistant)
-		persistCancel()
-		if err != nil {
-			return err
-		}
-		if streamErr != nil {
+			if synthesisPending && ctx.Err() == nil {
+				fallback := maxIterationFallback(cc.Lang)
+				if ensureErr := ensureAssistant(); ensureErr != nil {
+					return ensureErr
+				}
+				assistant.TurnParts = withoutCallsForIteration(assistant.TurnParts, iteration)
+				assistant.TurnParts = append(assistant.TurnParts, TurnPart{Type: "text", Iteration: iteration, Text: fallback})
+				if saveErr := saveAssistant("max_iterations"); saveErr != nil {
+					return saveErr
+				}
+				emit(Event{Type: "text_delta", Delta: fallback})
+				return a.finishTurn(ctx, cc, conversation, assistant, "max_iterations", "max_iterations", emit)
+			}
 			return streamErr
 		}
-		if len(assistant.ToolCalls) == 0 {
-			emit(Event{Type: "done", StoppedReason: "stop"})
-			return nil
-		}
-		completed := false
-		defer func(message Message) {
-			if runErr != nil && !completed {
-				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				defer cancel()
-				if cleanupErr := a.closeUnfinishedCalls(cleanupCtx, cc.User.ID, message); cleanupErr != nil {
-					runErr = errors.Join(runErr, cleanupErr)
-				}
+		if synthesisPending {
+			if len(calls) > 0 {
+				assistant.TurnParts = withoutCallsForIteration(assistant.TurnParts, iteration)
 			}
-		}(assistant)
-		stop := ""
-		var confirmation *Event
+			assistant.Content = contentFromTurnParts(assistant.TurnParts)
+			if strings.TrimSpace(assistant.Content) == "" {
+				fallback := maxIterationFallback(cc.Lang)
+				assistant.TurnParts = append(assistant.TurnParts, TurnPart{Type: "text", Iteration: iteration, Text: fallback})
+				emit(Event{Type: "text_delta", Delta: fallback})
+			}
+			if saveErr := saveAssistant("max_iterations"); saveErr != nil {
+				return saveErr
+			}
+			return a.finishTurn(ctx, cc, conversation, assistant, "max_iterations", "max_iterations", emit)
+		}
+		assistant.Content = contentFromTurnParts(assistant.TurnParts)
+		if len(calls) == 0 {
+			if strings.TrimSpace(assistant.Content) == "" {
+				return errors.New("LLM returned an empty response")
+			}
+			if saveErr := saveAssistant("completed"); saveErr != nil {
+				return saveErr
+			}
+			return a.finishTurn(ctx, cc, conversation, assistant, "stop", "", emit)
+		}
 		if iteration >= maxIterations {
-			stop = "max_iterations"
-		}
-		for i := range assistant.ToolCalls {
-			call := &assistant.ToolCalls[i]
-			if stop != "" {
-				if err = a.persistSkipped(ctx, cc.User.ID, conversation, *call); err != nil {
-					return err
-				}
-				call.Status = "cancelled"
-				continue
+			for _, index := range sortedCallIndices(calls) {
+				call := calls[index]
+				part := &assistant.TurnParts[call.part]
+				part.Status = "cancelled"
+				part.Result = json.RawMessage(`{"status":"cancelled"}`)
+				part.Summary = "Not run: maximum tool-call limit reached"
+				emit(Event{Type: "tool_start", CallID: part.CallID, Name: part.Name,
+					ArgsSummary: part.ArgsSummary, Args: part.Args})
+				emit(Event{Type: "tool_result", CallID: part.CallID, Name: part.Name, Status: "cancelled",
+					Summary: part.Summary, Result: part.Result})
 			}
-			emit(Event{Type: "tool_start", CallID: call.ID, Name: call.Name, ArgsSummary: string(call.Args)})
+			assistant.TurnParts = append(assistant.TurnParts, TurnPart{Type: "notice", Iteration: iteration, NoticeCode: "max_iterations"})
+			if saveErr := saveAssistant("streaming"); saveErr != nil {
+				return saveErr
+			}
+			synthesisPending = true
+			continue
+		}
+
+		var confirmation *Event
+		for _, index := range sortedCallIndices(calls) {
+			streamed := calls[index]
+			part := &assistant.TurnParts[streamed.part]
+			part.Status = "running"
+			emit(Event{Type: "tool_start", CallID: part.CallID, Name: part.Name,
+				ArgsSummary: SummarizeToolArgs(part.Name, part.Args), Args: part.Args})
 			cc.RequireWriteConfirmation = webObserved
-			result := a.Registry.Execute(ctx, cc, call.Name, call.Args)
-			if call.Name == "web_search" || call.Name == "web_scrape" {
+			result := a.Registry.Execute(ctx, cc, part.Name, part.Args)
+			if part.Name == "web_search" || part.Name == "web_scrape" {
 				webObserved = true
 			}
 			raw, encodeErr := json.Marshal(result)
 			if encodeErr != nil {
 				return fmt.Errorf("encode tool result: %w", encodeErr)
 			}
-			call.Result, call.Status = raw, "succeeded"
+			part.Result, part.Status = raw, "succeeded"
 			if result.IsError {
-				call.Status = "failed"
+				part.Status = "failed"
 			}
-			content := string(raw)
 			var token string
 			var expires string
 			if result.ConfirmRequired != nil {
-				call.Status = "awaiting_confirmation"
+				part.Status = "awaiting_confirmation"
 				details, marshalErr := json.Marshal(result.ConfirmRequired.Details)
 				if marshalErr != nil {
 					return marshalErr
 				}
 				token, err = a.Store.CreateConfirmation(ctx, PendingConfirmation{UserID: cc.User.ID, ConversationID: conversation,
-					ToolCallID: call.ID, ToolName: call.Name, Args: call.Args, Summary: result.ConfirmRequired.Summary, Details: details}, 15*time.Minute)
+					ToolCallID: part.CallID, ToolName: part.Name, Args: part.Args, Summary: result.ConfirmRequired.Summary, Details: details}, 15*time.Minute)
 				if err != nil {
 					return err
 				}
@@ -391,100 +642,148 @@ func (a *Agent) run(ctx context.Context, cc tools.CallContext, conversation stri
 				if err != nil {
 					return err
 				}
-				receipt, marshalErr := json.Marshal(map[string]string{"status": "awaiting_user_confirmation", "summary": result.ConfirmRequired.Summary})
-				if marshalErr != nil {
-					return marshalErr
-				}
-				content, stop = string(receipt), "confirm_pending"
 			}
-			persistCtx := ctx
-			persistCancel := func() {}
-			if ctx.Err() != nil {
-				persistCtx, persistCancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			part.ArgsSummary, part.Summary, part.Link, part.IsError = SummarizeToolArgs(part.Name, part.Args), result.Summary, result.Link, result.IsError
+			status := part.Status
+			assistantStatus := "streaming"
+			if token != "" {
+				assistantStatus = "awaiting_confirmation"
 			}
-			_, err = a.Store.AddMessage(persistCtx, cc.User.ID, Message{Conversation: conversation, Role: "tool", Content: content,
-				ToolCallID: call.ID, ToolName: call.Name, ToolArgs: call.Args, ToolResult: raw,
-				ToolStatus: call.Status, ToolIsError: result.IsError, ToolSummary: result.Summary, ToolLink: result.Link})
-			persistCancel()
-			if err != nil {
+			if err = saveAssistant(assistantStatus); err != nil {
 				return err
 			}
 			if err = ctx.Err(); err != nil {
 				return err
 			}
 			if token != "" {
-				confirmation = &Event{Type: "confirm_required", Token: token, ToolName: call.Name, Summary: result.ConfirmRequired.Summary,
+				confirmation = &Event{Type: "confirm_required", Token: token, CallID: part.CallID, ToolName: part.Name, Summary: result.ConfirmRequired.Summary,
 					Details: result.ConfirmRequired.Details, ExpiresAt: expires}
 			} else {
-				emitResult(emit, call.ID, call.Name, result)
+				emit(Event{Type: "tool_result", CallID: part.CallID, Name: part.Name, Status: status,
+					IsError: result.IsError, Summary: result.Summary, Link: result.Link, Result: raw})
+				if !result.IsError && len(result.DirtyKeys) > 0 {
+					emit(Event{Type: "page_dirty", Resources: result.DirtyKeys, EntityURL: result.Link})
+				}
 			}
 		}
-		if err = a.updateAssistant(ctx, assistant); err != nil {
-			return err
-		}
-		completed = true
 		if confirmation != nil {
 			emit(*confirmation)
-		}
-		if stop != "" {
-			emit(Event{Type: "done", StoppedReason: stop})
-			return nil
+			return a.finishTurn(ctx, cc, conversation, assistant, "confirm_pending", "", emit)
 		}
 	}
 }
 
-// closeUnfinishedCalls keeps later requests valid even when a turn is interrupted.
-func (a *Agent) closeUnfinishedCalls(ctx context.Context, userID int64, message Message) error {
-	for i := range message.ToolCalls {
-		call := &message.ToolCalls[i]
-		var status, result string
-		err := a.Store.DB.QueryRowContext(ctx, `SELECT tool_status, tool_result_json FROM agent_messages
-			WHERE conversation_id = ? AND role = 'tool' AND tool_call_id = ? AND id > ? ORDER BY id LIMIT 1`,
-			message.Conversation, call.ID, message.ID).Scan(&status, &result)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			if err = a.persistSkipped(ctx, userID, message.Conversation, *call); err != nil {
-				return err
-			}
-			call.Status = "cancelled"
-		case err != nil:
-			return err
-		default:
-			call.Status = status
-			call.Result = json.RawMessage(result)
-		}
+func sortedCallIndices(calls map[int]*streamedCall) []int {
+	indices := make([]int, 0, len(calls))
+	for index := range calls {
+		indices = append(indices, index)
 	}
-	return a.updateAssistant(ctx, message)
+	sort.Ints(indices)
+	return indices
 }
 
-func (a *Agent) updateAssistant(ctx context.Context, m Message) error {
-	calls, err := json.Marshal(m.ToolCalls)
+func withoutCallsForIteration(parts []TurnPart, iteration int) []TurnPart {
+	filtered := parts[:0]
+	for _, part := range parts {
+		if part.Type == "tool_call" && part.Iteration == iteration {
+			continue
+		}
+		filtered = append(filtered, part)
+	}
+	return filtered
+}
+
+func contentFromTurnParts(parts []TurnPart) string {
+	var content []string
+	for _, part := range parts {
+		if part.Type == "text" && strings.TrimSpace(part.Text) != "" {
+			content = append(content, part.Text)
+		}
+	}
+	return strings.Join(content, "\n\n")
+}
+
+func maxIterationFallback(lang string) string {
+	if lang == "fi" {
+		return "Saavutin työkalukutsujen rajan. Tässä yhteenveto tähän mennessä; voit pyytää minua jatkamaan."
+	}
+	return "I reached the tool-call limit. Here is what I found so far; you can ask me to continue."
+}
+
+func safeTurnError(err error) string {
+	var provider *llm.ProviderError
+	if errors.As(err, &provider) {
+		return provider.Message
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "The assistant turn timed out. Please try again."
+	}
+	if errors.Is(err, ErrAssistantDisabled) {
+		return "The assistant is disabled."
+	}
+	return "The assistant could not complete this turn. Please try again."
+}
+
+func (a *Agent) finishTurn(ctx context.Context, cc tools.CallContext, conversation string, assistant Message,
+	reason, notice string, emit func(Event)) error {
+	status := "completed"
+	switch reason {
+	case "confirm_pending":
+		status = "awaiting_confirmation"
+	case "max_iterations":
+		status = "max_iterations"
+	}
+	assistant.TurnStatus = status
+	assistant, err := a.Store.UpdateAssistantTurn(ctx, cc.User.ID, assistant)
 	if err != nil {
 		return err
 	}
-	if m.ToolCalls == nil {
-		calls = []byte("[]")
+	emit(Event{Type: "message_done", ConversationID: conversation, MessageID: assistant.ID,
+		StoppedReason: reason, Content: assistant.Content, NoticeCode: notice, CreatedAt: assistant.CreatedAt,
+		Turn: projectAssistantTurn(assistant)})
+	if reason == "stop" {
+		userMessage, err := a.firstUserMessage(ctx, conversation)
+		if err == nil && strings.TrimSpace(assistant.Content) != "" {
+			titleCh := make(chan struct {
+				title   string
+				applied bool
+			}, 1)
+			go func() {
+				title, applied := a.autoTitle(ctx, cc.User.ID, conversation, userMessage, assistant.Content)
+				titleCh <- struct {
+					title   string
+					applied bool
+				}{title, applied}
+			}()
+			select {
+			case result := <-titleCh:
+				if result.applied {
+					emit(Event{Type: "title_updated", ConversationID: conversation, Title: result.title})
+				}
+			case <-time.After(4 * time.Second):
+			}
+		}
 	}
-	_, err = a.Store.DB.ExecContext(ctx, `UPDATE agent_messages SET content = ?, tool_calls_json = ? WHERE id = ? AND conversation_id = ?`,
-		m.Content, string(calls), m.ID, m.Conversation)
-	if err != nil {
-		return fmt.Errorf("update assistant message: %w", err)
-	}
-	_, err = a.Store.DB.ExecContext(ctx, `UPDATE agent_conversations SET last_message_preview = ? WHERE id = ?
-		AND NOT EXISTS (SELECT 1 FROM agent_messages WHERE conversation_id = ? AND id > ?)`,
-		truncateRunes(strings.TrimSpace(m.Content), previewRunes), m.Conversation, m.Conversation, m.ID)
-	return err
+	emit(Event{Type: "done", StoppedReason: reason})
+	return nil
 }
 
-func (a *Agent) persistSkipped(ctx context.Context, userID int64, conversation string, call ToolCallRecord) error {
-	raw := json.RawMessage(`{"status":"cancelled"}`)
-	_, err := a.Store.AddMessage(ctx, userID, Message{Conversation: conversation, Role: "tool", Content: string(raw),
-		ToolCallID: call.ID, ToolName: call.Name, ToolArgs: call.Args, ToolResult: raw, ToolStatus: "cancelled"})
-	return err
+func projectAssistantTurn(message Message) *TranscriptTurn {
+	turns := BuildTranscriptTurns([]Message{message}, nil, nil)
+	if len(turns) == 0 {
+		return nil
+	}
+	return &turns[0]
 }
 
 func emitResult(emit func(Event), id, name string, result tools.ToolResult) {
-	emit(Event{Type: "tool_result", CallID: id, Name: name, IsError: result.IsError, Summary: result.Summary, Link: result.Link})
+	raw, _ := json.Marshal(result)
+	status := "succeeded"
+	if result.IsError {
+		status = "failed"
+	}
+	emit(Event{Type: "tool_result", CallID: id, Name: name, Status: status,
+		IsError: result.IsError, Summary: result.Summary, Link: result.Link, Result: raw})
 	if !result.IsError && result.ConfirmRequired == nil && len(result.DirtyKeys) > 0 {
 		emit(Event{Type: "page_dirty", Resources: result.DirtyKeys, EntityURL: result.Link})
 	}

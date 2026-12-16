@@ -25,46 +25,105 @@ func (s *Store) FinishConfirmation(ctx context.Context, pending PendingConfirmat
 }
 
 func finishConfirmation(ctx context.Context, tx *sql.Tx, pending PendingConfirmation, status string, raw json.RawMessage, result tools.ToolResult) error {
-	var toolID int64
+	var toolID sql.NullInt64
 	err := tx.QueryRowContext(ctx, `SELECT id FROM agent_messages WHERE conversation_id = ? AND role = 'tool'
 		AND tool_call_id = ? AND tool_name = ? AND tool_status = 'awaiting_confirmation' ORDER BY id DESC LIMIT 1`,
 		pending.ConversationID, pending.ToolCallID, pending.ToolName).Scan(&toolID)
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("find pending tool message: %w", err)
 	}
-	var assistantID int64
-	var callsJSON string
-	err = tx.QueryRowContext(ctx, `SELECT id, tool_calls_json FROM agent_messages
-		WHERE conversation_id = ? AND role = 'assistant' AND id < ? ORDER BY id DESC LIMIT 1`,
-		pending.ConversationID, toolID).Scan(&assistantID, &callsJSON)
+
+	rows, err := tx.QueryContext(ctx, `SELECT id, tool_calls_json, turn_parts_json, turn_status
+		FROM agent_messages WHERE conversation_id = ? AND role = 'assistant' ORDER BY id DESC`,
+		pending.ConversationID)
 	if err != nil {
-		return err
+		return fmt.Errorf("find pending assistant turn: %w", err)
 	}
+	defer rows.Close()
+	var assistantID int64
 	var calls []ToolCallRecord
-	if err = json.Unmarshal([]byte(callsJSON), &calls); err != nil {
-		return err
-	}
+	var parts []TurnPart
+	var turnStatus string
 	found := false
-	for i := range calls {
-		if calls[i].ID == pending.ToolCallID && calls[i].Name == pending.ToolName && calls[i].Status == "awaiting_confirmation" {
-			calls[i].Status, calls[i].Result = status, raw
-			found = true
+	for rows.Next() {
+		var id int64
+		var callsJSON, partsJSON, currentStatus string
+		if scanErr := rows.Scan(&id, &callsJSON, &partsJSON, &currentStatus); scanErr != nil {
+			return fmt.Errorf("scan pending assistant turn: %w", scanErr)
 		}
+		var candidateCalls []ToolCallRecord
+		var candidateParts []TurnPart
+		if decodeErr := json.Unmarshal([]byte(callsJSON), &candidateCalls); decodeErr != nil {
+			return fmt.Errorf("decode pending assistant calls: %w", decodeErr)
+		}
+		if decodeErr := json.Unmarshal([]byte(partsJSON), &candidateParts); decodeErr != nil {
+			return fmt.Errorf("decode pending assistant turn parts: %w", decodeErr)
+		}
+		callFound, partFound := false, false
+		for i := range candidateCalls {
+			if candidateCalls[i].ID == pending.ToolCallID && candidateCalls[i].Name == pending.ToolName &&
+				candidateCalls[i].Status == "awaiting_confirmation" {
+				candidateCalls[i].Status, candidateCalls[i].Result = status, raw
+				callFound = true
+			}
+		}
+		for i := range candidateParts {
+			if candidateParts[i].Type == "tool_call" && candidateParts[i].CallID == pending.ToolCallID &&
+				candidateParts[i].Name == pending.ToolName && candidateParts[i].Status == "awaiting_confirmation" {
+				candidateParts[i].Status = status
+				candidateParts[i].Result = raw
+				candidateParts[i].Summary = result.Summary
+				candidateParts[i].Link = result.Link
+				candidateParts[i].IsError = result.IsError
+				partFound = true
+				if !callFound {
+					candidateCalls = append(candidateCalls, ToolCallRecord{
+						ID: candidateParts[i].CallID, Name: candidateParts[i].Name, Args: candidateParts[i].Args,
+						Result: candidateParts[i].Result, Status: candidateParts[i].Status,
+					})
+					callFound = true
+				}
+			}
+		}
+		found = callFound || partFound
+		if found {
+			assistantID, calls, parts, turnStatus = id, candidateCalls, candidateParts, currentStatus
+			break
+		}
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return fmt.Errorf("iterate pending assistant turns: %w", rowsErr)
+	}
+	if closeErr := rows.Close(); closeErr != nil {
+		return fmt.Errorf("close pending assistant turns: %w", closeErr)
 	}
 	if !found {
 		return ErrInvalidConfirm
 	}
-	encoded, err := json.Marshal(calls)
+	encodedCalls, err := json.Marshal(calls)
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE agent_messages SET tool_calls_json = ? WHERE id = ?`, string(encoded), assistantID); err != nil {
+	encodedParts, err := json.Marshal(parts)
+	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE agent_messages SET tool_status = ?, tool_result_json = ?,
-		tool_is_error = ?, tool_summary = ?, tool_link = ? WHERE id = ?`,
-		status, string(raw), result.IsError, result.Summary, result.Link, toolID); err != nil {
-		return err
+	if turnStatus == "awaiting_confirmation" {
+		turnStatus = "streaming"
+	}
+	if status == "cancelled" {
+		turnStatus = "completed"
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE agent_messages SET tool_calls_json = ?, turn_parts_json = ?,
+		turn_status = ? WHERE id = ?`, string(encodedCalls), string(encodedParts), turnStatus, assistantID); err != nil {
+		return fmt.Errorf("update confirmed assistant turn: %w", err)
+	}
+	if toolID.Valid {
+		if _, err = tx.ExecContext(ctx, `UPDATE agent_messages SET tool_status = ?, tool_result_json = ?,
+			tool_is_error = ?, tool_summary = ?, tool_link = ? WHERE id = ?`,
+			status, string(raw), result.IsError, result.Summary, result.Link, toolID.Int64); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -115,12 +174,8 @@ func (s *Store) CancelConfirmation(ctx context.Context, userID int64, conversati
 	}
 	notice := fmt.Sprintf("[User cancelled %s]", pending.ToolName)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO agent_messages
-		(conversation_id, role, content, tool_calls_json, page_context_json, created_at)
-		VALUES (?, 'user', ?, '[]', '{}', ?)`, conversationID, notice, s.timestamp()); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE agent_conversations SET updated_at = ?, last_message_at = ?, last_message_preview = ? WHERE id = ? AND user_id = ?`,
-		s.timestamp(), s.timestamp(), truncateRunes(notice, previewRunes), conversationID, userID); err != nil {
+		(conversation_id, role, content, tool_calls_json, page_context_json, created_at, is_internal)
+		VALUES (?, 'user', ?, '[]', '{}', ?, 1)`, conversationID, notice, s.timestamp()); err != nil {
 		return err
 	}
 	return tx.Commit()

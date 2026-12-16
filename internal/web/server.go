@@ -221,6 +221,7 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("POST /assistant/library/{id}/delete", s.requireAuth(s.handleAssistantLibraryDelete))
 	mux.HandleFunc("GET /assistant/api/conversations", s.requireAuth(s.handleAgentConversations))
 	mux.HandleFunc("POST /assistant/api/conversations", s.requireAuth(s.handleAgentCreateConversation))
+	mux.HandleFunc("POST /assistant/api/messages", s.requireAuth(s.handleAssistantMessage))
 	mux.HandleFunc("GET /assistant/api/conversations/{id}", s.requireAuth(s.handleAgentConversation))
 	mux.HandleFunc("PATCH /assistant/api/conversations/{id}", s.requireAuth(s.handleAgentRenameConversation))
 	mux.HandleFunc("DELETE /assistant/api/conversations/{id}", s.requireAuth(s.handleAgentDeleteConversation))

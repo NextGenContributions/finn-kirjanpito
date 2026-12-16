@@ -30,6 +30,8 @@ func agentError(w http.ResponseWriter, err error) {
 		http.Error(w, "invalid input", http.StatusBadRequest)
 	case errors.Is(err, agent.ErrAttachmentTooLarge):
 		http.Error(w, "attachment too large", http.StatusRequestEntityTooLarge)
+	case errors.Is(err, agent.ErrTurnBusy):
+		http.Error(w, "Another assistant turn is already running in this conversation.", http.StatusConflict)
 	default:
 		slog.Error("assistant API", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -71,6 +73,10 @@ func (s *Server) handleAgentCreateConversation(w http.ResponseWriter, r *http.Re
 	if !agentDecode(w, r, &input) {
 		return
 	}
+	if strings.TrimSpace(input.Title) == "" {
+		http.Error(w, "title is required", http.StatusBadRequest)
+		return
+	}
 	sess, _ := sessionFromContext(r.Context())
 	conversation, err := s.agentStore.CreateConversation(r.Context(), sess.UserID, input.Title)
 	if err != nil {
@@ -101,7 +107,11 @@ func (s *Server) handleAgentConversation(w http.ResponseWriter, r *http.Request)
 		agentError(w, err)
 		return
 	}
-	agentJSON(w, http.StatusOK, map[string]any{"conversation": conversation, "messages": messages, "pending_confirmations": pending})
+	turns := agent.BuildTranscriptTurns(messages, pending, func(content string) string {
+		return string(RenderChatMarkdown(content))
+	})
+	agentJSON(w, http.StatusOK, map[string]any{"conversation": conversation, "turns": turns,
+		"messages": messages, "pending_confirmations": pending})
 }
 
 func (s *Server) handleAgentRenameConversation(w http.ResponseWriter, r *http.Request) {
@@ -117,7 +127,7 @@ func (s *Server) handleAgentRenameConversation(w http.ResponseWriter, r *http.Re
 		agentError(w, err)
 		return
 	}
-	agentJSON(w, http.StatusOK, map[string]string{"id": id, "title": strings.TrimSpace(input.Title)})
+	agentJSON(w, http.StatusOK, map[string]any{"id": id, "title": strings.TrimSpace(input.Title), "title_manual": true})
 }
 
 func (s *Server) handleAgentDeleteConversation(w http.ResponseWriter, r *http.Request) {
