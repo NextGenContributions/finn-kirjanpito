@@ -38,6 +38,7 @@ Most Finnish accounting tools assume you already speak Finnish accounting (*kirj
 - **Companion agent skill** — Import [`skills/finn-kirjanpito/SKILL.md`](skills/finn-kirjanpito/SKILL.md) into a compatible agent for MCP setup and guarded workflows.
 - **Operations, backups & retention** — Daily automatic SQLite `VACUUM INTO` backups (14 kept), admin `.zip` backup download (DB + receipts), KPL 2:10 retention schedule (`+6y` vouchers / `+10y` statements), `reset-password` and `healthcheck` CLI subcommands.
 - **Maintenance guide** — [`docs/maintenance-compliance.md`](docs/maintenance-compliance.md) explains how to verify statutory changes, update rates and references, and extend regression tests.
+- **Kitsas parity analysis** — [`docs/design/parity-with-kitsas.md`](docs/design/parity-with-kitsas.md) compares this app with Kitsas/Kitupiikki domain by domain, lists the remaining compliance gaps ranked by risk, and gives a prioritised roadmap.
 
 ---
 
