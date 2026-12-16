@@ -169,6 +169,10 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 
 	// VAT returns
 	mux.HandleFunc("GET /vat", s.requireAuth(s.handleVATList))
+	mux.HandleFunc("GET /vat/eu-sales-list", s.requireAuth(s.handleEUSalesList))
+	mux.HandleFunc("GET /vat/eu-sales-list/month/{period}", s.requireAuth(s.handleEUSalesDetail))
+	mux.HandleFunc("GET /vat/eu-sales-list/month/{period}/{format}", s.requireAuth(s.handleEUSalesExport))
+	mux.HandleFunc("POST /vat/eu-sales-list/month/{period}/{action}", s.requireAuth(s.handleEUSalesAction))
 	mux.HandleFunc("GET /vat/{period}", s.requireAuth(s.handleVATDetail))
 	mux.HandleFunc("POST /vat/{period}/file", s.requireAuth(s.handleVATFile))
 	mux.HandleFunc("POST /vat/{period}/reopen", s.requireAuth(s.handleVATReopen))

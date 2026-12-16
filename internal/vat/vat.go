@@ -116,7 +116,8 @@ type ReturnSummary struct {
 	Boxes  []Box
 	Events []EventLine
 
-	Reconciliation Reconciliation
+	Reconciliation        Reconciliation
+	EUSalesReconciliation EUSalesReconciliation
 	// Variances must be empty before the return can be confirmed.
 	Variances []Variance
 	Warnings  []Warning
@@ -236,6 +237,9 @@ func compute(ctx context.Context, q ledger.Querier, cal tax.Calendar, period Per
 	s.NetPayableCents = s.TotalOutputVATCents - s.TotalInputVATCents
 	s.Boxes = acc.boxes()
 	if err := s.checkBoxes(); err != nil {
+		return ReturnSummary{}, err
+	}
+	if err := s.reconcileEUSales(ctx, q); err != nil {
 		return ReturnSummary{}, err
 	}
 

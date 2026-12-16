@@ -75,6 +75,8 @@ func loadTemplates() (*pageTemplates, error) {
 		"journal_detail.html",
 		"vat_list.html",
 		"vat_detail.html",
+		"eu_sales_list.html",
+		"eu_sales_detail.html",
 		"bank_list.html",
 		"bank_preview.html",
 		"report_trial_balance.html",

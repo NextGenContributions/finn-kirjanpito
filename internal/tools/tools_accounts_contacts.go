@@ -235,6 +235,8 @@ func domainError(err error) ToolResult {
 		result.ErrorCode, result.ErrorHint = "invalid_status_transition", "Only drafts can be edited; use a credit or reversal for posted invoices."
 	case errors.Is(err, tax.ErrVATDeadlineMustBeFiledFromReturn):
 		result.ErrorCode, result.ErrorHint = "vat_deadline_via_return", "Confirm the VAT return with vat_return_confirm; it closes the VAT deadline."
+	case errors.Is(err, tax.ErrEUSalesDeadlineMustRecordSubmission):
+		result.ErrorCode, result.ErrorHint = "eu_sales_deadline_via_list", "Record actual submission evidence with eu_sales_list_submit to complete the deadline."
 	case errors.Is(err, reports.ErrAssetHasDepreciations):
 		result.ErrorCode, result.ErrorHint = "asset_has_depreciations", "Record a disposal date instead of deleting a depreciated asset."
 	case errors.Is(err, tax.ErrUnsupportedVATTreatment):

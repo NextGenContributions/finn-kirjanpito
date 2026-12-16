@@ -3,6 +3,7 @@
   <div class="page-head">
     <h1 class="page-title">{{T .Lang "vat.title"}}</h1>
     <p class="page-subtitle">{{T .Lang "vat.subtitle" (T .Lang .VATPeriodKey)}}</p>
+    <p><a class="btn btn-ghost btn-sm" href="/vat/eu-sales-list">{{T .Lang "eu_sales.title"}}</a></p>
   </div>
 
   {{if not .VATRegistered}}

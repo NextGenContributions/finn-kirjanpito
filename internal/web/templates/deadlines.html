@@ -57,9 +57,9 @@
               {{else}}
               <span class="badge badge-muted">{{T $.Lang "deadlines.status_open"}}</span>
               {{end}}
-              {{if eq .Kind "vat"}}
+              {{if or (eq .Kind "vat") (eq .Kind "eu_sales")}}
                 {{if eq .Status "open"}}
-                <a class="btn btn-ghost btn-sm" href="{{.Href}}">{{T $.Lang "deadlines.file_vat"}}</a>
+                <a class="btn btn-ghost btn-sm" href="{{.Href}}">{{if eq .Kind "vat"}}{{T $.Lang "deadlines.file_vat"}}{{else}}{{T $.Lang "common.view"}}{{end}}</a>
                 {{end}}
               {{else}}
                 <form method="post" action="/deadlines/{{.ID}}/toggle">
@@ -118,9 +118,9 @@
               {{end}}
             </td>
             <td>
-              {{if eq .Kind "vat"}}
+              {{if or (eq .Kind "vat") (eq .Kind "eu_sales")}}
                 {{if eq .Status "open"}}
-                <a class="btn btn-ghost btn-sm" href="{{.Href}}">{{T $.Lang "deadlines.file_vat"}}</a>
+                <a class="btn btn-ghost btn-sm" href="{{.Href}}">{{if eq .Kind "vat"}}{{T $.Lang "deadlines.file_vat"}}{{else}}{{T $.Lang "common.view"}}{{end}}</a>
                 {{end}}
               {{else}}
                 <form method="post" action="/deadlines/{{.ID}}/toggle" class="inline-form">

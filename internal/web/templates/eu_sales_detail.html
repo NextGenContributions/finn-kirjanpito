@@ -1,0 +1,173 @@
+{{define "content"}}
+{{$code := .Sales.Period.Code}}
+{{$base := printf "/vat/eu-sales-list/month/%s" $code}}
+<section class="stack-lg{{if .IsPrint}} print-sheet{{end}}">
+  <header class="page-head">
+    <h1 class="page-title">{{T .Lang "eu_sales.title"}} — {{$code}}{{if and .IsPrint .Worksheet.Revision}} · {{.Worksheet.Label}}{{end}}</h1>
+    <p class="page-subtitle">{{T .Lang "common.due_date"}}: {{.Sales.Period.DueDate}}</p>
+    {{if .IsPrint}}
+    <p>{{T .Lang "sales.print_bid"}}: {{.Worksheet.BusinessID}} · {{.Worksheet.RuleVersion}}{{if not .Worksheet.Revision}} · {{T .Lang "eu_sales.live"}}{{end}}</p>
+    {{end}}
+    <div class="btn-group no-print">
+      {{if .IsPrint}}
+      <a class="btn btn-ghost btn-sm" href="{{$base}}">{{T .Lang "common.back"}}</a>
+      <button type="button" class="btn btn-primary btn-sm" data-print-btn>{{T .Lang "common.print"}}</button>
+      {{else}}
+      <a class="btn btn-ghost btn-sm" href="/vat/eu-sales-list">{{T .Lang "common.back"}}</a>
+      {{if and .Figures.Rows (not .Figures.Issues)}}
+      <a class="btn btn-ghost btn-sm" href="{{$base}}/csv">{{T .Lang "eu_sales.csv"}}</a>
+      <a class="btn btn-ghost btn-sm" href="{{$base}}/print">{{T .Lang "common.print"}}</a>
+      {{end}}
+      <a href="{{.Guide}}" rel="noopener">{{T .Lang "eu_sales.guide"}}</a>
+      {{end}}
+    </div>
+  </header>
+
+  {{if not .IsPrint}}
+  <p class="why-box">{{T .Lang "eu_sales.workflow"}}</p>
+  <p>{{T .Lang "eu_sales.monthly"}} <a href="/vat/{{.Sales.VATPeriod}}">{{T .Lang "eu_sales.vat_return_link" .Sales.VATPeriod}}</a></p>
+  <p><span class="badge" data-stage="{{.Sales.Stage}}">{{T .Lang (printf "vat.stage_%s" .Sales.Stage)}}</span>{{with .Active}} · {{.Label}}{{end}}</p>
+  {{if eq .Sales.Stage "legacy_mark"}}<p class="alert alert-warn">{{T .Lang "eu_sales.legacy"}}</p>{{end}}
+  {{if .Sales.Changed}}<p class="alert alert-warn">{{T .Lang "eu_sales.changed"}}</p>{{end}}
+  {{end}}
+
+  {{if .Figures.Issues}}
+  <div class="alert alert-warn">
+    <strong>{{T .Lang "eu_sales.blocked"}}</strong>
+    <ul>
+      {{range .Figures.Issues}}
+      <li>
+        {{T $.Lang (printf "eu_sales.issue_%s" .Problem)}}
+        {{if .EventID}}({{T $.Lang "eu_sales.event" .EventID}}){{end}}
+        <a href="{{.Link}}">{{T $.Lang "eu_sales.source_link"}}</a>
+      </li>
+      {{end}}
+    </ul>
+  </div>
+  {{end}}
+
+  <section class="card stack-sm">
+    {{if not .IsPrint}}<h2 class="section-title">{{T .Lang "eu_sales.live"}}</h2>{{end}}
+    <p class="field-hint">{{T .Lang "eu_sales.worksheet_notice"}}</p>
+    {{if or .Figures.Rows .IsPrint}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr>
+          <th>{{T .Lang "eu_sales.vat_id"}}</th>
+          <th class="num">{{T .Lang "eu_sales.goods"}}</th>
+          <th class="num">{{T .Lang "eu_sales.services"}}</th>
+          <th class="num">{{T .Lang "common.total"}}</th>
+        </tr></thead>
+        <tbody>
+          {{range .Figures.Rows}}
+          <tr><td>{{.VATID}}</td><td class="num">{{FormatEUR .GoodsCents $.Lang}}</td><td class="num">{{FormatEUR .ServicesCents $.Lang}}</td><td class="num">{{FormatEUR .TotalCents $.Lang}}</td></tr>
+          {{end}}
+        </tbody>
+        <tfoot><tr>
+          <th scope="row">{{T .Lang "common.total"}}</th>
+          <td class="num">{{FormatEUR .Figures.Totals.GoodsCents .Lang}}</td>
+          <td class="num">{{FormatEUR .Figures.Totals.ServicesCents .Lang}}</td>
+          <td class="num">{{FormatEUR .Figures.Totals.TotalCents .Lang}}</td>
+        </tr></tfoot>
+      </table>
+    </div>
+    {{else if not .Figures.Issues}}<p>{{T .Lang "eu_sales.no_sales"}}</p>{{end}}
+  </section>
+
+  {{if .Changes}}
+  <section class="card stack-sm">
+    <h2 class="section-title">{{T .Lang "eu_sales.replacement_amounts"}}</h2>
+    <p>{{T .Lang "eu_sales.replacement_hint"}}</p>
+    {{if .Worksheet.Reason}}<p>{{T .Lang "vat.correction_reason"}}: {{.Worksheet.Reason}}</p>{{end}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr>
+          <th>{{T .Lang "eu_sales.vat_id"}}</th>
+          <th class="num">{{T .Lang "eu_sales.goods"}}</th>
+          <th class="num">{{T .Lang "eu_sales.services"}}</th>
+          <th class="num">{{T .Lang "eu_sales.goods_delta"}}</th>
+          <th class="num">{{T .Lang "eu_sales.services_delta"}}</th>
+        </tr></thead>
+        <tbody>
+          {{range .Changes}}
+          <tr><td>{{.VATID}}</td><td class="num">{{FormatEUR .After.GoodsCents $.Lang}}</td><td class="num">{{FormatEUR .After.ServicesCents $.Lang}}</td><td class="num">{{FormatEUR .Delta.GoodsCents $.Lang}}</td><td class="num">{{FormatEUR .Delta.ServicesCents $.Lang}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
+
+  {{if not .IsPrint}}
+    {{if or .Sales.CanConfirm .Sales.CanCorrect}}
+    <form method="post" action="{{$base}}/{{if .Sales.CanCorrect}}correct{{else}}confirm{{end}}" class="card stack-sm">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="revision" value="{{.Sales.Revision}}">
+      <input type="hidden" name="input_digest" value="{{.Sales.InputDigest}}">
+      {{if .Sales.CanCorrect}}
+      <div class="field">
+        <label for="eu-reason">{{T .Lang "vat.correction_reason"}}</label>
+        <textarea id="eu-reason" name="reason" maxlength="1000" required></textarea>
+      </div>
+      {{end}}
+      <div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">{{if .Sales.CanCorrect}}{{T .Lang "eu_sales.correct"}}{{else}}{{T .Lang "eu_sales.confirm"}}{{end}}</button></div>
+    </form>
+    {{end}}
+
+    {{with .Active}}{{if not .Acceptance}}
+    <form method="post" action="{{$base}}/{{if .Submission}}accept{{else}}submit{{end}}" enctype="multipart/form-data" class="card stack-md">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <input type="hidden" name="revision" value="{{.Revision}}">
+      <h2 class="section-title">{{if .Submission}}{{T $.Lang "vat.accept_title" .Label}}{{else}}{{T $.Lang "vat.submit_title" .Label}}{{end}}</h2>
+      <p class="field-hint">{{if .Submission}}{{T $.Lang "vat.accept_why"}}{{else}}{{T $.Lang "eu_sales.submit_hint"}}{{end}}</p>
+      <div class="form-grid">
+        {{if not .Submission}}
+        <div class="field">
+          <label for="eu-channel">{{T $.Lang "vat.channel"}}</label>
+          <select id="eu-channel" name="channel">{{range $.Channels}}<option value="{{.}}">{{T $.Lang (printf "vat.channel_%s" .)}}</option>{{end}}</select>
+        </div>
+        {{end}}
+        <div class="field">
+          <label for="eu-evidence-date">{{if .Submission}}{{T $.Lang "vat.accepted_on"}}{{else}}{{T $.Lang "vat.submitted_on"}}{{end}}</label>
+          <input id="eu-evidence-date" type="date" name="date" value="{{$.Today}}" max="{{$.Today}}" required>
+        </div>
+        <div class="field"><label for="eu-reference">{{T $.Lang "vat.vero_reference"}}</label><input id="eu-reference" name="reference" maxlength="200"></div>
+        <div class="field"><label for="eu-receipt">{{T $.Lang "vat.receipt"}}</label><input id="eu-receipt" type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png"></div>
+        <div class="field field-full"><label for="eu-note">{{T $.Lang "common.notes"}}</label><input id="eu-note" name="note" maxlength="1000"></div>
+      </div>
+      <div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">{{if .Submission}}{{T $.Lang "vat.accept_btn"}}{{else}}{{T $.Lang "vat.submit_btn"}}{{end}}</button></div>
+    </form>
+    {{end}}{{end}}
+
+    {{if .Sales.Revisions}}
+    <section class="card stack-sm">
+      <h2 class="section-title">{{T .Lang "vat.revisions_title"}}</h2>
+      {{if .Structured}}<p class="field-hint">{{T .Lang "eu_sales.structured_hint"}}</p>{{end}}
+      {{range .Sales.Revisions}}
+      <details {{if eq .Revision $.Sales.Revision}}open{{end}}>
+        <summary>{{.Label}} · {{T $.Lang (printf "vat.stage_%s" .Stage)}} · {{.ConfirmedAt}} · {{FormatEUR .Figures.Totals.TotalCents $.Lang}}</summary>
+        {{if eq .Mode "replacement"}}<p>{{T $.Lang "eu_sales.replacement"}} — {{.Reason}}</p>{{end}}
+        {{with .Submission}}
+        <p>{{T $.Lang "vat.submission_recorded"}} {{.Date}} · {{T $.Lang (printf "vat.channel_%s" .Channel)}} {{.Reference}}
+          {{with .VoucherID}} · <a href="/vouchers/{{.}}">{{T $.Lang "vat.receipt"}}</a>{{end}}
+          {{with .Note}} · {{.}}{{end}}
+        </p>
+        {{end}}
+        {{with .Acceptance}}
+        <p>{{T $.Lang "vat.acceptance_recorded"}} {{.Date}} {{.Reference}}
+          {{with .VoucherID}} · <a href="/vouchers/{{.}}">{{T $.Lang "vat.receipt"}}</a>{{end}}
+          {{with .Note}} · {{.}}{{end}}
+        </p>
+        {{end}}
+        <div class="btn-group">
+          <a class="btn btn-ghost btn-sm" href="{{$base}}/csv?revision={{.Revision}}">{{T $.Lang "eu_sales.csv"}}</a>
+          <a class="btn btn-ghost btn-sm" href="{{$base}}/print?revision={{.Revision}}">{{T $.Lang "common.print"}}</a>
+          {{if $.Structured}}<a class="btn btn-ghost btn-sm" href="{{$base}}/vsralvyv?revision={{.Revision}}">{{T $.Lang "eu_sales.structured"}}</a>{{end}}
+        </div>
+      </details>
+      {{end}}
+    </section>
+    {{end}}
+  {{end}}
+</section>
+{{end}}

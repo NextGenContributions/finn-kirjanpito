@@ -21,6 +21,7 @@ import (
 
 func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 	srv, sqlDB := newTestServer(t)
+	srv.cfg.IlmoitinSoftwareID = "0000000-0_FK"
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -143,14 +144,16 @@ func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 	}
 	_ = readBody(t, resp)
 
-	// 4. Deadlines page: calendar + list + EU sales list + Mark done / Undo.
+	// 4. EU sales deadline links to its evidence workflow rather than a toggle.
 	resp, err = adminClient.Get(ts.URL + "/deadlines")
 	if err != nil {
 		t.Fatalf("GET /deadlines: %v", err)
 	}
 	deadlinesHTML := readBody(t, resp)
 	assertCleanHTML(t, "/deadlines", deadlinesHTML)
-	if !strings.Contains(deadlinesHTML, "2026-06-22") || !strings.Contains(deadlinesHTML, "EU Sales List") {
+	euPath := "/vat/eu-sales-list/month/2026-05"
+	if !strings.Contains(deadlinesHTML, "2026-06-22") || !strings.Contains(deadlinesHTML, "EU Sales List") ||
+		!strings.Contains(deadlinesHTML, euPath) {
 		t.Fatalf("expected EU sales list deadline on /deadlines")
 	}
 
@@ -159,7 +162,6 @@ func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 		t.Fatalf("query eu_sales deadline id: %v", scanErr)
 	}
 
-	// Mark done.
 	resp, err = adminClient.PostForm(ts.URL+fmt.Sprintf("/deadlines/%d/toggle", deadlineID), url.Values{"csrf_token": {csrf}})
 	if err != nil {
 		t.Fatalf("POST toggle done: %v", err)
@@ -167,19 +169,59 @@ func TestRound3bDeadlinesHelpSettingsBackupAndAccessControl(t *testing.T) {
 	_ = readBody(t, resp)
 	var status string
 	_ = sqlDB.QueryRow(`SELECT status FROM deadlines WHERE id = ?`, deadlineID).Scan(&status)
-	if status != "done" {
-		t.Fatalf("deadline status after mark done = %q, want done", status)
+	if resp.StatusCode != http.StatusConflict || status != "open" {
+		t.Fatalf("generic deadline toggle: HTTP %d, status %q", resp.StatusCode, status)
 	}
 
-	// Undo back to open.
-	resp, err = adminClient.PostForm(ts.URL+fmt.Sprintf("/deadlines/%d/toggle", deadlineID), url.Values{"csrf_token": {csrf}})
-	if err != nil {
-		t.Fatalf("POST toggle undo: %v", err)
+	get := func(path string) (int, http.Header, string) {
+		t.Helper()
+		res, getErr := adminClient.Get(ts.URL + path)
+		if getErr != nil {
+			t.Fatal(getErr)
+		}
+		return res.StatusCode, res.Header, readBody(t, res)
 	}
-	_ = readBody(t, resp)
-	_ = sqlDB.QueryRow(`SELECT status FROM deadlines WHERE id = ?`, deadlineID).Scan(&status)
-	if status != "open" {
-		t.Fatalf("deadline status after undo = %q, want open", status)
+	statusCode, _, listHTML := get("/vat/eu-sales-list")
+	if statusCode != http.StatusOK || !strings.Contains(listHTML, euPath) {
+		t.Fatalf("EU sales index missing May: HTTP %d", statusCode)
+	}
+	statusCode, _, detail := get(euPath)
+	assertCleanHTML(t, euPath, detail)
+	digest := digestRe.FindStringSubmatch(detail)
+	if statusCode != http.StatusOK || digest == nil || !strings.Contains(detail, "DE123456789") || !strings.Contains(detail, "/vat/2026-Q2") {
+		t.Fatalf("EU sales detail missing buyer, quarter or confirmation: HTTP %d", statusCode)
+	}
+	euPost := func(action string, values url.Values) {
+		t.Helper()
+		values.Set("csrf_token", csrf)
+		res, postErr := adminClient.PostForm(ts.URL+euPath+"/"+action, values)
+		if postErr != nil {
+			t.Fatal(postErr)
+		}
+		if msg := readBody(t, res); res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != euPath {
+			t.Fatalf("EU sales %s: HTTP %d %s", action, res.StatusCode, msg)
+		}
+	}
+	euPost("confirm", url.Values{"input_digest": {digest[1]}, "revision": {"0"}})
+	if code, header, csv := get(euPath + "/csv?revision=1"); code != 200 ||
+		!strings.Contains(header.Get("Content-Disposition"), "manual-entry-worksheet") || !strings.Contains(csv, "DE123456789,0.00,500.00,500.00") {
+		t.Fatalf("EU sales CSV: %d %q %s", code, header, csv)
+	}
+	if code, _, page := get(euPath + "/print?revision=1"); code != 200 ||
+		!strings.Contains(page, "DE123456789") || !strings.Contains(page, "data-print-btn") {
+		t.Fatalf("EU sales printable revision: HTTP %d", code)
+	}
+	if code, _, txt := get(euPath + "/vsralvyv?revision=1"); code != 200 || !strings.Contains(txt, "102:DE\n103:123456789\n210:0,00\n211:500,00") {
+		t.Fatalf("EU sales structured export: %d %s", code, txt)
+	}
+	if err = sqlDB.QueryRow(`SELECT status FROM deadlines WHERE id = ?`, deadlineID).Scan(&status); err != nil || status != "open" {
+		t.Fatalf("confirmation/download marked the deadline submitted: %s %v", status, err)
+	}
+	euPost("submit", url.Values{"date": {"2026-06-22"}, "revision": {"1"}, "channel": {"omavero"}, "reference": {"SUB-EU"}})
+	euPost("accept", url.Values{"date": {"2026-06-23"}, "revision": {"1"}, "reference": {"ACC-EU"}})
+	if code, _, page := get(euPath); code != 200 || !strings.Contains(page, `data-stage="accepted"`) ||
+		!strings.Contains(page, "SUB-EU") || !strings.Contains(page, "ACC-EU") {
+		t.Fatalf("EU sales accepted revision missing evidence: HTTP %d", code)
 	}
 
 	// 5. Help centre: 200 for /help, /glossary, and all 10 slugs in both EN and FI.

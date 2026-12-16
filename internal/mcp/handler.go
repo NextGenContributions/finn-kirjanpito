@@ -717,6 +717,14 @@ func vatFilingConfirmSummary(name string, args json.RawMessage) string {
 	}
 	_ = json.Unmarshal(args, &a)
 	switch name + "/" + a.Action {
+	case "eu_sales_list_confirm/":
+		return "freezes the reviewed EU sales list; nothing is sent to Vero"
+	case "eu_sales_list_correct/":
+		return "freezes a replacement and its buyer deltas without changing the prior revision or sending anything to Vero"
+	case "eu_sales_list_submit/submit":
+		return "records immutable EU sales list submission evidence; nothing is sent to Vero"
+	case "eu_sales_list_submit/accept":
+		return "records Vero's acceptance of the EU sales list as separate immutable evidence"
 	case "vat_return_submit/submit":
 		return "records immutable submission evidence; nothing is sent to Vero"
 	case "vat_return_submit/accept":

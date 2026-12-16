@@ -134,6 +134,10 @@ func (s *Server) handleDeadlineToggle(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, i18n.T(lang, "deadlines.vat_file_from_return"), http.StatusConflict)
 			return
 		}
+		if errors.Is(err, tax.ErrEUSalesDeadlineMustRecordSubmission) {
+			http.Error(w, i18n.T(lang, "eu_sales.err_deadline"), http.StatusConflict)
+			return
+		}
 		slog.Error("toggle deadline", "id", id, "error", err)
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
 		return
@@ -163,7 +167,7 @@ func deadlineHref(kind, period string) string {
 	case "6b", "prh":
 		return "/year-end/" + period
 	case "eu_sales":
-		return "/sales"
+		return euSalesMonthPath + period
 	default:
 		return "/deadlines"
 	}

@@ -31,8 +31,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 19 {
-		t.Fatalf("schema_migrations count = %d, want 19", migCount)
+	if migCount != 20 {
+		t.Fatalf("schema_migrations count = %d, want 20", migCount)
 	}
 
 	var accCount int
@@ -87,6 +87,25 @@ func databaseBeforeMigration(t *testing.T, before string) *sql.DB {
 		}
 	}
 	return sqlDB
+}
+
+func TestEUSalesMigrationDoesNotInventFilingHistory(t *testing.T) {
+	database := databaseBeforeMigration(t, "0019_eu_sales_list.sql")
+	if _, err := database.Exec(`INSERT INTO deadlines (kind, period, due_date, status, done_at)
+		VALUES ('eu_sales', '2026-05', '2026-06-22', 'done', '2026-06-18')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	var doneAt string
+	var revisions, evidence int
+	if err := database.QueryRow(`SELECT done_at, (SELECT COUNT(*) FROM eu_sales_list_revisions),
+		(SELECT COUNT(*) FROM eu_sales_list_evidence)
+		FROM deadlines WHERE kind = 'eu_sales' AND period = '2026-05' AND status = 'done'`).
+		Scan(&doneAt, &revisions, &evidence); err != nil || doneAt != "2026-06-18" || revisions != 0 || evidence != 0 {
+		t.Fatalf("legacy deadline %q; %d revisions, %d evidence records; %v", doneAt, revisions, evidence, err)
+	}
 }
 
 func TestTaxFactsMigrationPreservesPostedAmountsWithoutBackfill(t *testing.T) {

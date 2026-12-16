@@ -18,6 +18,7 @@ type Config struct {
 	BaseURL               string
 	CookieSecure          bool
 	SettingsEncryptionKey string
+	IlmoitinSoftwareID    string
 }
 
 // Load reads configuration from process environment variables.
@@ -57,12 +58,14 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 	if settingsKey != "" && !validSettingsEncryptionKey(settingsKey) {
 		return Config{}, errors.New("invalid SETTINGS_ENCRYPTION_KEY: provide 32 bytes as 64 hexadecimal characters or standard base64")
 	}
+	softwareID, _ := lookup("ILMOITIN_SOFTWARE_ID")
 	return Config{
 		DataDir:               dataDir,
 		Port:                  strconv.Itoa(portNum),
 		BaseURL:               baseURL,
 		CookieSecure:          cookieSecure,
 		SettingsEncryptionKey: settingsKey,
+		IlmoitinSoftwareID:    strings.TrimSpace(softwareID),
 	}, nil
 }
 

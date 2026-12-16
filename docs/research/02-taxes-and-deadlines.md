@@ -46,8 +46,48 @@ Default is **monthly**. You may apply for:
 - Corrections under €500 can go in the next return; above that a replacement return.
   ([Karma — VAT deadlines](https://karmaaccounts.fi/articles/vat-return-deadlines-finland),
   [Vero — when to file and pay](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/when-to-file-and-pay/))
-- **EU sales list (yhteenvetoilmoitus)** for EU B2B sales: monthly, by the **20th** of the
-  following month ([vatcalc](https://www.vatcalc.com/finland/finland-vat-guide/)).
+- **EU sales list (yhteenvetoilmoitus)** for qualifying EU B2B goods and services: **every
+  calendar month with reportable sales, even if the VAT return is quarterly or annual**.
+  Due by the **20th of the next month**, moved to the next business day if it falls on a
+  weekend or public holiday.
+  ([Vero — filing guide and corrections](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/international-commerce/intra-community-trade/eu-vat-recapitulative-statement/),
+  [Vero — VSRALVYV v1.4, §§2, 4 and 6–9](https://www.vero.fi/contentassets/ef5905e0f5b74bcba89aa9ba9c34015d/finnish-tax-administration_description-of-the-data-file_vsralvyv.pdf)).
+
+#### EU sales list in the app
+
+- Go to **VAT → EU sales list**. The month comes from the signed tax event's VAT date,
+  not the invoice's current status, the payment date or today's contact. Review that date
+  against Vero's goods/services timing rules; the app does not infer adjustments for
+  advances, continuous supplies or delivery timing. Commercial credits use their own signed
+  period; error corrections to an issued invoice use the corrected tax period.
+- Check the frozen buyer VAT number and signed net amounts before confirming. Country-specific
+  identifiers can contain letters; format checks are not VIES or proof of registration.
+  Missing/malformed IDs and legacy records without frozen or classified facts are excluded
+  with a source warning and prevent confirming the list. Review those documents and handle
+  unresolved historical or special sales separately, rather than guessing a VAT ID or
+  classifying generic `eu_b2b` as services. Triangulation, own-goods transfers and call-off
+  stock are not supported in this workflow.
+- The VAT detail shows the comparison of the **live** monthly totals to live boxes 311 and
+  312 across the entire VAT period. EU filing does not submit, confirm or lock a VAT return.
+- Confirm a local copy after month-end. The **CSV and printable summary are worksheets for
+  manual entry in OmaVero**, not upload formats. Submit outside the app and record the
+  reference or receipt against the exact revision; record Vero's acceptance separately.
+  Old done reminders are only legacy local marks. Check OmaVero before resubmitting one.
+- After correcting source facts, confirm a **replacement** with a reason; the prior copy and
+  evidence remain unchanged. Use the replacement values for the affected buyers, not the
+  deltas, in OmaVero. Replace a wrongly reported buyer's amounts with zero. The overall
+  VAT-return obligation is separate; check whether it also needs a replacement.
+- Optional **VSRALVYV** export is the official `identifier:data` text format, not XML. Set
+  `ILMOITIN_SOFTWARE_ID` to the software provider's field 014 identifier
+  (`1234567-1_AB` format; the permitted `0000000-0` business-ID placeholder is only for a
+  provider without a Finnish Business ID). The app supplies 048 and the generation timestamp
+  198; the transfer service supplies 049. The file contains the full revised month's rows,
+  including zeroes for removed buyers. Check the file with Ilmoitin's validation before
+  uploading; the app does not contact Ilmoitin, perform production onboarding or verify
+  acceptance. See Vero's [general electronic filing specification, §§4.4 and 8–10](https://www.vero.fi/globalassets/tietoa-verohallinnosta/ohjelmistokehittajille/finnish-tax-administration_electronic-filing-of-information-returns-general-description.pdf).
+
+Upgrade: take and verify a database backup before applying `0019_eu_sales_list.sql`.
+It adds revision and evidence tables without rewriting invoices, tax events, or deadline history.
 
 ### VAT return fields
 

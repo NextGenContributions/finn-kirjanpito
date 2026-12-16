@@ -193,9 +193,10 @@ func ValidBusinessID(id string) bool {
 	return int(id[8]-'0') == check
 }
 
-// NormalizeVATID upper-cases a VAT identifier and removes spaces, dots and hyphens.
+// NormalizeVATID upper-cases a VAT identifier, removes separators and uses
+// the official EL prefix for Greece.
 func NormalizeVATID(v string) string {
-	return strings.Map(func(r rune) rune {
+	s := strings.Map(func(r rune) rune {
 		switch r {
 		case ' ', '.', '-', '\t':
 			return -1
@@ -205,6 +206,10 @@ func NormalizeVATID(v string) string {
 		}
 		return r
 	}, strings.TrimSpace(v))
+	if strings.HasPrefix(s, "GR") {
+		return "EL" + s[2:]
+	}
+	return s
 }
 
 // ValidFinnishVATNumber reports whether vat is FI followed by the eight digits
@@ -275,9 +280,6 @@ func CheckEUVATID(v string, goods bool) string {
 	prefix, body := v[:2], v[2:]
 	if prefix == "FI" {
 		return VATIDDomestic
-	}
-	if prefix == "GR" {
-		prefix = "EL"
 	}
 	format, ok := euVATFormats[prefix]
 	if !ok {

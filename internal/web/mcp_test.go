@@ -108,7 +108,8 @@ func TestMCPRoundTripAndTokenUI(t *testing.T) {
 	if notificationStatus, _, _ := request("POST", writeToken, session, `{"jsonrpc":"2.0","method":"notifications/initialized"}`); notificationStatus != 202 {
 		t.Fatalf("notification %d", notificationStatus)
 	}
-	if status, _, body = request("POST", writeToken, session, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`); status != 200 || !strings.Contains(body, `"contact_create"`) || !strings.Contains(body, `"confirmation_token"`) {
+	if status, _, body = request("POST", writeToken, session, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`); status != 200 || !strings.Contains(body, `"contact_create"`) || !strings.Contains(body, `"confirmation_token"`) ||
+		!strings.Contains(body, `"eu_sales_list_get"`) || !strings.Contains(body, `"eu_sales_list_correct"`) || !strings.Contains(body, `"eu_sales_list_submit"`) {
 		t.Fatalf("list %d %s", status, body)
 	}
 	call := func(token, sid, name, args string) string {
@@ -122,6 +123,10 @@ func TestMCPRoundTripAndTokenUI(t *testing.T) {
 	}
 	if body = call(writeToken, session, "contacts_list", `{}`); !strings.Contains(body, `"isError":false`) {
 		t.Fatal(body)
+	}
+	if body = call(writeToken, session, "eu_sales_list_get", `{"period":"2026-01","worksheet":true}`); !strings.Contains(body, `"isError":false`) ||
+		!strings.Contains(body, `"vat_return_period":"2026-Q1"`) || !strings.Contains(body, `"eu-sales-list-manual-entry-worksheet-2026-01.csv"`) {
+		t.Fatalf("MCP EU list did not use the monthly engine/worksheet: %s", body)
 	}
 	if body = call(writeToken, session, "contact_create", `{"type":"customer","name":"MCP customer"}`); !strings.Contains(body, `"isError":false`) {
 		t.Fatal(body)

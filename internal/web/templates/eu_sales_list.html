@@ -1,0 +1,44 @@
+{{define "content"}}
+<section class="stack-lg">
+  <header class="page-head">
+    <h1 class="page-title">{{T .Lang "eu_sales.title"}}</h1>
+    <p class="page-subtitle">{{T .Lang "eu_sales.monthly"}}</p>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/vat">{{T .Lang "common.back"}}</a>
+      <a href="{{.Guide}}" rel="noopener">{{T .Lang "eu_sales.guide"}}</a>
+    </div>
+  </header>
+  {{if .Lists}}
+  <section class="card table-wrap">
+    <table class="data-table">
+      <thead><tr>
+        <th>{{T .Lang "common.period"}}</th>
+        <th>{{T .Lang "common.due_date"}}</th>
+        <th>{{T .Lang "common.status"}}</th>
+        <th class="num">{{T .Lang "eu_sales.goods"}}</th>
+        <th class="num">{{T .Lang "eu_sales.services"}}</th>
+        <th class="num">{{T .Lang "common.total"}}</th>
+      </tr></thead>
+      <tbody>
+        {{range .Lists}}
+        <tr>
+          <td><strong><a href="/vat/eu-sales-list/month/{{.Period.Code}}">{{.Period.Code}}</a></strong></td>
+          <td>{{.Period.DueDate}}</td>
+          <td>
+            <span class="badge" data-stage="{{.Stage}}">{{T $.Lang (printf "vat.stage_%s" .Stage)}}</span>
+            {{if .Figures.Issues}}<span class="badge badge-danger">{{T $.Lang "vat.status_blocked"}}</span>{{end}}
+            {{if .Changed}}<span class="badge badge-warn">{{T $.Lang "eu_sales.changed_short"}}</span>{{end}}
+          </td>
+          <td class="num">{{FormatEUR .Figures.Totals.GoodsCents $.Lang}}</td>
+          <td class="num">{{FormatEUR .Figures.Totals.ServicesCents $.Lang}}</td>
+          <td class="num">{{FormatEUR .Figures.Totals.TotalCents $.Lang}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </section>
+  {{else}}
+  <p class="empty-state">{{T .Lang "eu_sales.empty"}}</p>
+  {{end}}
+</section>
+{{end}}

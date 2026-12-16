@@ -5,7 +5,7 @@ Doing your own bookkeeping works smoothly as long as you never miss a statutory 
 ## Key recurring deadlines (calendar-year Oy)
 
 - **VAT return and payment (MyTax)**: **12th of the second month** following a monthly or quarterly period (e.g. Q1 due 12 May; October due 14 Dec 2026 because 12 Dec is Saturday). Annual filers file and pay by the **last day of February** of the following year (28 Feb, or 29 Feb in leap years). Nil returns are still mandatory.
-- **EU Sales List (*yhteenvetoilmoitus*)**: **20th of the following month** for any calendar month in which you issued EU B2B reverse-charge sales invoices.
+- **[EU Sales List (*yhteenvetoilmoitus*)](/vat/eu-sales-list)**: **20th of the following month**, moved to the next business day if needed. File for each calendar month with reportable EU business sales, even if your VAT return is quarterly. Confirm and download your figures locally, then file separately and record the evidence. [Vero’s filing instructions](https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/international-commerce/intra-community-trade/eu-vat-recapitulative-statement/).
 - **Incomes Register (*Tulorekisteri*)**: Within **5 calendar days** of every salary payday. Employer withholding and social contributions are due on the **12th of the next month**.
 - **Corporate tax return Form 6B + financial statements (MyTax)**: Within **4 months** after the end of the financial year's final calendar month (30 April for a 1–12 FY; shifts to 2 May when 30 April is Sunday and 1 May is Vappu).
 - **PRH Trade Register financial statements**: Within **8 months** after financial year end (31 August for a 1–12 FY). Free online via `ytj.fi`.

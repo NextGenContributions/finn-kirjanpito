@@ -15,6 +15,8 @@ import (
 // ErrVATDeadlineMustBeFiledFromReturn prevents closing a VAT deadline without locking its period.
 var ErrVATDeadlineMustBeFiledFromReturn = errors.New("VAT periods must be confirmed locally from the VAT return")
 
+var ErrEUSalesDeadlineMustRecordSubmission = errors.New("record submission evidence from the EU sales list to complete its deadline")
+
 // Filing stages of a done VAT deadline. A done VAT deadline means the return
 // was confirmed locally; only recorded evidence makes it submitted or accepted.
 const (
@@ -33,8 +35,8 @@ type Deadline struct {
 	DueDate   string // YYYY-MM-DD
 	Status    string // "open" or "done"
 	DoneAt    string
-	// FilingStage is set on done VAT deadlines: confirmed (locally only),
-	// submitted, accepted, or legacy_mark when no confirmed snapshot exists.
+	// FilingStage is set on done VAT and EU sales deadlines; a legacy mark
+	// without filing evidence does not mean submitted.
 	FilingStage string
 }
 
@@ -181,15 +183,16 @@ func GenerateDeadlines(cal Calendar, now time.Time, euSalesMonths []string) ([]D
 			continue
 		}
 		mDate, err := time.Parse("2006-01", ym)
-		if err != nil {
+		if err != nil || mDate.After(now) {
 			continue
 		}
 		seenEU[ym] = struct{}{}
 		out = append(out, Deadline{
-			Kind:    "eu_sales",
-			Period:  ym,
-			DueDate: EUSalesListDueDate(mDate).Format("2006-01-02"),
-			Status:  "open",
+			Kind:      "eu_sales",
+			Period:    ym,
+			PeriodEnd: mDate.AddDate(0, 1, -1).Format(time.DateOnly),
+			DueDate:   EUSalesListDueDate(mDate).Format("2006-01-02"),
+			Status:    "open",
 		})
 	}
 
@@ -243,35 +246,41 @@ func SyncDeadlines(ctx context.Context, db *sql.DB, now time.Time) ([]Deadline, 
 	return generated, nil
 }
 
-// annotateFilingStages sets FilingStage on done VAT deadlines from the
-// active revision and its recorded submission evidence.
+// annotateFilingStages distinguishes filing evidence from legacy local marks.
 func annotateFilingStages(ctx context.Context, q ledger.Querier, list []Deadline) error {
-	rows, err := q.QueryContext(ctx, `SELECT s.period,
+	rows, err := q.QueryContext(ctx, `SELECT 'vat', s.period,
 		CASE WHEN sub.accepted_on IS NOT NULL THEN 'accepted' WHEN sub.id IS NOT NULL THEN 'submitted' ELSE 'confirmed' END
 		FROM vat_return_snapshots s
 		LEFT JOIN vat_return_submissions sub ON sub.snapshot_id = s.id
-		WHERE s.revision = (SELECT MAX(revision) FROM vat_return_snapshots x WHERE x.period = s.period)`)
+		WHERE s.revision = (SELECT MAX(revision) FROM vat_return_snapshots x WHERE x.period = s.period)
+		UNION ALL
+		SELECT 'eu_sales', r.period, CASE WHEN a.revision_id IS NOT NULL THEN 'accepted' ELSE 'submitted' END
+		FROM eu_sales_list_revisions r
+		JOIN eu_sales_list_evidence s ON s.revision_id = r.id AND s.stage = 'submitted'
+		LEFT JOIN eu_sales_list_evidence a ON a.revision_id = r.id AND a.stage = 'accepted'
+		WHERE r.revision = (SELECT MAX(x.revision) FROM eu_sales_list_revisions x JOIN eu_sales_list_evidence e
+			ON e.revision_id = x.id AND e.stage = 'submitted' WHERE x.period = r.period)`)
 	if err != nil {
-		return fmt.Errorf("load VAT filing stages: %w", err)
+		return fmt.Errorf("load filing stages: %w", err)
 	}
 	defer rows.Close()
 	stages := make(map[string]string)
 	for rows.Next() {
-		var period, stage string
-		if err := rows.Scan(&period, &stage); err != nil {
-			return fmt.Errorf("scan VAT filing stage: %w", err)
+		var kind, period, stage string
+		if err := rows.Scan(&kind, &period, &stage); err != nil {
+			return fmt.Errorf("scan filing stage: %w", err)
 		}
-		stages[period] = stage
+		stages[kind+"|"+period] = stage
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate VAT filing stages: %w", err)
+		return fmt.Errorf("iterate filing stages: %w", err)
 	}
 	for i := range list {
 		d := &list[i]
-		if d.Kind != "vat" || d.Status != "done" {
+		if (d.Kind != "vat" && d.Kind != "eu_sales") || d.Status != "done" {
 			continue
 		}
-		d.FilingStage = stages[d.Period]
+		d.FilingStage = stages[d.Kind+"|"+d.Period]
 		if d.FilingStage == "" {
 			d.FilingStage = FilingStageLegacyMark
 		}
@@ -316,46 +325,12 @@ func generateCurrentDeadlines(ctx context.Context, db ledger.Querier, now time.T
 		return nil, fmt.Errorf("load company for deadlines: %w", err)
 	}
 
-	euMonths, err := loadEUSalesMonths(ctx, db, cal)
+	euMonths, err := EUSalesMonths(ctx, db)
 	if err != nil {
 		return nil, err
 	}
 
 	return GenerateDeadlines(cal, now, euMonths)
-}
-
-func loadEUSalesMonths(ctx context.Context, db ledger.Querier, cal Calendar) ([]string, error) {
-	euRows, err := db.QueryContext(
-		ctx,
-		`SELECT DISTINCT substr(date, 1, 7) FROM (
-		   SELECT s.date FROM sales_invoices s
-		   WHERE s.vat_treatment = 'eu_b2b' AND s.vat_scope_reason = ''
-		     AND (s.status IN ('sent', 'paid')
-		          OR EXISTS (SELECT 1 FROM sales_credit_notes c WHERE c.invoice_id = s.id AND c.legacy_reversal = 0))
-		   UNION ALL
-		   SELECT c.date FROM sales_credit_notes c JOIN sales_invoices s ON s.id = c.invoice_id
-		   WHERE s.vat_treatment = 'eu_b2b' AND s.vat_scope_reason = '' AND c.legacy_reversal = 0)
-		 WHERE ? AND date >= ? AND (? = '' OR date <= ?)
-		 ORDER BY 1`,
-		cal.VATRegistered, max(cal.BookStartDate, cal.VATStartDate), cal.VATEndDate, cal.VATEndDate,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("query eu sales months: %w", err)
-	}
-	defer euRows.Close()
-
-	var euMonths []string
-	for euRows.Next() {
-		var ym string
-		if scanErr := euRows.Scan(&ym); scanErr != nil {
-			return nil, fmt.Errorf("scan eu sales month: %w", scanErr)
-		}
-		euMonths = append(euMonths, ym)
-	}
-	if rowErr := euRows.Err(); rowErr != nil {
-		return nil, fmt.Errorf("iterate eu sales months: %w", rowErr)
-	}
-	return euMonths, nil
 }
 
 // ListDeadlines returns all persisted deadlines ordered by due_date ascending.
@@ -393,7 +368,7 @@ func ToggleDeadline(ctx context.Context, db *sql.DB, id int64, userID *int64) (D
 	return setDeadlineStatus(ctx, db, id, nil, userID)
 }
 
-// SetDeadlineStatus sets a non-VAT deadline to the requested status.
+// SetDeadlineStatus sets a deadline not managed by a filing workflow.
 func SetDeadlineStatus(ctx context.Context, db *sql.DB, id int64, done bool, userID *int64) (Deadline, error) {
 	return setDeadlineStatus(ctx, db, id, &done, userID)
 }
@@ -415,6 +390,9 @@ func setDeadlineStatus(ctx context.Context, db *sql.DB, id int64, done *bool, us
 	}
 	if d.Kind == "vat" {
 		return Deadline{}, ErrVATDeadlineMustBeFiledFromReturn
+	}
+	if d.Kind == "eu_sales" {
+		return Deadline{}, ErrEUSalesDeadlineMustRecordSubmission
 	}
 	if done != nil && *done == (d.Status == "done") {
 		if err := tx.Commit(); err != nil {

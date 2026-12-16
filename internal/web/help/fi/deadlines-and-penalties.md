@@ -5,7 +5,7 @@ Kirjanpidon tekeminen itse onnistuu hyvin, kunhan yhtään lakisääteistä mä�
 ## Kalenterivuotisen osakeyhtiön tärkeimmät määräpäivät
 
 - **ALV-ilmoitus ja maksu (OmaVero)**: Kuukausi- ja neljännesvuosikaudella **toisen seuraavan kuukauden 12. päivä** (esimerkiksi Q1 erääntyy 12.5., ja lokakuu 2026 siirtyy viikonlopun vuoksi päivälle 14.12.2026). Vuosimenettelyssä eräpäivä on **seuraavan vuoden helmikuun viimeinen päivä** (28.2., karkausvuonna 29.2.). Myös nollailmoitus on pakollinen.
-- **ALV-yhteenvetoilmoitus (EU-myynnit)**: **Seuraavan kuukauden 20. päivä** jokaiselta kuukaudelta, jona yhtiöllä on ollut EU B2B -palvelu- tai tavaramyyntiä.
+- **[ALV-yhteenvetoilmoitus (EU-myynnit)](/vat/eu-sales-list)**: **Seuraavan kuukauden 20. päivä** tai seuraava arkipäivä jokaiselta kuukaudelta, jolla on ilmoitettavaa EU-yritysmyyntiä. Tämä koskee myös neljännesvuosittain annettavaa ALV-ilmoitusta. Tarkista ja vahvista luvut sovelluksessa, lähetä ilmoitus erikseen ja kirjaa lähetystiedot. [Verohallinnon täyttöohje](https://www.vero.fi/yritykset-ja-yhteisot/verot-ja-maksut/arvonlisaverotus/ulkomaankauppa/yhteisokauppa/yhteenvetoilmoitus-ilmoitusohjeet/).
 - **Tulorekisteri-ilmoitus**: **5 kalenteripäivän** kuluessa jokaisesta palkanmaksupäivästä; työnantajasuoritukset erääntyvät seuraavan kuukauden **12. päivänä**.
 - **Yhteisön veroilmoitus 6B + tilinpäätös (OmaVero)**: **4 kuukauden** kuluessa tilikauden viimeisen kalenterikuukauden päättymisestä (30.4. kalenterivuotena; siirtyy 2.5. asti, jos 30.4. on sunnuntai ja 1.5. vappu).
 - **Tilinpäätös PRH:n kaupparekisteriin**: **8 kuukauden** kuluessa tilikauden päättymisestä (31.8. kalenterivuotena), maksutta ytj.fi-palvelussa.

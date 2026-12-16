@@ -36,8 +36,7 @@ func TestInvoiceTools(t *testing.T) {
 	}
 	cc := CallContext{DB: database, DataDir: dir, FileStore: files.NewStore(dir), Scope: "write", User: auth.User{ID: userID, Role: "admin"}, Actor: ledger.AuditActor{Source: "mcp", ConversationID: "invoice-test"}, Confirmed: true}
 	r := NewRegistry()
-	// Five Appendix A.1 agent-only tools are deferred until Phase 6.
-	if n := len(r.List(cc)); n != 75 {
+	if n := len(r.List(cc)); n != 79 {
 		t.Fatalf("registered tools: %d", n)
 	}
 	call := func(name, args string) ToolResult {

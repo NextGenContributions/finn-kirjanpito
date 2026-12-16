@@ -32,6 +32,12 @@
   {{range .Summary.Warnings}}
   <div class="alert alert-warn" data-warning="{{.Code}}"><strong>{{T $.Lang "vat.warning_label"}}:</strong> {{.Text $.Lang}}</div>
   {{end}}
+  {{with .Summary.EUSalesReconciliation}}{{if .HasActivity}}
+  <p class="{{if .Matches}}field-hint{{else}}alert alert-warn{{end}}">
+    <a href="/vat/eu-sales-list">{{T $.Lang "eu_sales.title"}}</a> —
+    {{if .Matches}}{{T $.Lang "eu_sales.reconcile_match"}}{{else}}{{T $.Lang "eu_sales.reconcile_diff" (FormatEUR .Difference.GoodsCents $.Lang) (FormatEUR .Difference.ServicesCents $.Lang) .IssueCount}}{{end}}
+  </p>
+  {{end}}{{end}}
   {{$f := .Summary.Filing}}{{$a := $f.Active}}
   <section class="card stack-md" id="vat-lifecycle" data-stage="{{$f.Stage}}" data-next-step="{{.NextStep}}" data-settlement-state="{{$f.SettlementState}}">
     <h2 class="section-title">{{T .Lang "vat.lifecycle_title"}}</h2>
