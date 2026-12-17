@@ -21,7 +21,7 @@ Call `context_get` with `{}` first in every session to load the company, VAT reg
 
 ## Finnish Oy Bookkeeping Quick Reference
 
-The app supports a two-founder Finnish limited company (Osakeyhtiö, Oy), FAS/PMA micro-company reporting and an immutable double-entry ledger (KPL 2:5). Amounts are integer euro cents (`12550` = €125.50), quantities integer milli-units (`1000` = 1.000), VAT integer basis points (`2550` = 25.5%, `1350` = 13.5%, `1000` = 10%, `0` = 0%). Rates are resolved by the tax point (`vat_date`, else the invoice date): standard `2400` before 2024-09-01 and `2550` from then; middle `1400` before 2026-01-01 and `1350` from then. Dates use `YYYY-MM-DD`.
+The app supports a small Finnish limited company (Osakeyhtiö, Oy), FAS/PMA micro-company reporting and an immutable double-entry ledger (KPL 2:5). Amounts are integer euro cents (`12550` = €125.50), quantities integer milli-units (`1000` = 1.000), VAT integer basis points (`2550` = 25.5%, `1350` = 13.5%, `1000` = 10%, `0` = 0%). Rates are resolved by the tax point (`vat_date`, else the invoice date): standard `2400` before 2024-09-01 and `2550` from then; middle `1400` before 2026-01-01 and `1350` from then. Dates use `YYYY-MM-DD`.
 
 | Account | Purpose |
 |---|---|

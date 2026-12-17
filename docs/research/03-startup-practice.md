@@ -16,7 +16,7 @@
 
 ## What the practice looks like week to week
 
-From the bookkeeping guides and the software vendors' own descriptions, a typical two-person
+From the bookkeeping guides and the software vendors' own descriptions, a typical small
 startup rhythm is:
 
 1. **Throughout the month** — receipts and supplier invoices land somewhere (mail, phone photo,

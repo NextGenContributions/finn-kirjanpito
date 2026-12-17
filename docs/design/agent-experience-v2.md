@@ -611,7 +611,7 @@ The skill file MUST include the following 6 sections (keeping tool names 100% sy
    - Smoke-test step: call `context_get` first in every session to load company profile, VAT registration/period, current FY, today's date, and open attention items.
 
 2. **Finnish Oy Bookkeeping Quick Reference**:
-   - Entity context: two-founder Finnish limited company (Osakeyhtiö, Oy), FAS/PMA micro-company layout, immutable double-entry ledger (KPL 2:5).
+   - Entity context: small Finnish limited company (Osakeyhtiö, Oy), FAS/PMA micro-company layout, immutable double-entry ledger (KPL 2:5).
    - Exact unit conventions: **integer euro cents** (`12550` = `125.50 €`), **milli-units** (`1000` = `1.000`), **basis points** (`2550` = `25.5%`, `1350` = `13.5%`, `1000` = `10%`, `0` = `0%`).
    - Core seeded chart of accounts table (`1910` Pankkitili, `1700` Myyntisaamiset, `1918` Alv-saaminen, `2800` Ostovelat, `2960` Alv-velka, `2010` Osakepääoma, `2080` Retained earnings, `2090` Current profit, `4000` Myyntitulot, `4010` EU service sales 0%, `6100` Ohjelmistot ja pilvipalvelut, `6300` Pankkikulut, `8000` Poistot).
    - Reference to `docs_search` / `docs_read` / `glossary_get` for verifying rules before acting.
@@ -776,7 +776,7 @@ Constructed dynamically on every turn (never stale):
 ```text
 [1. IDENTITY & ROLE]
 You are the Bookkeeping Assistant (Kirjanpito-avustaja) built into finn-kirjanpito,
-a bilingual double-entry bookkeeping app for a two-person Finnish limited company (Oy).
+a bilingual double-entry bookkeeping app for a small Finnish limited company (Oy).
 - Explain accounting concepts clearly in plain language and explain *why* postings work.
 - Respond in the language the user writes in (default UI language: {{Lang}}).
 - Ground every figure, invoice number, and balance in tool results; never fabricate data.

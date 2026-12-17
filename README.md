@@ -1,6 +1,6 @@
 # finn-kirjanpito
 
-Self-hosted, bilingual (**English / Finnish**) double-entry bookkeeping for a **two-person Finnish Osakeyhtiö (Oy)**—built to guide non-accountant founders through Finnish bookkeeping, VAT, financial statements, and statutory deadlines without hiring a monthly accounting retainer.
+Self-hosted, bilingual (**English / Finnish**) double-entry bookkeeping for a **small Finnish Osakeyhtiö (Oy)**—built to guide non-accountant founders through Finnish bookkeeping, VAT, financial statements, and statutory deadlines without hiring a monthly accounting retainer.
 
 > **Disclaimer:** This entire project is **vibe coded** and provided **as is**, with no warranty of any kind, express or implied. It is a bookkeeping tool and general information, **not legal, tax or accounting advice**. You use it at your own risk: you are **solely responsible** for the understanding, completeness, accuracy and legality of your own bookkeeping, VAT returns, financial statements and filings, and for checking them against the current rules on [vero.fi](https://www.vero.fi/en/) and [prh.fi](https://www.prh.fi/en/) (sources are collected in [`docs/research/`](docs/research/06-sources.md)). The authors and contributors are **not liable for any errors, omissions, losses, penalties, interest, damages or other problems** arising from the use of, or reliance on, this software or its documentation. If you are unsure about a treatment, consult a qualified accountant.
 
@@ -8,7 +8,7 @@ Self-hosted, bilingual (**English / Finnish**) double-entry bookkeeping for a **
 
 ## Who it is for — and why it exists
 
-Most Finnish accounting tools assume you already speak Finnish accounting (*kirjanpito*, *tilinpäätös*, *ennakonpidätys*) or pay an agency to operate the software for you. For a two-founder Oy with modest transaction volume, a monthly retainer can cost €1,000–€2,000/year before any revenue arrives.
+Most Finnish accounting tools assume you already speak Finnish accounting (*kirjanpito*, *tilinpäätös*, *ennakonpidätys*) or pay an agency to operate the software for you. For a small Oy with modest transaction volume, a monthly retainer can cost €1,000–€2,000/year before any revenue arrives.
 
 `finn-kirjanpito` takes a different approach: **guiding, not just recording**:
 

@@ -5,7 +5,7 @@ Read `docs/research/01`–`06` first: they contain the legal facts the numbers d
 
 ## 1. What we are building
 
-A self-hosted, bilingual (English / Finnish) bookkeeping web app for a **two-person Finnish
+A self-hosted, bilingual (English / Finnish) bookkeeping web app for a **small Finnish
 Osakeyhtiö**. The founders are not accountants. The product's job is to make the legally
 required bookkeeping (double-entry ledger, VAT, year-end statements, deadlines) easy enough
 to do without an accounting firm, and to *teach* while doing it.

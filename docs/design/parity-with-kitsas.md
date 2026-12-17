@@ -8,7 +8,7 @@ Compared local source at **finn-kirjanpito `447b634`** (main, `v1.5.0` plus a do
 
 **Reading citations:** in the Kitsas column paths start at `kitupiikki/kitsas/`; in the finn-kirjanpito column and plan at `finn-kirjanpito/internal/`. `docs/`, `testit/` and `unittest/` start at their respective repository roots. Numbers are one-based source lines at the pinned commits. Row IDs connect the findings, examples and checklist. **Tax** = wrong amount, box, period or missed obligation; **books** = misstatement or lost evidence; **cash** = collection/payment risk; **work** = operating friction; **scope** = optional or deliberate non-parity. These are exposures, not observed production incidents.
 
-The baseline is a self-hosted, bilingual, two-founder Finnish Oy, not a general accounting firm (`docs/spec.md:6-29,105-185,203-230`). The following are **requirements inputs**, not evidence of shipped features or independently verified law:
+The baseline is a self-hosted, bilingual, small Finnish Oy, not a general accounting firm (`docs/spec.md:6-29,105-185,203-230`). The following are **requirements inputs**, not evidence of shipped features or independently verified law:
 
 | Local research | Use in this plan |
 |---|---|

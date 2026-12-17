@@ -1,7 +1,7 @@
 # Go, SQLite and server-rendered HTML
 
 ## Context
-Two founders on a tight budget must self-host their bookkeeping. The host is a small VPS or
+A small company on a tight budget must self-host their bookkeeping. The host is a small VPS or
 a home server; nobody wants a build toolchain or a Node stack to maintain.
 
 ## Decision

@@ -9,7 +9,7 @@ building product.
 ## Who carries the liability
 
 - Under the Accounting Act the **board of directors (hallitus) and managing director** are
-  responsible for organising bookkeeping and the financial statements. In a two-founder Oy both
+  responsible for organising bookkeeping and the financial statements. In a small Oy both
   founders are typically board members, so personal responsibility for *arranging* the books is
   real. ([Karma — FAS](https://karmaaccounts.fi/articles/finnish-gaap-fas),
   [Pome Group](https://www.pomegroup.studio/resources/blog/accounting-software-accountant-startup-finland))
