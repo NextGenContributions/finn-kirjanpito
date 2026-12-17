@@ -42,21 +42,24 @@
       <section id="asst-panel-chat" class="card assistant-chat" role="tabpanel"
         aria-labelledby="asst-tab-chat" data-chat-panel="chat">
         <header class="assistant-chat-head" data-chat-conv-header{{if not .Conversation}} hidden{{end}}>
-          <h2 class="section-title chat-conv-title" data-chat-title>{{if .Conversation}}{{.Conversation.Title}}{{end}}</h2>
-          <div class="btn-group">
+          <div class="chat-title-wrap">
+            <h2 class="section-title chat-conv-title" data-chat-title>{{if .Conversation}}{{.Conversation.Title}}{{end}}</h2>
+            <button type="button" class="btn btn-icon btn-ghost chat-title-edit" data-chat-rename-start
+              aria-label="{{T .Lang "assistant.rename"}}" title="{{T .Lang "assistant.rename"}}">{{template "icon" "pencil"}}</button>
             <form method="post" action="{{if .Conversation}}/assistant/{{.Conversation.ID}}/rename{{end}}"
-              class="assistant-rename" data-chat-rename-form>
+              class="assistant-rename" data-chat-rename-form hidden>
               <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
               <label class="sr-only" for="assistant-title">{{T .Lang "assistant.rename"}}</label>
               <input id="assistant-title" name="title" value="{{if .Conversation}}{{.Conversation.Title}}{{end}}"
                 maxlength="120" data-chat-rename-input>
-              <button type="submit" class="btn btn-sm btn-ghost">{{T .Lang "assistant.rename"}}</button>
-            </form>
-            <form method="post" action="{{if .Conversation}}/assistant/{{.Conversation.ID}}/delete{{end}}" data-chat-delete-form>
-              <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-              <button type="submit" class="btn btn-sm btn-ghost">{{T .Lang "assistant.delete"}}</button>
+              <button type="submit" class="btn btn-sm btn-primary">{{T .Lang "common.save"}}</button>
+              <button type="button" class="btn btn-sm btn-ghost" data-chat-rename-cancel>{{T .Lang "common.cancel"}}</button>
             </form>
           </div>
+          <form method="post" action="{{if .Conversation}}/assistant/{{.Conversation.ID}}/delete{{end}}" data-chat-delete-form>
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <button type="submit" class="btn btn-sm btn-ghost chat-delete-btn">{{T .Lang "assistant.delete"}}</button>
+          </form>
         </header>
         <div class="chat-transcript-wrap">
           <div class="chat-transcript" data-chat-messages data-chat-turns="{{.TurnsJSON}}" role="log" aria-live="polite" aria-relevant="additions text">

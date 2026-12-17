@@ -2055,6 +2055,36 @@ input[type="button"]:not([class]):hover {
   overflow-wrap: anywhere;
 }
 
+.chat-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.chat-title-edit {
+  opacity: .55;
+  flex: 0 0 auto;
+}
+
+.chat-title-edit:hover,
+.chat-title-edit:focus-visible {
+  opacity: 1;
+}
+
+.assistant-rename[hidden] {
+  display: none;
+}
+
+.chat-delete-btn {
+  white-space: nowrap;
+}
+
+.chat-title-wrap .assistant-rename input {
+  width: min(22rem, 42vw);
+}
+
 .assistant-rename {
   flex-wrap: nowrap;
   min-width: 0;

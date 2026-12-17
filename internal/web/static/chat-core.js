@@ -1412,10 +1412,36 @@
       if (prompt) self.send(prompt.textContent.trim());
     });
     var renameForm = this.root.querySelector("[data-chat-rename-form], .assistant-rename");
-    if (renameForm) renameForm.addEventListener("submit", function (event) {
-      event.preventDefault();
-      self.renameConversation(renameForm.querySelector("[name=title]").value);
-    });
+    if (renameForm) {
+      var renameInput = renameForm.querySelector("[data-chat-rename-input], [name=title]");
+      var titleNode = this.root.querySelector("[data-chat-title]");
+      var renameStart = this.root.querySelector("[data-chat-rename-start]");
+      var renameCancel = renameForm.querySelector("[data-chat-rename-cancel]");
+      var openRename = function () {
+        if (!self.conversationID) return;
+        renameForm.hidden = false;
+        if (titleNode) titleNode.hidden = true;
+        if (renameStart) renameStart.hidden = true;
+        if (renameInput) { renameInput.focus(); if (renameInput.select) renameInput.select(); }
+      };
+      var closeRename = function () {
+        renameForm.hidden = true;
+        if (titleNode) titleNode.hidden = false;
+        if (renameStart) renameStart.hidden = false;
+      };
+      if (renameStart) renameStart.addEventListener("click", openRename);
+      if (renameCancel) renameCancel.addEventListener("click", closeRename);
+      if (renameInput) renameInput.addEventListener("keydown", function (event) {
+        if (event.key === "Escape") { event.preventDefault(); closeRename(); }
+      });
+      renameForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var title = renameInput ? renameInput.value.trim() : "";
+        if (!title) { closeRename(); return; }
+        self.renameConversation(title);
+        closeRename();
+      });
+    }
     var deleteForm = this.root.querySelector("[data-chat-delete-form]");
     if (deleteForm) deleteForm.addEventListener("submit", function (event) {
       event.preventDefault();
