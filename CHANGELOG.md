@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-17
+
+### Added
+- **Collapsible sidebar (desktop)**: a panel button in the sidebar header collapses it and lets the workspace fill the screen; a "Show sidebar" button appears top-left to restore it. State persists per browser (localStorage); mobile drawer behaviour unchanged.
+
+### Fixed
+- Chat message **Copy** button is now a styled ghost chip with a copy icon (and "Copied" feedback) instead of a default-looking button.
+- Purchase/sales line table: fixed column widths give Quantity and Unit price readable inputs, a narrower VAT rate select, a wider Account select, and enough room for the VAT code, Total and Remove columns.
+- Sidebar collapse grid fix keeps the workspace in the second grid column so content doesn't collapse when the sidebar is hidden.
+
 ## [1.8.0] - 2026-12-17
 
 ### Fixed
