@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-17
+
+### Added
+- **Document processing with the configured provider**: Settings → Assistant → Provider configuration has a "Use this provider for document processing" option (migration `0032_document_processing.sql`). When enabled, Purchases → Import invoice sends the uploaded PDF (and the local text layer when available) to the configured LLM with a strict prompt to return supplier, business ID, invoice number, dates, currency, net/VAT/gross totals, VAT rate, IBAN and reference as JSON. Proposed values are stored as low-confidence review fields (`ai_extracted` on `purchase_imports`, migration `0033_purchase_import_ai.sql`), marked in the review with an AI notice, and never posted automatically. Provider failure falls back to the local text layer with a warning. Scans can be read when the chosen model supports PDF input.
+
 ## [1.20.0] - 2026-12-17
 
 ### Changed
