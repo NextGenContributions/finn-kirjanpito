@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -23,7 +24,7 @@ func TestRedesignedNavigation(t *testing.T) {
 		{
 			name: "English admin on filtered sales",
 			view: baseView{Lang: "en", Authenticated: true, IsAdmin: true, ActiveNav: "sales", CurrentPath: "/sales?status=sent"},
-			want: []string{`href="/sales" class="nav-link is-active" aria-current="page"`, `aria-controls="primary-nav"`, `data-nav-drawer`, `href="/assistant"`, `href="/products"`, `href="#main-content"`},
+			want: []string{`href="/sales" class="nav-link is-active" aria-current="page"`, `name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"`, `data-nav-toggle aria-expanded="false" aria-controls="primary-nav"`, `data-nav-drawer`, `href="/assistant"`, `href="/products"`, `href="#main-content"`},
 		},
 		{
 			name: "Finnish member with assistant disabled",
@@ -43,6 +44,26 @@ func TestRedesignedNavigation(t *testing.T) {
 				t.Error("desktop and mobile should share one primary navigation")
 			}
 		})
+	}
+}
+
+func TestMobileLayoutRenderCSP(t *testing.T) {
+	pages, err := loadTemplates()
+	if err != nil {
+		t.Fatal(err)
+	}
+	externalScript := regexp.MustCompile(`(?i)<script\s+src="/static/[^"]+\.js"(?:\s+defer)?\s*>\s*</script>`)
+	inline := regexp.MustCompile(`(?i)\s(?:style|on[a-z]+)\s*=|<(?:style|script)\b`)
+	for _, authenticated := range []bool{false, true} {
+		view := salesListView{baseView: baseView{Lang: "en", Authenticated: authenticated, AssistantEnabled: true}}
+		html := renderUI(t, pages, "sales_list.html", "layout.html", view,
+			`name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"`)
+		if authenticated && (!strings.Contains(html, `data-nav-toggle aria-expanded="false"`) || !strings.Contains(html, `data-nav-drawer`)) {
+			t.Error("authenticated mobile navigation hooks are missing")
+		}
+		if match := inline.FindString(externalScript.ReplaceAllString(html, "")); match != "" {
+			t.Errorf("rendered inline style or script: %s", match)
+		}
 	}
 }
 

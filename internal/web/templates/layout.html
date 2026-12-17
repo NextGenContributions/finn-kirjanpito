@@ -2,7 +2,7 @@
 <html lang="{{.Lang}}" data-theme="{{.Theme}}" data-default-vat-bp="{{.DefaultVATBP}}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{{T .Lang .TitleKey}} — {{T .Lang "app.name"}}</title>
   <script src="/static/theme-init.js"></script>
   <link rel="stylesheet" href="/static/app.css">
@@ -123,6 +123,7 @@
     data-chat-i18n="{{.ChatI18nJSON}}" role="dialog" aria-modal="false"
     aria-labelledby="fk-chat-widget-title" tabindex="-1" hidden>
     <header class="fk-chat-header" data-chat-drag-handle>
+      <span class="fk-chat-sheet-handle" aria-hidden="true"></span>
       <h2 id="fk-chat-widget-title" class="fk-chat-title" data-chat-title>{{T .Lang "assistant.widget_title"}}</h2>
       <div class="fk-chat-header-actions">
         <button type="button" class="btn btn-icon btn-ghost" data-chat-conversations aria-expanded="false"

@@ -88,7 +88,7 @@
   <section class="card stack-md">
     <h2 class="section-title">{{T .Lang "deadlines.list_title"}}</h2>
     {{if .Rows}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>

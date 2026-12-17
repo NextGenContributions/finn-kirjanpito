@@ -148,7 +148,7 @@
     <div><dt>{{T .Lang "alloc.outstanding"}}</dt><dd><strong>{{FormatEUR .Outstanding .Lang}}</strong></dd></div>
   </dl>
   {{if .Payments}}
-  <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
     <table class="data-table">
       <thead><tr><th>{{T .Lang "common.date"}}</th><th class="num">{{T .Lang "common.amount"}}</th><th>{{T .Lang "alloc.source"}}</th><th>{{T .Lang "common.status"}}</th><th></th></tr></thead>
       <tbody>

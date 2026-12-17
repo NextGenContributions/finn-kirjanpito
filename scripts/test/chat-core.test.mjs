@@ -282,6 +282,8 @@ test("server-rendered library attach selects the chat tab", () => {
 
 test("widget launcher and minimize controls open and close the widget", () => {
   const oldDocument = globalThis.document;
+  const oldMatchMedia = globalThis.matchMedia;
+  globalThis.matchMedia = () => ({matches: false});
   const listeners = {};
   const launcher = {
     addEventListener: (name, fn) => { listeners.launch = fn; },
@@ -313,7 +315,17 @@ test("widget launcher and minimize controls open and close the widget", () => {
     assert.equal(launcherWrap.hidden, false);
   } finally {
     globalThis.document = oldDocument;
+    globalThis.matchMedia = oldMatchMedia;
   }
+});
+
+test("mobile sheet tracks the visual viewport and only dismisses deliberate downward swipes", () => {
+  assert.deepEqual(WidgetGeometry.mobileViewport({offsetTop: 24, height: 480}, 844), {top: 24, height: 480});
+  assert.deepEqual(WidgetGeometry.mobileViewport(null, 844), {top: 0, height: 844});
+  assert.equal(WidgetGeometry.shouldMinimizeSheet(10, 100), true);
+  assert.equal(WidgetGeometry.shouldMinimizeSheet(100, 100), false);
+  assert.equal(WidgetGeometry.shouldMinimizeSheet(0, 80), false);
+  assert.equal(WidgetGeometry.shouldMinimizeSheet(0, -100), false);
 });
 
 test("dynamic library attach selects the chat tab", () => {

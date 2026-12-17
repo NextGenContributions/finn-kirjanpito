@@ -31,7 +31,7 @@
   {{end}}
 
   <section class="card stack-md">
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>
@@ -162,7 +162,7 @@
       {{if .AIAssisted}}<span class="badge badge-warn">{{T $.Lang "purchases.import_ai"}}</span>{{end}}
     </p>
     {{if .DuplicateReason}}<p>{{T $.Lang "purchases.import_duplicate_reason"}}: {{.DuplicateReason}}</p>{{end}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead><tr><th>{{T $.Lang "purchases.import_field"}}</th><th>{{T $.Lang "purchases.import_value"}}</th><th>{{T $.Lang "purchases.import_source"}}</th><th>{{T $.Lang "purchases.import_snippet"}}</th><th class="num">{{T $.Lang "purchases.import_confidence"}}</th></tr></thead>
         <tbody>

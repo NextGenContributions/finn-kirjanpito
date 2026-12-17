@@ -33,7 +33,7 @@
   <section class="card stack-sm" id="allocation-preview">
     <h2 class="section-title">{{T .Lang "alloc.preview_title"}}</h2>
     <p class="field-hint">{{T .Lang "alloc.preview_hint"}}</p>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead><tr><th>{{T .Lang "common.account"}}</th><th>{{T .Lang "common.description"}}</th><th class="num">{{T .Lang "common.debit"}}</th><th class="num">{{T .Lang "common.credit"}}</th></tr></thead>
         <tbody>
@@ -71,7 +71,7 @@
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
     <h2 class="section-title">{{T .Lang "alloc.open_invoices"}}</h2>
     {{if .Data.OpenInvoices}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead><tr><th>{{T .Lang "alloc.invoice"}}</th><th>{{T .Lang "common.due_date"}}</th><th class="num">{{T .Lang "alloc.gross"}}</th><th class="num">{{T .Lang "alloc.paid"}}</th><th class="num">{{T .Lang "alloc.outstanding"}}</th><th class="num">{{T .Lang "alloc.apply"}}</th></tr></thead>
         <tbody>

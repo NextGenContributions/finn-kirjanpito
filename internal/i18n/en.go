@@ -1,6 +1,7 @@
 package i18n
 
 var enMessages = map[string]string{
+	"common.scroll_table":                      "Table (scroll horizontally for more)",
 	"incometax.title":                          "Income tax workpaper",
 	"incometax.subtitle":                       "Financial year %s – %s · tax year %d · corporate rate %s",
 	"incometax.export_csv":                     "Export CSV for 6B",
@@ -1862,7 +1863,7 @@ var enMessages = map[string]string{
 	"yearend.stage_filing":                      "5. Filing",
 	"yearend.stage_filing_why":                  "Track the corporate tax return (6B) and the PRH filing separately. Printing or exporting never marks anything filed.",
 	"yearend.readiness_ready":                   "All checks pass — the year can be signed off and sealed.",
-	"yearend.readiness_not_ready":               "Checks that still block the seal: %s",
+	"yearend.readiness_not_ready":               "Checks that still block the seal: %d",
 	"yearend.col_check":                         "Check",
 	"yearend.col_detail":                        "What we found",
 	"yearend.fix_link":                          "Fix",

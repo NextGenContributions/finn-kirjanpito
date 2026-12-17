@@ -108,7 +108,7 @@
   </section>
   {{else}}
   <section class="card stack-md">
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>
@@ -215,7 +215,7 @@
     <h2 class="section-title">{{T .Lang "credit.list_title"}}</h2>
     <p>{{T .Lang "credit.remaining"}}: <strong>{{FormatEUR .RemainingGross .Lang}}</strong> · {{T .Lang "sales.outstanding"}}: <strong>{{FormatEUR .Invoice.OutstandingGrossCents .Lang}}</strong></p>
     {{if .CreditNotes}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>
@@ -305,7 +305,7 @@
             <input id="sc-reason" type="text" name="reason" maxlength="500" required>
           </div>
         </div>
-        <div class="table-wrap">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
           <table class="data-table">
             <thead>
               <tr>

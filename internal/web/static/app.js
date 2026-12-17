@@ -42,6 +42,7 @@
     });
     navDrawer.addEventListener("click", function (event) {
       if (event.target === navDrawer) navDrawer.close();
+      else if (event.target.closest("a[href]")) navDrawer.close();
     });
     navDrawer.addEventListener("close", function () {
       navSlot.appendChild(navMenu);

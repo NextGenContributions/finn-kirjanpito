@@ -38,7 +38,7 @@
     </div>
     {{end}}
     {{if $.ActiveItems}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead><tr><th>{{T $.Lang "opening.col_kind"}}</th><th>{{T $.Lang "opening.col_party"}}</th><th>{{T $.Lang "opening.col_reference"}}</th><th>{{T $.Lang "opening.col_due"}}</th><th class="num">{{T $.Lang "opening.col_amount"}}</th><th>{{T $.Lang "opening.col_status"}}</th></tr></thead>
         <tbody>
@@ -100,7 +100,7 @@
     <section class="card stack-md">
       <h2 class="section-title">{{T .Lang "opening.step_balances"}}</h2>
       <p class="field-hint">{{T .Lang "opening.balances_hint"}}</p>
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
         <table class="data-table">
           <thead><tr><th>{{T .Lang "accounts.code"}}</th><th>{{T .Lang "opening.col_account"}}</th><th>{{T .Lang "accounts.type"}}</th><th class="num">{{T .Lang "opening.col_amount"}}</th><th class="num">{{T .Lang "opening.col_comparative"}}</th></tr></thead>
           <tbody>
@@ -119,7 +119,7 @@
       <details>
         <summary>{{T .Lang "opening.pl_title"}}</summary>
         <p class="field-hint">{{T .Lang "opening.pl_hint"}}</p>
-        <div class="table-wrap">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
           <table class="data-table">
             <thead><tr><th>{{T .Lang "accounts.code"}}</th><th>{{T .Lang "opening.col_account"}}</th><th class="num">{{T .Lang "opening.col_ytd"}}</th><th class="num">{{T .Lang "opening.col_comparative"}}</th></tr></thead>
             <tbody>
@@ -181,7 +181,7 @@
       <h2 class="section-title">{{T $.Lang "opening.step_preview"}}</h2>
       <span class="badge">{{T $.Lang "opening.cutover"}}: {{.Input.CutoverDate}}</span>
     </div>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <tbody>
           <tr><th>{{T $.Lang "opening.total_assets"}}</th><td class="num">{{FormatEUR .TotalAssetsCents $.Lang}}</td></tr>
@@ -208,7 +208,7 @@
     {{end}}
     {{if .Lines}}
     <h3>{{T $.Lang "opening.entry_title"}}</h3>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead><tr><th>{{T $.Lang "accounts.code"}}</th><th>{{T $.Lang "opening.col_account"}}</th><th class="num">{{T $.Lang "opening.col_debit"}}</th><th class="num">{{T $.Lang "opening.col_credit"}}</th></tr></thead>
         <tbody>
@@ -273,7 +273,7 @@
   {{if .History}}
   <section class="card stack-md">
     <h2 class="section-title">{{T .Lang "opening.history_title"}}</h2>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead><tr><th>#</th><th>{{T .Lang "opening.col_status"}}</th><th>{{T .Lang "opening.cutover"}}</th><th>{{T .Lang "opening.col_updated"}}</th><th>{{T .Lang "opening.col_note"}}</th></tr></thead>
         <tbody>

@@ -26,7 +26,7 @@
     <p class="muted-note">{{T .Lang "settings.backup_dir_note" .BackupsDir}}</p>
 
     {{if .Backups}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>

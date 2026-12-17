@@ -43,7 +43,7 @@
     <h2 class="section-title">2. {{T .Lang "incometax.step2"}}</h2>
     <p>{{T .Lang "incometax.step2_help"}}</p>
     {{if .WP.Adjustments}}
-    <div class="table-wrap"><table class="data-table">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table">
       <thead><tr><th>{{T .Lang "incometax.category"}}</th><th>{{T .Lang "incometax.booked"}}</th><th>{{T .Lang "incometax.effect"}}</th><th>{{T .Lang "incometax.legal_source"}}</th><th>{{T .Lang "incometax.note"}}</th>{{if and $.IsAdmin (not $.IsPrint) (not $.WP.Recorded)}}<th></th>{{end}}</tr></thead>
       <tbody>{{range .WP.Adjustments}}<tr data-adjustment="{{.Category}}">
         <td>{{T $.Lang (printf "incometax.cat_%s" .Category)}}</td>
@@ -73,7 +73,7 @@
     <h2 class="section-title">3. {{T .Lang "incometax.step3"}}</h2>
     <p>{{T .Lang "incometax.step3_help"}}</p>
     {{if .WP.Losses}}
-    <div class="table-wrap"><table class="data-table" data-loss-pool>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table" data-loss-pool>
       <thead><tr><th>{{T .Lang "incometax.loss_year"}}</th><th>{{T .Lang "incometax.loss_source"}}</th><th>{{T .Lang "incometax.loss_original"}}</th><th>{{T .Lang "incometax.loss_used_before"}}</th><th>{{T .Lang "incometax.loss_available"}}</th><th>{{T .Lang "incometax.loss_used_now"}}</th><th>{{T .Lang "incometax.loss_remaining"}}</th><th>{{T .Lang "incometax.loss_last"}}</th>{{if and $.IsAdmin (not $.IsPrint)}}<th></th>{{end}}</tr></thead>
       <tbody>{{range .WP.Losses}}<tr data-loss-year="{{.LossYear}}">
         <td>{{.LossYear}} ({{T $.Lang "incometax.tax_year"}} {{.TaxYear}})</td>
@@ -100,7 +100,7 @@
 
   <section class="card stack-md" id="step-summary">
     <h2 class="section-title">4. {{T .Lang "incometax.step4"}}</h2>
-    <div class="table-wrap"><table class="data-table" data-income-tax-steps>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table" data-income-tax-steps>
       <thead><tr><th>{{T .Lang "incometax.step"}}</th><th>{{T .Lang "common.amount"}}</th></tr></thead>
       <tbody>{{range .WP.Steps}}<tr data-step="{{.Key}}"><td>{{.Explanation}}</td><td>{{FormatEUR .AmountCents $.Lang}}</td></tr>{{end}}</tbody>
     </table></div>
@@ -111,7 +111,7 @@
     <h2 class="section-title">5. {{T .Lang "incometax.step5"}}</h2>
     <p>{{T .Lang "incometax.step5_help"}}</p>
     {{if .WP.Lines}}
-    <div class="table-wrap"><table class="data-table" data-income-tax-lines>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table" data-income-tax-lines>
       <thead><tr><th>{{T .Lang "incometax.account"}}</th><th>{{T .Lang "common.debit"}}</th><th>{{T .Lang "common.credit"}}</th></tr></thead>
       <tbody>{{range .WP.Lines}}<tr><td>{{.AccountCode}}</td><td>{{if .DebitCents}}{{FormatEUR .DebitCents $.Lang}}{{end}}</td><td>{{if .CreditCents}}{{FormatEUR .CreditCents $.Lang}}{{end}}</td></tr>{{end}}</tbody>
     </table></div>
@@ -144,7 +144,7 @@
   {{if .WP.History}}
   <section class="card stack-md" id="history">
     <h2 class="section-title">{{T .Lang "incometax.history"}}</h2>
-    <div class="table-wrap"><table class="data-table">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table">
       <thead><tr><th>#</th><th>{{T .Lang "incometax.posting_date"}}</th><th>{{T .Lang "incometax.taxable"}}</th><th>{{T .Lang "incometax.tax"}}</th><th>{{T .Lang "incometax.entry"}}</th><th>{{T .Lang "incometax.status"}}</th></tr></thead>
       <tbody>{{range .WP.History}}<tr>
         <td>{{.ID}}</td><td>{{.PostingDate}}</td><td>{{FormatEUR .TaxableCents $.Lang}}</td><td>{{FormatEUR .TaxCents $.Lang}}</td>

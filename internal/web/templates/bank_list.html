@@ -160,7 +160,7 @@
   <section class="card stack-sm" id="statement-history">
     <h2 class="section-title">{{T .Lang "bank.recent_imports"}}</h2>
     <p class="field-hint">{{T .Lang "bank.cutoff_hint"}}</p>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>

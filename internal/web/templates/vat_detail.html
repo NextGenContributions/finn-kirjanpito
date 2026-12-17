@@ -75,7 +75,7 @@
   <section class="card stack-md" id="vat-revisions" data-active-revision="{{$f.ActiveRevision}}">
     <h2 class="section-title">{{T .Lang "vat.revisions_title"}}</h2>
     <p class="field-hint">{{T .Lang "vat.revisions_hint"}}</p>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr><th>{{T .Lang "vat.revision"}}</th><th>{{T .Lang "vat.stage"}}</th><th>{{T .Lang "vat.confirmed_at"}}</th><th class="num">308</th><th></th></tr>
@@ -110,7 +110,7 @@
       <div class="stack-sm" id="vat-correction-delta" data-delta-payable-cents="{{.DeltaPayableCents}}">
         <p><strong>{{T $.Lang "vat.correction_of" .PreviousLabel}}</strong> {{T $.Lang "vat.correction_reason"}}: {{.Reason}}</p>
         {{if .Delta}}
-        <div class="table-wrap">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
           <table class="data-table table-compact">
             <thead><tr><th>{{T $.Lang "vat.field"}}</th><th class="num">{{T $.Lang "vat.delta_previous"}}</th><th class="num">{{T $.Lang "vat.delta_current"}}</th><th class="num">{{T $.Lang "vat.delta"}}</th></tr></thead>
             <tbody>
@@ -220,7 +220,7 @@
     </div>
     {{end}}
     {{if $f.Settlements}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead><tr><th>{{T .Lang "common.date"}}</th><th>{{T .Lang "vat.settlement_kind"}}</th><th class="num">{{T .Lang "vat.amount"}}</th><th>{{T .Lang "vat.bank_reference"}}</th><th>{{T .Lang "vat.revision"}}</th><th></th></tr></thead>
         <tbody>
@@ -299,7 +299,7 @@
     {{with $f.ReopenReason}}<p>{{T $.Lang "vat.reopen_reason"}}: {{.}}</p>{{end}}
     {{if $f.MovedEventIDs}}<div class="alert alert-error">{{T .Lang "vat.err_silent_move"}}</div>{{end}}
     {{if $f.PendingDelta}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table table-compact" id="vat-pending-delta">
         <thead><tr><th>{{T .Lang "vat.field"}}</th><th class="num">{{$f.ActiveLabel}}</th><th class="num">{{T .Lang "vat.delta_current"}}</th><th class="num">{{T .Lang "vat.delta"}}</th></tr></thead>
         <tbody>
@@ -356,7 +356,7 @@
     <p class="why-box" data-field="{{.NilField}}">{{if .Summary.CanConfirm}}{{T .Lang "vat.nil_notice"}}{{else}}{{.NilField}} — {{T .Lang "vatbox.no_activity"}}{{end}}</p>
     {{else}}
     {{if .Summary.CanConfirm}}<p class="why-box">{{T .Lang "vat.guide_intro"}}</p>{{end}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table" id="vat-boxes">
         <thead>
           <tr>
@@ -386,7 +386,7 @@
     {{if .Info}}
     <h3 class="section-title">{{T .Lang "vat.info_title"}}</h3>
     <p class="field-hint">{{T .Lang "vat.info_hint"}}</p>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <tbody>
           {{range .Info}}
@@ -419,7 +419,7 @@
     <div class="alert alert-success">{{T .Lang "vat.ledger_ok"}}</div>
     {{end}}
     <p class="field-hint">{{T .Lang "vat.reconciliation_hint"}}</p>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr><th></th><th class="num">{{T .Lang "vat.side_events"}}</th><th class="num">{{T .Lang "vat.side_ledger"}}</th></tr>
@@ -431,7 +431,7 @@
         </tbody>
       </table>
     </div>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>
@@ -465,7 +465,7 @@
     <details>
       <summary>{{T .Lang "vat.events_title" (len .Summary.Events)}}</summary>
       <p class="field-hint">{{T .Lang "vat.events_hint"}}</p>
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
         <table class="data-table">
           <thead>
             <tr>

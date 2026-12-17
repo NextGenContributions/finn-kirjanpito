@@ -27,7 +27,7 @@
   <section class="card stack-md">
     <p class="why-box">{{T .Lang "settings.locks_why"}}</p>
     {{if .Locks}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>
@@ -94,7 +94,7 @@
   {{if .Released}}
   <section class="card stack-md">
     <h2 class="section-title">{{T .Lang "settings.released_locks_title"}}</h2>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>

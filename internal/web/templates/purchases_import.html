@@ -54,7 +54,7 @@
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <input type="hidden" name="revision" value="{{$imp.Revision}}">
     {{end}}
-      <div class="table-wrap">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
         <table class="data-table">
           <thead>
             <tr>
@@ -120,7 +120,7 @@
 
     {{if $imp.Edits}}
     <h2 class="section-title">{{T .Lang "purchases.import_edits"}}</h2>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <tbody>
           {{range $imp.Edits}}

@@ -28,7 +28,7 @@
     </dl>
     {{if eq .Note.Purpose "error_correction"}}<p class="why-box">{{T .Lang "credit.error_correction_note"}}</p>{{else}}<p class="why-box">{{T .Lang "credit.commercial_note"}}</p>{{end}}
     {{if .Note.LegacyReversal}}<p class="alert alert-warn">{{T .Lang "credit.legacy_note"}}</p>{{end}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>

@@ -37,7 +37,7 @@
       <p><a href="/journal/{{.SourceEntry}}">{{T $.Lang "schedules.source_entry"}}</a> ·
         <a href="/journal/{{.InitialEntry}}">{{T $.Lang "schedules.reclassification"}}</a> · {{FormatEUR .AmountCents $.Lang}}</p>
       {{if .CancelEntry}}<p><a href="/journal/{{DerefInt64 .CancelEntry}}">{{T $.Lang "schedules.cancelled"}}</a> — {{.CancelReason}}</p>{{end}}
-      <div class="table-wrap"><table class="data-table">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table">
         <thead><tr><th>{{T $.Lang "schedules.start"}}</th><th>{{T $.Lang "schedules.period_end"}}</th><th>{{T $.Lang "common.net"}}</th><th>{{T $.Lang "nav.journal"}}</th></tr></thead>
         <tbody>{{range .Periods}}<tr><td>{{.StartDate}}</td><td>{{.EndDate}}</td><td>{{FormatEUR .Cents $.Lang}}</td><td>
           {{if .EntryID}}<a href="/journal/{{DerefInt64 .EntryID}}">#{{DerefInt64 .EntryID}}</a>

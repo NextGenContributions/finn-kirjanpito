@@ -20,7 +20,7 @@
   <section class="card stack-md">
     <h2 class="section-title">{{T .Lang "schedules.preview"}} — {{.Year}}</h2>
     {{if .Assets}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead><tr><th>{{T .Lang "yearend.asset_name"}}</th><th>{{T .Lang "schedules.category"}}</th>
           <th>{{T .Lang "yearend.asset_acquired"}}</th><th>{{T .Lang "common.account"}}</th>

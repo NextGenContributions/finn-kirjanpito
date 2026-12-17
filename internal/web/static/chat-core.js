@@ -1402,6 +1402,16 @@
     }, viewport);
   }
 
+  function mobileSheetViewport(viewport, layoutHeight) {
+    var top = Math.max(0, viewport ? viewport.offsetTop : 0);
+    var height = viewport ? viewport.height : layoutHeight;
+    return {top: top, height: Math.max(0, height)};
+  }
+
+  function shouldMinimizeSheet(dx, dy) {
+    return dy > 80 && dy > Math.abs(dx) * 1.5;
+  }
+
   function readWidgetState() {
     var saved = {};
     try { saved = JSON.parse(root.localStorage.getItem("fk_chat_ui_v2") || "{}"); } catch (error) {}
@@ -1419,7 +1429,10 @@
 
   function mountWidget(element) {
     var state = readWidgetState();
-    var geometry = clampWidgetGeometry(state, {width: root.innerWidth || 0, height: root.innerHeight || 0});
+    var mobileSheet = root.matchMedia("(max-width: 760px)");
+    var geometry = mobileSheet.matches
+      ? {w: state.w, h: state.h, right: state.right, bottom: state.bottom}
+      : clampWidgetGeometry(state, {width: root.innerWidth || 0, height: root.innerHeight || 0});
     var launcher = root.document && root.document.querySelector("[data-chat-launcher]");
     var launcherWrap = root.document && root.document.querySelector("[data-chat-launcher-wrap]");
     var dragHandle = element && element.querySelector("[data-chat-drag-handle]");
@@ -1458,16 +1471,29 @@
       element.style.setProperty("--chat-bottom", geometry.bottom + "px");
     }
 
+    function updateMobileSheet() {
+      var mobile = mobileSheet.matches;
+      if (root.document && root.document.body) {
+        root.document.body.classList.toggle("has-chat-sheet", mobile && state.open);
+      }
+      if (!mobile) return;
+      var viewport = mobileSheetViewport(root.visualViewport, root.innerHeight || 0);
+      element.style.setProperty("--chat-viewport-top", viewport.top + "px");
+      element.style.setProperty("--chat-viewport-height", viewport.height + "px");
+    }
+
     function setOpen(open, returnFocus) {
       state.open = Boolean(open);
       element.hidden = !state.open;
       if (launcherWrap) launcherWrap.hidden = state.open;
       if (launcher) launcher.setAttribute("aria-expanded", state.open ? "true" : "false");
       if (!state.open) session.closePopover();
+      updateMobileSheet();
       saveState();
       if (state.open) {
         var input = element.querySelector("[data-chat-message], [data-chat-input], [name=message]");
-        if (input && !input.disabled) input.focus();
+        if (mobileSheet.matches) element.focus();
+        else if (input && !input.disabled) input.focus();
         else {
           var stop = element.querySelector("[data-chat-stop]");
           if (stop && !stop.hidden) stop.focus();
@@ -1498,6 +1524,7 @@
       var startY = 0;
       var start = null;
       handle.addEventListener("pointerdown", function (event) {
+        if (mobileSheet.matches) return;
         if (event.button !== 0 || !isResize && event.target.closest("button, a, input, [data-chat-conversation-list]")) return;
         event.preventDefault();
         activePointer = event.pointerId;
@@ -1542,18 +1569,43 @@
     bindPointer(dragHandle, false);
     bindPointer(resizeHandle, true);
 
+    if (dragHandle) {
+      var sheetStart = null;
+      dragHandle.addEventListener("touchstart", function (event) {
+        if (!mobileSheet.matches || event.touches.length !== 1 || event.target.closest("button, a, input")) return;
+        sheetStart = {x: event.touches[0].clientX, y: event.touches[0].clientY};
+      }, {passive: true});
+      dragHandle.addEventListener("touchend", function (event) {
+        if (sheetStart && event.changedTouches.length &&
+          shouldMinimizeSheet(event.changedTouches[0].clientX - sheetStart.x, event.changedTouches[0].clientY - sheetStart.y)) {
+          setOpen(false, true);
+        }
+        sheetStart = null;
+      });
+      dragHandle.addEventListener("touchcancel", function () { sheetStart = null; });
+    }
+
     if (launcher) launcher.addEventListener("click", function () { setOpen(true, false); });
     var minimize = element && element.querySelector("[data-chat-minimize]");
-    if (minimize) minimize.addEventListener("click", function () { setOpen(false, false); });
+    if (minimize) minimize.addEventListener("click", function () { setOpen(false, true); });
     if (dragHandle) dragHandle.addEventListener("dblclick", function (event) {
-      if (!event.target.closest("button, a, input")) resetGeometry();
+      if (!mobileSheet.matches && !event.target.closest("button, a, input")) resetGeometry();
     });
-    if (resizeHandle) resizeHandle.addEventListener("dblclick", resetGeometry);
+    if (resizeHandle) resizeHandle.addEventListener("dblclick", function () {
+      if (!mobileSheet.matches) resetGeometry();
+    });
     if (root.addEventListener) root.addEventListener("resize", function () {
-      geometry = clampWidgetGeometry(geometry, {width: root.innerWidth || 0, height: root.innerHeight || 0});
-      applyGeometry();
-      saveState();
+      updateMobileSheet();
+      if (!mobileSheet.matches) {
+        geometry = clampWidgetGeometry(geometry, {width: root.innerWidth || 0, height: root.innerHeight || 0});
+        applyGeometry();
+        saveState();
+      }
     });
+    if (root.visualViewport) {
+      root.visualViewport.addEventListener("resize", updateMobileSheet);
+      root.visualViewport.addEventListener("scroll", updateMobileSheet);
+    }
     if (root.document) {
       root.document.addEventListener("pointerdown", function (event) {
         if (!session.popoverState.isOpen()) return;
@@ -1681,7 +1733,9 @@
     WidgetGeometry: Object.freeze({
       clamp: clampWidgetGeometry,
       drag: dragWidgetGeometry,
-      resize: resizeWidgetGeometry
+      resize: resizeWidgetGeometry,
+      mobileViewport: mobileSheetViewport,
+      shouldMinimizeSheet: shouldMinimizeSheet
     }),
     PopoverState: createPopoverState,
     mountWidget: mountWidget,

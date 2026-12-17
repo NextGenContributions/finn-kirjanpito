@@ -1,6 +1,7 @@
 package i18n
 
 var fiMessages = map[string]string{
+	"common.scroll_table":                      "Taulukko (vieritä vaakasuunnassa)",
 	"incometax.title":                          "Tuloverolaskelma",
 	"incometax.subtitle":                       "Tilikausi %s – %s · verovuosi %d · yhteisöverokanta %s",
 	"incometax.export_csv":                     "Vie CSV (6B)",
@@ -1862,7 +1863,7 @@ var fiMessages = map[string]string{
 	"yearend.stage_filing":                      "5. Ilmoitukset",
 	"yearend.stage_filing_why":                  "Seuraa veroilmoitusta (6B) ja PRH-ilmoitusta erikseen. Tulostus tai vienti ei koskaan merkitse mitään ilmoitetuksi.",
 	"yearend.readiness_ready":                   "Kaikki tarkistukset ovat kunnossa — tilikausi voidaan allekirjoittaa ja sulkea.",
-	"yearend.readiness_not_ready":               "Sulkemisen estävät vielä: %s",
+	"yearend.readiness_not_ready":               "Sulkemisen estävät vielä: %d",
 	"yearend.col_check":                         "Tarkistus",
 	"yearend.col_detail":                        "Havainto",
 	"yearend.fix_link":                          "Korjaa",

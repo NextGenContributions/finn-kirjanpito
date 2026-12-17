@@ -9,7 +9,7 @@
     </div>
   </header>
   {{if .Lists}}
-  <section class="card table-wrap">
+  <section class="card table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
     <table class="data-table">
       <thead><tr>
         <th>{{T .Lang "common.period"}}</th>

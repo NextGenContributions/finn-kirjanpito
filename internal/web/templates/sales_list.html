@@ -84,7 +84,7 @@
       <a class="btn btn-ghost btn-sm" href="/credit-notes/csv">{{T .Lang "common.export_csv"}}</a>
     </div>
     {{if .CreditNotes}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>

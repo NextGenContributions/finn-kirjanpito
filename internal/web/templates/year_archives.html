@@ -26,7 +26,7 @@
     <div class="alert alert-success" role="status" data-archive-ok>{{T $.Lang "archive.report_ok" .FilesChecked}}</div>
     {{else}}
     <div class="alert alert-error" role="alert" data-archive-failed>{{T $.Lang "archive.report_failed" (len .Problems)}}</div>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead><tr><th>{{T $.Lang "archive.col_problem"}}</th><th>{{T $.Lang "archive.col_file"}}</th><th>{{T $.Lang "archive.col_detail"}}</th></tr></thead>
         <tbody>
@@ -44,7 +44,7 @@
   <section class="card stack-md">
     <h2>{{T .Lang "archive.list_title"}}</h2>
     {{if .Archives}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table" data-archive-list>
         <thead>
           <tr>

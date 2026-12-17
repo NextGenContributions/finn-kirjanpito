@@ -22,7 +22,7 @@
   {{else}}<p class="alert alert-warn" data-unreconciled>{{T .Lang "balance_spec.gate_fail"}}</p>{{end}}
   <p>{{T .Lang (printf "balance_spec.prior_%s" .Spec.PriorSource)}} {{.Spec.PriorDate}}</p>
   {{if .Spec.PriorPeriodMismatch}}<p class="alert alert-warn">{{T .Lang "balance_spec.prior_mismatch"}}</p>{{end}}
-  <div class="table-wrap">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
     <table class="data-table">
       <thead><tr>
         <th>{{T .Lang "balance_spec.account"}}</th>
@@ -51,7 +51,7 @@
       <h3>{{.Code}} {{if eq $.Lang "fi"}}{{.NameFI}}{{else}}{{.NameEN}}{{end}}</h3>
       {{if .Inventory}}<p>{{T $.Lang "balance_spec.inventory"}}</p>{{end}}
       {{if .ScheduleKind}}<p{{if .ScheduleDifference}} class="alert alert-warn"{{end}}>{{T $.Lang "balance_spec.schedule"}}: {{FormatEUR .ScheduleCents $.Lang}} · {{T $.Lang "balance_spec.unreconciled"}}: {{FormatEUR .ScheduleDifference $.Lang}}</p>{{end}}
-      {{if .Movements}}<div class="table-wrap"><table class="data-table">
+      {{if .Movements}}<div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table">
         <thead><tr><th>{{T $.Lang "balance_spec.voucher"}}</th><th>{{T $.Lang "balance_spec.counterpart"}}</th><th class="num">{{T $.Lang "common.debit"}}</th><th class="num">{{T $.Lang "common.credit"}}</th><th class="num">{{T $.Lang "balance_spec.change"}}</th></tr></thead>
         <tbody>{{range .Movements}}<tr>
           <td>{{.Date}} · <a href="/journal/{{.EntryID}}">#{{.Voucher}}</a> {{.Description}}{{if .SupportReference}} · {{.SupportReference}}{{end}}{{if .OpeningImport}} ({{T $.Lang "balance_spec.opening_import"}}){{end}}</td>
@@ -71,31 +71,31 @@
       <h3>{{.Party}} · {{.Number}} · {{FormatEUR .OutstandingCents $.Lang}}</h3>
       <p>{{.Date}} · {{T $.Lang "balance_spec.due"}} {{.DueDate}} · {{T $.Lang (printf "balance_spec.age_%s" .Bucket)}}</p>
       {{if .HistoryDifferenceCents}}<p class="alert alert-warn">{{T $.Lang "balance_spec.unreconciled"}}: {{FormatEUR .HistoryDifferenceCents $.Lang}}</p>{{end}}
-      <table class="data-table"><tbody>{{range .History}}<tr>
+      <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table"><tbody>{{range .History}}<tr>
         <td>{{.Date}}</td><td><a href="/journal/{{.EntryID}}">#{{.Voucher}}</a></td><td>{{T $.Lang (printf "balance_spec.event_%s" .Kind)}} {{.Reference}}</td>
         <td class="num">{{FormatEUR .Cents $.Lang}}</td>
-      </tr>{{end}}</tbody></table>
+      </tr>{{end}}</tbody></table></div>
     </section>
     {{end}}
   </section>
   {{end}}
   {{if .Spec.FixedAssets}}
   <section class="stack-sm"><h2>{{T .Lang "yearend.assets_title"}}</h2>
-    <table class="data-table"><tbody>{{range .Spec.FixedAssets}}<tr>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table"><tbody>{{range .Spec.FixedAssets}}<tr>
       <th>#{{.ID}} {{.Name}}</th><td>{{.AcquiredDate}}{{if .OpeningDate}} ({{.OpeningDate}}){{end}}{{if .DisposedDate}} – {{.DisposedDate}}{{end}}
         {{if .DisposalEntry}} · <a href="/journal/{{.DisposalEntry}}">#{{.DisposalEntry}}</a>{{end}}</td>
       <td>{{.Account}}: {{FormatEUR .ClosingCostCents $.Lang}}{{if .AccumulatedAccount}} · {{.AccumulatedAccount}}: {{FormatEUR .AccumulatedCents $.Lang}}{{end}}</td>
       <td class="num">{{FormatEUR .NetCents $.Lang}}</td>
-    </tr>{{end}}</tbody></table>
+    </tr>{{end}}</tbody></table></div>
   </section>
   {{end}}
   {{if .Spec.Accruals}}
   <section class="stack-sm"><h2>{{T .Lang "schedules.accruals"}}</h2>
-    <table class="data-table"><tbody>{{range .Spec.Accruals}}<tr>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table"><tbody>{{range .Spec.Accruals}}<tr>
       <th>#{{.ID}} · {{.ClearingCode}}</th><td>{{.StartDate}} – {{.EndDate}}</td><td><a href="/journal/{{.SourceEntry}}">#{{.SourceEntry}}</a></td>
       <td>{{range .Periods}}{{.EndDate}}: {{FormatEUR .Cents $.Lang}}{{if .EntryID}} (<a href="/journal/{{.EntryID}}">#{{.EntryID}}</a>){{end}}<br>{{end}}</td>
       <td class="num">{{FormatEUR .ClosingCents $.Lang}}</td>
-    </tr>{{end}}</tbody></table>
+    </tr>{{end}}</tbody></table></div>
   </section>
   {{end}}
   {{if .Spec.VAT}}
@@ -107,11 +107,11 @@
       {{T $.Lang "balance_spec.vat_unlinked"}}: {{FormatEUR .UnlinkedCents $.Lang}} ·
       {{T $.Lang "balance_spec.unreconciled"}}: {{FormatEUR .DifferenceCents $.Lang}}</p>
     {{end}}
-    <table class="data-table"><tbody>{{range .Spec.VAT}}<tr>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table"><tbody>{{range .Spec.VAT}}<tr>
       <th>{{.Account}}</th><td>{{.Date}} · <a href="/journal/{{.EntryID}}">#{{.Voucher}}</a> · {{.Description}}</td>
       <td>{{if .Returns}}{{range .Returns}}{{.Label}}<br>{{end}}{{else}}{{T $.Lang "balance_spec.vat_unlinked"}}{{end}}</td>
       <td class="num">{{FormatEUR .Cents $.Lang}}</td>
-    </tr>{{end}}</tbody></table>
+    </tr>{{end}}</tbody></table></div>
   </section>
   {{end}}
 </section>

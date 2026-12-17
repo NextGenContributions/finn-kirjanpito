@@ -53,7 +53,7 @@
     <p class="why-box">{{T .Lang "yearend.assets_why"}}</p>
 
     {{if .Assets}}
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead>
           <tr>
@@ -279,7 +279,7 @@
       {{else if eq .Pack.ComparativesSource "sealed_version"}}{{with .Pack.Comparatives}}{{T $.Lang "yearend.comparatives_sealed_version" .Version}}{{end}}
       {{else}}{{T .Lang "yearend.comparatives_ledger_attested"}}{{end}}
     </p>
-    <div class="table-wrap">
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
       <table class="data-table">
         <thead><tr><th></th><th class="num">{{T .Lang "yearend.col_year" .Status.Year}}</th>{{if .Pack.Comparatives}}<th class="num">{{T .Lang "yearend.col_year" .PriorYear}}</th>{{end}}</tr></thead>
         <tbody>
@@ -358,7 +358,7 @@
       <p class="badge {{if .Verified}}badge-success{{else}}badge-danger{{end}}">{{if .Verified}}{{T $.Lang "yearend.version_verified"}}{{else}}{{T $.Lang "yearend.version_tampered"}}{{end}}</p>
       <p>{{T $.Lang "yearend.pack_preparer" .SignOff.Preparer}} · {{T $.Lang "yearend.pack_board_approved" .SignOff.BoardApprovedOn .SignOff.Signatories}}</p>
       {{if .SignOff.Audited}}<p>{{T $.Lang "yearend.pack_audit_notation" .SignOff.AuditorReportOn .SignOff.AuditorName}}</p>{{else}}<p>{{T $.Lang "yearend.pack_not_audited"}}</p>{{end}}
-      <table class="data-table table-compact">
+      <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}"><table class="data-table table-compact">
         <tbody>
           <tr><th>{{T $.Lang "yearend.hash_pack"}}</th><td><code>{{.PackHash}}</code></td></tr>
           <tr><th>{{T $.Lang "yearend.review_digest"}}</th><td><code>{{.ReviewDigest}}</code></td></tr>
@@ -368,7 +368,7 @@
           <tr><th>{{T $.Lang "yearend.hash_notes"}}</th><td><code>{{.NotesHash}}</code></td></tr>
           <tr><th>{{T $.Lang "yearend.hash_signoff"}}</th><td><code>{{.SignOffHash}}</code></td></tr>
         </tbody>
-      </table>
+      </table></div>
     </div>
     {{end}}
     {{if .Superseded}}
