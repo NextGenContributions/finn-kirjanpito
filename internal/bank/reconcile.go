@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
@@ -32,28 +31,22 @@ var (
 	ErrIgnoreReasonRequired = errors.New("ignore reason is required")
 )
 
-// BankImport represents a row in bank_imports.
-type BankImport struct {
-	ID                    int64
-	Filename              string
-	RowCount              int
-	StatementClosingCents *int64
-	ImportedBy            *int64
-	ImportedAt            string
-}
-
 // BankTransaction represents a row in bank_transactions.
 type BankTransaction struct {
-	ID             int64
-	ImportID       *int64
-	Date           string
-	AmountCents    int64
-	Description    string
-	Reference      string
-	MatchedType    string
-	MatchedID      *int64
-	JournalEntryID *int64
-	ImportedAt     string
+	ID                int64
+	ImportID          *int64
+	Date              string
+	AmountCents       int64
+	Description       string
+	Reference         string
+	Counterparty      string
+	Message           string
+	ArchivedReference string
+	SourceLine        *int64
+	MatchedType       string
+	MatchedID         *int64
+	JournalEntryID    *int64
+	ImportedAt        string
 }
 
 // MatchSuggestion is a rule-based candidate invoice for reconciling a bank transaction.
@@ -82,83 +75,26 @@ type ReconcileStatus struct {
 	DiffCents             int64
 }
 
-// ImportRows persists valid parsed bank statement rows and the optional statement closing balance.
-func ImportRows(ctx context.Context, db *sql.DB, filename string, rows []ParsedRow, statementClosingCents *int64, userID *int64) (int64, int, error) {
-	var valid []ParsedRow
-	for _, r := range rows {
-		if r.Error == "" {
-			valid = append(valid, r)
-		}
-	}
-	if len(valid) == 0 {
-		return 0, 0, ErrNoValidRows
-	}
-	filename = strings.TrimSpace(filename)
-	if filename == "" {
-		filename = "statement.csv"
-	}
-
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, 0, fmt.Errorf("begin import bank rows: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	res, err := tx.ExecContext(
-		ctx,
-		`INSERT INTO bank_imports (filename, row_count, statement_closing_cents, imported_by, imported_at)
-		 VALUES (?, ?, ?, ?, ?)`,
-		filename, len(valid), statementClosingCents, userID, now,
-	)
-	if err != nil {
-		return 0, 0, fmt.Errorf("insert bank_import: %w", err)
-	}
-	importID, err := res.LastInsertId()
-	if err != nil {
-		return 0, 0, fmt.Errorf("bank_import last insert id: %w", err)
-	}
-
-	for _, r := range valid {
-		if _, insErr := tx.ExecContext(
-			ctx,
-			`INSERT INTO bank_transactions (
-				import_id, date, amount_cents, description, reference, matched_type, matched_id, journal_entry_id, imported_at
-			) VALUES (?, ?, ?, ?, ?, '', NULL, NULL, ?)`,
-			importID, r.Date, r.AmountCents, r.Description, r.Reference, now,
-		); insErr != nil {
-			return 0, 0, fmt.Errorf("insert bank_transaction row %d: %w", r.RowNum, insErr)
-		}
-	}
-
-	if err := ledger.WriteAudit(ctx, tx, userID, "bank_csv_imported", "bank_imports", &importID, fmt.Sprintf("%s (%d rows)", filename, len(valid))); err != nil {
-		return 0, 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, fmt.Errorf("commit bank import: %w", err)
-	}
-	return importID, len(valid), nil
-}
-
 // ListTransactions returns bank transactions filtered by "unmatched", "matched", or "all",
 // attaching rule-based invoice suggestions for unmatched rows.
 func ListTransactions(ctx context.Context, q ledger.Querier, filter string) ([]TransactionView, error) {
 	where := ""
 	switch filter {
 	case "unmatched":
-		where = "WHERE matched_type = ''"
+		where = "AND matched_type = ''"
 	case "matched":
-		where = "WHERE matched_type != ''"
+		where = "AND matched_type != ''"
 	case "matched_only":
-		where = "WHERE matched_type NOT IN ('', 'ignored')"
+		where = "AND matched_type NOT IN ('', 'ignored')"
 	case "ignored":
-		where = "WHERE matched_type = 'ignored'"
+		where = "AND matched_type = 'ignored'"
 	}
 
 	query := fmt.Sprintf(`
-		SELECT id, import_id, date, amount_cents, description, reference, matched_type, matched_id, journal_entry_id, imported_at
+		SELECT id, import_id, date, amount_cents, description, reference, matched_type, matched_id, journal_entry_id, imported_at,
+			counterparty, message, archived_reference, source_line
 		FROM bank_transactions
-		%s
+		WHERE deleted_at IS NULL %s
 		ORDER BY date DESC, id DESC
 		LIMIT 500
 	`, where)
@@ -172,16 +108,17 @@ func ListTransactions(ctx context.Context, q ledger.Querier, filter string) ([]T
 	var txns []BankTransaction
 	for rows.Next() {
 		var t BankTransaction
-		var impID, mID, jeID sql.NullInt64
+		var impID, mID, jeID, sourceLine sql.NullInt64
 		if scanErr := rows.Scan(
 			&t.ID, &impID, &t.Date, &t.AmountCents, &t.Description, &t.Reference,
-			&t.MatchedType, &mID, &jeID, &t.ImportedAt,
+			&t.MatchedType, &mID, &jeID, &t.ImportedAt, &t.Counterparty, &t.Message, &t.ArchivedReference, &sourceLine,
 		); scanErr != nil {
 			return nil, fmt.Errorf("scan bank transaction: %w", scanErr)
 		}
 		t.ImportID = nullInt64Ptr(impID)
 		t.MatchedID = nullInt64Ptr(mID)
 		t.JournalEntryID = nullInt64Ptr(jeID)
+		t.SourceLine = nullInt64Ptr(sourceLine)
 		txns = append(txns, t)
 	}
 	if err := rows.Err(); err != nil {
@@ -524,7 +461,7 @@ func IgnoreTxn(ctx context.Context, db *sql.DB, txnID int64, reason string, user
 // CountUnmatchedTransactions returns the number of bank rows needing reconciliation.
 func CountUnmatchedTransactions(ctx context.Context, q ledger.Querier) (int, error) {
 	var count int
-	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM bank_transactions WHERE matched_type = ''`).Scan(&count); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM bank_transactions WHERE deleted_at IS NULL AND matched_type = ''`).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count unmatched bank transactions: %w", err)
 	}
 	return count, nil
@@ -544,66 +481,21 @@ func GetReconcileStatus(ctx context.Context, q ledger.Querier) (ReconcileStatus,
 		return ReconcileStatus{}, fmt.Errorf("query 1910 balance: %w", err)
 	}
 
-	var imp BankImport
-	var closing, impBy sql.NullInt64
-	err := q.QueryRowContext(
-		ctx,
-		`SELECT id, filename, row_count, statement_closing_cents, imported_by, imported_at
-		 FROM bank_imports
-		 ORDER BY id DESC
-		 LIMIT 1`,
-	).Scan(&imp.ID, &imp.Filename, &imp.RowCount, &closing, &impBy, &imp.ImportedAt)
+	imp, err := readImport(q.QueryRowContext(ctx, importSelect+` WHERE i.deleted_at IS NULL ORDER BY i.id DESC LIMIT 1`))
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return status, nil
 		}
 		return ReconcileStatus{}, fmt.Errorf("query latest bank import: %w", err)
 	}
-	imp.StatementClosingCents = nullInt64Ptr(closing)
-	imp.ImportedBy = nullInt64Ptr(impBy)
 	status.HasLatestImport = true
 	status.LatestImport = &imp
 	status.StatementClosingCents = imp.StatementClosingCents
 	if imp.StatementClosingCents != nil {
-		status.DiffCents = status.Ledger1910Cents - *imp.StatementClosingCents
-		status.Mismatch = status.DiffCents != 0
+		status.DiffCents = imp.LedgerDifferenceCents
+		status.Mismatch = imp.HasDifference()
 	}
 	return status, nil
-}
-
-// ListImports returns the most recent bank CSV imports.
-func ListImports(ctx context.Context, q ledger.Querier, limit int) ([]BankImport, error) {
-	if limit <= 0 {
-		limit = 20
-	}
-	rows, err := q.QueryContext(
-		ctx,
-		`SELECT id, filename, row_count, statement_closing_cents, imported_by, imported_at
-		 FROM bank_imports
-		 ORDER BY id DESC
-		 LIMIT ?`,
-		limit,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("list bank imports: %w", err)
-	}
-	defer rows.Close()
-
-	var out []BankImport
-	for rows.Next() {
-		var imp BankImport
-		var closing, impBy sql.NullInt64
-		if scanErr := rows.Scan(&imp.ID, &imp.Filename, &imp.RowCount, &closing, &impBy, &imp.ImportedAt); scanErr != nil {
-			return nil, fmt.Errorf("scan bank import: %w", scanErr)
-		}
-		imp.StatementClosingCents = nullInt64Ptr(closing)
-		imp.ImportedBy = nullInt64Ptr(impBy)
-		out = append(out, imp)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate bank imports: %w", err)
-	}
-	return out, nil
 }
 
 func getTxnInTx(ctx context.Context, q ledger.Querier, id int64) (BankTransaction, error) {
@@ -612,7 +504,7 @@ func getTxnInTx(ctx context.Context, q ledger.Querier, id int64) (BankTransactio
 	err := q.QueryRowContext(
 		ctx,
 		`SELECT id, import_id, date, amount_cents, description, reference, matched_type, matched_id, journal_entry_id, imported_at
-		 FROM bank_transactions WHERE id = ?`,
+		 FROM bank_transactions WHERE id = ? AND deleted_at IS NULL`,
 		id,
 	).Scan(
 		&t.ID, &impID, &t.Date, &t.AmountCents, &t.Description, &t.Reference,

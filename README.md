@@ -25,7 +25,7 @@ Most Finnish accounting tools assume you already speak Finnish accounting (*kirj
 - **Double-entry immutable ledger** — Balanced journal entries enforced in Go and SQLite triggers (`BEFORE UPDATE`/`BEFORE DELETE`), sequential numbering, reversal entries (`reverses`), period locks, audit log, and plain-language entry explanations.
 - **Sales invoicing & contacts** — Customer/supplier directory, draft editing, gap-free `YYYY-NNNN` numbering allocated server-side at finalisation, Finnish VAT rates resolved by tax point (`24%`→`25.5%` on 1 Sep 2024, `14%`→`13.5%` on 1 Jan 2026, `10%`), typed VAT codes (domestic, zero-rated export, EU goods/services, non-EU services, exempt with grounds, out of scope; unsupported scenarios refused), VAT-inclusive input, printable statutory Finnish invoice view, payment recording, credit notes, and CSV export.
 - **Purchase invoices & receipts** — Domestic, EU goods/services and non-EU services reverse-charge purchases with partial or no VAT recovery, PDF/JPG/PNG receipt uploads (≤ 10 MB, MIME-sniffed, SHA-256 addressed on disk, served only to authenticated users), missing-receipt highlighting, payments, and reversals.
-- **Bank CSV import & reconciliation** — Auto-detects `,`/`;` delimiters, UTF-8 BOM, and Finnish decimal commas; previews rows alongside statement closing balance comparison; matches invoices or creates entries with one click.
+- **Bank CSV import & reconciliation** — Previews comma, semicolon or tab CSV with UTF-8/Latin-1 and reusable column mappings per IBAN. Retains the original, flags skipped lines, blocks duplicate files and checks statement balances against ledger account `1910` at cutoff.
 - **VAT return calculator & MyTax guide** — Monthly, quarterly, and annual VAT summaries, reverse-charge output & deductible breakout, nil-return support, ledger cross-check against accounts `2960`/`1918`, period locking on "Mark as filed", CSV export, and a MyTax (*OmaVero*) box-by-box guide.
 - **PMA financial statements & reports** — Trial Balance with drill-down to journal entries, PMA small-company Income Statement (*Tuloslaskelma*) and Balance Sheet (*Tase*), 12-month P&L table, and CSV exports.
 - **8-step Year-End closing** — Pre-close checks, fixed asset register with idempotent straight-line depreciation, P&L closing entry (`2090`/`2080`), PMA notes editor, full-year period lock, and a printable statements pack with Form 6B and PRH filing dates.
@@ -65,7 +65,7 @@ Then open [http://localhost:8080](http://localhost:8080) (health check: `curl -f
 3. **Day-to-day flow**:
    - Create contacts under **Contacts**, send invoices under **Sales** (save draft → **Finalise** to assign `YYYY-NNNN` → **Print** → **Mark paid**).
    - Record expenses and foreign SaaS subscriptions under **Purchases**, attaching a PDF/JPG/PNG receipt on creation.
-   - Upload your bank statement CSV under **Bank** and match rows to open invoices or post bank fees directly.
+   - In online banking, export the account's statement period as EUR CSV. Under **Bank**, enter the statement's IBAN, start/end dates and opening/closing balances. Review the mapping and any skipped lines before confirming. TITO and camt.053 XML are not yet supported.
    - Review **VAT** after each period, file in **OmaVero**, then click **Mark as filed** to lock the period.
    - Track **Trial Balance**, **Income Statement**, **Balance Sheet**, and **Monthly P&L** under **Reports**, and run the 8-step **Year End** checklist before filing Form 6B and PRH statements.
 

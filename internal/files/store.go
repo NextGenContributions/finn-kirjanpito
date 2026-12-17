@@ -80,6 +80,16 @@ func (s *Store) Save(r io.Reader, origFilename string, year int, maxBytes int64)
 }
 
 func (s *Store) save(r io.Reader, origFilename string, year int, maxBytes int64, register func(Meta) error) (Meta, error) {
+	return s.saveFile(r, origFilename, year, maxBytes, false, register)
+}
+
+// SaveStatement stores a CSV already validated by the bank importer. The
+// caller registers its metadata in a transaction before the file is published.
+func (s *Store) SaveStatement(r io.Reader, filename string, year int, maxBytes int64, register func(Meta) error) (Meta, error) {
+	return s.saveFile(r, filename, year, maxBytes, true, register)
+}
+
+func (s *Store) saveFile(r io.Reader, origFilename string, year int, maxBytes int64, statement bool, register func(Meta) error) (Meta, error) {
 	if maxBytes <= 0 || maxBytes > MaxFileSize {
 		maxBytes = MaxFileSize
 	}
@@ -88,7 +98,7 @@ func (s *Store) save(r io.Reader, origFilename string, year int, maxBytes int64,
 		return Meta{}, ErrUnsupportedType
 	}
 	ext := strings.ToLower(filepath.Ext(baseName))
-	if ext != ".pdf" && ext != ".jpg" && ext != ".jpeg" && ext != ".png" {
+	if !statement && ext != ".pdf" && ext != ".jpg" && ext != ".jpeg" && ext != ".png" {
 		return Meta{}, ErrUnsupportedType
 	}
 
@@ -132,7 +142,9 @@ func (s *Store) save(r io.Reader, origFilename string, year int, maxBytes int64,
 	head = head[:nHead]
 
 	mimeType := http.DetectContentType(head)
-	if !mimeMatchesExt(mimeType, ext) {
+	if statement {
+		ext, mimeType = ".csv", "text/csv"
+	} else if !mimeMatchesExt(mimeType, ext) {
 		return Meta{}, ErrUnsupportedType
 	}
 
@@ -217,20 +229,36 @@ func (s *Store) Open(relPath string) (*os.File, error) {
 
 // Check re-reads the original, not just its metadata, at review and posting.
 func (s *Store) Check(v Voucher) error {
-	if s == nil || v.Size <= 0 || v.Size > MaxFileSize || !mimeMatchesExt(v.MIME, strings.ToLower(filepath.Ext(v.Filename))) {
+	if !mimeMatchesExt(v.MIME, strings.ToLower(filepath.Ext(v.Filename))) {
 		return ErrIntegrity
 	}
-	f, err := s.Open(v.Path)
+	f, err := s.OpenVerified(v.Path, v.SHA256, v.Size)
 	if err != nil {
-		return ErrIntegrity
+		return err
 	}
-	defer f.Close()
+	return f.Close()
+}
+
+// OpenVerified checks size and hash before returning an original for download.
+func (s *Store) OpenVerified(path, hash string, size int64) (*os.File, error) {
+	if s == nil || size <= 0 || size > MaxFileSize {
+		return nil, ErrIntegrity
+	}
+	f, err := s.Open(path)
+	if err != nil {
+		return nil, ErrIntegrity
+	}
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, MaxFileSize+1))
-	if err != nil || n != v.Size || hex.EncodeToString(h.Sum(nil)) != v.SHA256 {
-		return ErrIntegrity
+	if err != nil || n != size || hex.EncodeToString(h.Sum(nil)) != hash {
+		_ = f.Close()
+		return nil, ErrIntegrity
 	}
-	return nil
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		_ = f.Close()
+		return nil, ErrIntegrity
+	}
+	return f, nil
 }
 
 // DiscardUncommitted removes only a newly registered file before its transaction rolls back.

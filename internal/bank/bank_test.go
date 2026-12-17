@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing/invoicingtest"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
@@ -89,13 +90,19 @@ func TestParseCSVVariants(t *testing.T) {
 	})
 }
 
-func TestDuplicateWarningsPropagateQueryErrors(t *testing.T) {
-	database := setupTestDB(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := MarkDuplicateWarnings(ctx, database, []ParsedRow{{RowNum: 1, Date: "2026-01-01", AmountCents: 100, Description: "test"}}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("duplicate check error = %v, want context cancellation", err)
+func importAprilFixture(t *testing.T, database *sql.DB, raw string, opening, closing int64) BankImport {
+	t.Helper()
+	ctx := context.Background()
+	in := StatementInput{Filename: "april.csv", IBAN: "FI2112345600000785", PeriodStart: "2026-04-01", PeriodEnd: "2026-04-30", Opening: &opening, Closing: &closing}
+	p, err := PreviewStatement(ctx, database, []byte(raw), in)
+	if err != nil {
+		t.Fatal(err)
 	}
+	i, err := CommitStatement(ctx, database, files.NewStore(t.TempDir()), []byte(raw), in, p.Digest, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return i
 }
 
 func TestImportedReferenceIdentifiesOneSalesInvoice(t *testing.T) {
@@ -127,15 +134,12 @@ func TestImportedReferenceIdentifiesOneSalesInvoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	rf := strings.ToLower(inv.RFReference[:4] + " " + inv.RFReference[4:])
-	csv, err := ParseCSV([]byte("date;amount;description;reference\n" +
+	csv := "date;amount;description;reference\n" +
 		"2026-04-19;125,50;No buyer info;" + rf + "\n" +
 		"2026-04-20;125,50;Credit is not a receivable;" + credit.PaymentReference + "\n" +
-		"2026-04-21;125,49;Short payment;1234561\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, count, importErr := ImportRows(ctx, database, "references.csv", csv.ValidRows, nil, nil); importErr != nil || count != 3 {
-		t.Fatalf("imported %d: %v", count, importErr)
+		"2026-04-21;125,49;Short payment;1234561\n"
+	if i := importAprilFixture(t, database, csv, 0, 37649); i.RowCount != 3 {
+		t.Fatalf("import: %+v", i)
 	}
 	paddedDomestic := BankTransaction{AmountCents: 12550, Reference: "00 000 000 000 001 234 561"}
 	if matches, matchErr := SuggestMatches(ctx, database, paddedDomestic); matchErr != nil || len(matches) != 1 || matches[0].ID != target {
@@ -218,14 +222,8 @@ func TestImportSuggestMatchCreateEntryIgnoreAndBalanceWarning(t *testing.T) {
 		"2026-04-27;5000,00;Owner capital injection;",
 		"2026-04-28;-10,00;Duplicate pending auth;",
 	}, "\n")
-	parsed, err := ParseCSV([]byte(csvData))
-	if err != nil {
-		t.Fatalf("ParseCSV: %v", err)
-	}
-	closing := int64(612950) // 1255.00 - 125.50 + 5000.00 = 6129.50 EUR
-	_, count, err := ImportRows(ctx, sqlDB, "april.csv", parsed.Rows, &closing, nil)
-	if err != nil || count != 4 {
-		t.Fatalf("ImportRows count=%d err=%v", count, err)
+	if i := importAprilFixture(t, sqlDB, csvData, 1000, 612950); i.RowCount != 4 {
+		t.Fatalf("import: %+v", i)
 	}
 
 	// Before matching, 1910 is 0 while statement closing is 6129.50 -> mismatch warning.
@@ -331,13 +329,7 @@ func TestGenericPaymentReversalRefusedAndPaymentUndoKeepsStatusConsistent(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := ParseCSV([]byte("date;amount;description;reference\n2026-04-25;1255,00;Asiakas Oy;" + invNum + "\n2026-04-27;5000,00;Owner capital;\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, importErr := ImportRows(ctx, sqlDB, "april.csv", parsed.Rows, nil, nil); importErr != nil {
-		t.Fatal(importErr)
-	}
+	importAprilFixture(t, sqlDB, "date;amount;description;reference\n2026-04-25;1255,00;Asiakas Oy;"+invNum+"\n2026-04-27;5000,00;Owner capital;\n", 0, 625500)
 	txns, err := ListTransactions(ctx, sqlDB, "unmatched")
 	if err != nil || len(txns) != 2 {
 		t.Fatalf("unmatched rows = %d, %v", len(txns), err)

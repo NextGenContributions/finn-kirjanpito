@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"html"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -109,7 +111,10 @@ func TestRound3aEndToEndBankReportsAndYearEnd(t *testing.T) {
 
 	var mpBuf bytes.Buffer
 	mw := multipart.NewWriter(&mpBuf)
-	_ = mw.WriteField("csrf_token", csrf)
+	for k, v := range map[string]string{"csrf_token": csrf, "iban": "FI2112345600000785", "period_start": "2026-04-01",
+		"period_end": "2026-04-30", "statement_opening": "15.00", "statement_closing": "4255.00"} {
+		_ = mw.WriteField(k, v)
+	}
 	fw, _ := mw.CreateFormFile("csv_file", "statement.csv")
 	_, _ = fw.Write([]byte(csvBody))
 	_ = mw.Close()
@@ -128,13 +133,14 @@ func TestRound3aEndToEndBankReportsAndYearEnd(t *testing.T) {
 
 	resp, err = client.PostForm(ts.URL+"/bank/import", url.Values{
 		"csrf_token":        {csrf},
-		"filename":          {"statement.csv"},
-		"csv_data":          {csvBody},
-		"statement_closing": {"4255.00"}, // 1255.00 + 3000.00
+		"source":            {bankHiddenField(t, previewHTML, "source")},
+		"statement_options": {bankHiddenField(t, previewHTML, "statement_options")},
+		"preview_digest":    {bankHiddenField(t, previewHTML, "preview_digest")},
 	})
 	if err != nil {
 		t.Fatalf("POST /bank/import: %v", err)
 	}
+
 	_ = readBody(t, resp)
 	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("POST /bank/import status=%d, want 303", resp.StatusCode)
@@ -381,4 +387,13 @@ func TestRound3aEndToEndBankReportsAndYearEnd(t *testing.T) {
 		}
 		assertCleanHTML(t, p+" (fi)", html)
 	}
+}
+
+func bankHiddenField(t *testing.T, body, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`name="` + regexp.QuoteMeta(name) + `" value="([^"]*)"`).FindStringSubmatch(body)
+	if len(m) != 2 {
+		t.Fatalf("bank preview is missing field %s", name)
+	}
+	return html.UnescapeString(m[1])
 }

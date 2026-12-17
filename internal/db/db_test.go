@@ -33,8 +33,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 24 {
-		t.Fatalf("schema_migrations count = %d, want 24", migCount)
+	if migCount != 25 {
+		t.Fatalf("schema_migrations count = %d, want 25", migCount)
 	}
 
 	var accCount int
@@ -89,6 +89,39 @@ func databaseBeforeMigration(t *testing.T, before string) *sql.DB {
 		}
 	}
 	return sqlDB
+}
+
+func TestStatementMigrationPreservesLegacyImports(t *testing.T) {
+	database := databaseBeforeMigration(t, "0024_bank_statements.sql")
+	if _, err := database.Exec(`INSERT INTO bank_imports (id,filename,row_count,statement_closing_cents,imported_at)
+		VALUES (1,'legacy.csv',1,12345,'2025-12-31');
+		INSERT INTO bank_transactions (import_id,date,amount_cents,description,reference,imported_at)
+		VALUES (1,'2025-12-31',345,'Legacy payment','1234561','2025-12-31');
+		INSERT INTO audit_log (at,action,entity,entity_id,detail)
+		VALUES ('2025-12-31','bank_csv_imported','bank_imports',1,'legacy import')`); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := filepath.Join(t.TempDir(), "before-statements.db")
+	if err := BackupSnapshot(t.Context(), database, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyIntegrity(t.Context(), snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	var closing, amount int64
+	var fabricated bool
+	var ref, audit string
+	if err := database.QueryRow(`SELECT i.statement_closing_cents,
+		(i.sha256 IS NOT NULL OR i.file_path IS NOT NULL OR i.period_end != '' OR i.opening_cents IS NOT NULL),
+		t.amount_cents,t.reference,a.detail FROM bank_imports i JOIN bank_transactions t ON t.import_id=i.id
+		JOIN audit_log a ON a.entity='bank_imports' AND a.entity_id=i.id WHERE i.id=1 AND t.deleted_at IS NULL`).
+		Scan(&closing, &fabricated, &amount, &ref, &audit); err != nil || closing != 12345 || fabricated ||
+		amount != 345 || ref != "1234561" || audit != "legacy import" {
+		t.Fatalf("legacy data changed: %d %v %d %q %q: %v", closing, fabricated, amount, ref, audit, err)
+	}
 }
 
 func TestPaymentReferenceMigrationPreservesIssuedInvoices(t *testing.T) {

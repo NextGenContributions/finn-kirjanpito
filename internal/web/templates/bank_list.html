@@ -30,7 +30,7 @@
   {{if .Reconcile.Mismatch}}
   <div class="alert alert-warn" role="alert">
     <strong>{{T .Lang "bank.mismatch_title"}}:</strong>
-    {{T .Lang "bank.mismatch_msg" (FormatEUR .Reconcile.Ledger1910Cents .Lang) (FormatEUR (DerefInt64 .Reconcile.StatementClosingCents) .Lang) (FormatEUR .Reconcile.DiffCents .Lang)}}
+    <a href="#statement-history">{{T .Lang "bank.review_history"}}</a>
   </div>
   {{else if .Reconcile.StatementClosingCents}}
   <div class="alert alert-success">
@@ -45,8 +45,17 @@
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <div class="field">
         <label for="bank-csv-file">{{T .Lang "bank.csv_file"}}</label>
-        <input id="bank-csv-file" type="file" name="csv_file" accept=".csv,text/csv" required>
+        <input id="bank-csv-file" type="file" name="csv_file" required>
       </div>
+      <label>IBAN <input name="iban" autocomplete="off" required></label>
+      <label>{{T .Lang "bank.period_start"}} <input type="date" name="period_start" required></label>
+      <label>{{T .Lang "bank.period_end"}} <input type="date" name="period_end" required></label>
+      <label>{{T .Lang "bank.statement_opening"}} <input name="statement_opening" inputmode="decimal" required></label>
+      <label>{{T .Lang "bank.statement_closing"}} <input name="statement_closing" inputmode="decimal" required></label>
+      <label>{{T .Lang "bank.use_profile"}} <input name="profile_name" list="bank-csv-profiles" maxlength="100"></label>
+      <datalist id="bank-csv-profiles">
+        {{range .Profiles}}<option value="{{.Name}}">{{.IBAN}}</option>{{end}}
+      </datalist>
       <button type="submit" class="btn btn-primary">{{T .Lang "bank.preview_btn"}}</button>
     </form>
   </section>
@@ -136,27 +145,75 @@
   </section>
 
   {{if .Imports}}
-  <section class="card stack-sm">
+  <section class="card stack-sm" id="statement-history">
     <h2 class="section-title">{{T .Lang "bank.recent_imports"}}</h2>
+    <p class="field-hint">{{T .Lang "bank.cutoff_hint"}}</p>
     <div class="table-wrap">
       <table class="data-table">
         <thead>
           <tr>
             <th>{{T .Lang "bank.import_file"}}</th>
             <th class="num">{{T .Lang "bank.import_rows"}}</th>
+            <th class="num">{{T .Lang "bank.statement_opening"}}</th>
             <th class="num">{{T .Lang "bank.statement_closing"}}</th>
-            <th>{{T .Lang "common.date"}}</th>
+            <th class="num">{{T .Lang "bank.cutoff_ledger"}}</th>
+            <th>{{T .Lang "bank.reconcile_actions"}}</th>
           </tr>
         </thead>
         <tbody>
           {{range .Imports}}
           <tr>
-            <td>{{.Filename}}</td>
-            <td class="num">{{.RowCount}}</td>
+            <td>
+              {{if .FilePath}}
+              <a href="/bank/statements/{{.ID}}/file" title="{{T $.Lang "bank.download_original"}}">{{.Filename}}</a>
+              <div class="field-hint">{{.IBAN}} · {{.PeriodStart}} – {{.PeriodEnd}}</div>
+              {{else}}
+              {{.Filename}} <div class="field-hint">{{T $.Lang "bank.legacy_import"}}</div>
+              {{end}}
+              <div class="field-hint">{{.ImportedAt}}{{if .ImportedBy}} · #{{DerefInt64 .ImportedBy}}{{end}}</div>
+            </td>
+            <td class="num">
+              {{.RowCount}}
+              {{if .Skipped}}
+              <details>
+                <summary>{{T $.Lang "bank.skipped_count" (len .Skipped)}}</summary>
+                <ul>{{range .Skipped}}<li>{{T $.Lang "bank.skipped_line" .Line}}: {{.Error}}</li>{{end}}</ul>
+              </details>
+              {{end}}
+            </td>
+            <td class="num">{{if .OpeningCents}}{{FormatEUR (DerefInt64 .OpeningCents) $.Lang}}{{else}}—{{end}}</td>
             <td class="num">
               {{if .StatementClosingCents}}{{FormatEUR (DerefInt64 .StatementClosingCents) $.Lang}}{{else}}—{{end}}
             </td>
-            <td>{{.ImportedAt}}</td>
+            <td class="num">{{FormatEUR .LedgerCutoffCents $.Lang}}</td>
+            <td>
+              {{if .DeletedAt}}
+              <span class="badge badge-muted">{{T $.Lang "bank.batch_removed"}}</span>
+              <div class="field-hint">{{.DeletionReason}} · {{.DeletedAt}}{{if .DeletedBy}} · #{{DerefInt64 .DeletedBy}}{{end}}</div>
+              {{else}}
+                {{if .LedgerDifferenceCents}}<p>{{T $.Lang "bank.cutoff_difference" (FormatEUR .LedgerDifferenceCents $.Lang)}}</p>{{end}}
+                {{if .SourceMismatch}}<p>{{T $.Lang "bank.source_difference" (FormatEUR (DerefInt64 .SourceDifferenceCents) $.Lang)}}</p>{{end}}
+                {{if .Explanation}}
+                <p>{{if .Explained}}{{T $.Lang "bank.explained"}}{{else}}{{T $.Lang "bank.explanation_old"}}{{end}}: {{.Explanation}} · {{.ExplainedAt}}{{if .ExplainerName}} · {{.ExplainerName}}{{else if .ExplainedBy}} · #{{DerefInt64 .ExplainedBy}}{{end}}</p>
+                {{end}}
+                {{if and .FilePath .HasDifference (not .Explained)}}
+                <form method="post" action="/bank/statements/{{.ID}}/explain" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <input type="hidden" name="reviewed_ledger_cents" value="{{.LedgerCutoffCents}}">
+                  <label>{{T $.Lang "bank.reason"}} <input class="compact-input" name="reason" maxlength="500" required></label>
+                  <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "bank.explain_btn"}}</button>
+                </form>
+                {{end}}
+                <details>
+                  <summary>{{T $.Lang "bank.remove_batch"}}</summary>
+                  <form method="post" action="/bank/statements/{{.ID}}/delete" class="inline-form">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    <label>{{T $.Lang "bank.reason"}} <input class="compact-input" name="reason" maxlength="500" required></label>
+                    <button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "bank.remove_batch"}}</button>
+                  </form>
+                </details>
+              {{end}}
+            </td>
           </tr>
           {{end}}
         </tbody>

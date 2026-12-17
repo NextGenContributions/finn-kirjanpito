@@ -156,33 +156,24 @@ func TestJournalBankTools(t *testing.T) {
 	}
 	ok("bank_status_get", `{}`, "", nil)
 	csv := "date,amount,description,reference\n2026-01-10,125.50,Customer,ref\n2026-01-11,-10.00,Fee,\n2026-01-12,-1.00,Ignore,\ninvalid,0,bad,\n"
-	csvArg, err := json.Marshal(map[string]any{"csv_content": csv, "filename": "statement.csv", "statement_closing_cents": 0})
-	if err != nil {
-		t.Fatal(err)
-	}
-	previewArg, _ := json.Marshal(map[string]any{"csv_content": csv})
+	inputCSV := map[string]any{"csv_content": csv, "filename": "statement.csv", "iban": "FI2112345600000785",
+		"period_start": "2026-01-01", "period_end": "2026-01-31", "statement_opening_cents": 0, "statement_closing_cents": 0}
+	previewArg, _ := json.Marshal(inputCSV)
 	p := ok("bank_import_preview", string(previewArg), "", nil)
 	if p["valid_rows"] != 3 || p["error_rows"] != 1 {
 		t.Fatalf("preview: %+v", p)
 	}
-	if result := call("bank_import_preview", `{"csv_content":"bad header"}`); !result.IsError {
-		t.Fatalf("bad CSV: %+v", result)
-	}
-	if result := call("bank_import_commit", `{"csv_content":"date,amount,description\nbad,0,x"}`); !result.IsError {
-		t.Fatalf("no valid rows: %+v", result)
-	}
+	inputCSV["preview_digest"] = p["preview_digest"]
+	csvArg, _ := json.Marshal(inputCSV)
 	imp := ok("bank_import_commit", string(csvArg), "bank_csv_imported", []string{"bank", "dashboard", "yearend"})
-	if imp["imported_count"] != 3 {
+	if imp["imported_count"] != 3 || imp["mismatch"] != true {
 		t.Fatalf("import: %+v", imp)
 	}
-	if got := ok("bank_import_preview", string(previewArg), "", nil)["duplicate_warnings"]; got != 3 {
-		t.Fatalf("duplicate warnings: %v", got)
+	if got := ok("bank_import_preview", string(previewArg), "", nil)["duplicate_import_id"]; got != imp["import_id"] {
+		t.Fatalf("duplicate statement ID: %v", got)
 	}
-	duplicateCSV := csv + "2026-01-13,2.00,New,\n"
-	skipArg, _ := json.Marshal(map[string]any{"csv_content": duplicateCSV, "skip_duplicates": true})
-	imp = ok("bank_import_commit", string(skipArg), "bank_csv_imported", []string{"bank", "dashboard", "yearend"})
-	if imp["imported_count"] != 1 || imp["skipped_duplicates"] != 3 {
-		t.Fatalf("skip duplicates: %+v", imp)
+	if result := call("bank_import_commit", string(csvArg)); result.ErrorCode != "duplicate_statement" {
+		t.Fatalf("repeat commit: %+v", result)
 	}
 	salesInput := `{"customer_name":"Customer","date":"2026-01-01","due_date":"2026-01-15","vat_treatment":"domestic","lines":[{"description":"Work","unit_price_cents":10000,"vat_rate_bp":2550}]}`
 	invoiceID := ok("sales_invoice_create_draft", salesInput, "sales_draft_created", []string{"sales", "dashboard"})["id"].(int64)

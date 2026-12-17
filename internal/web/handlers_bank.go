@@ -1,13 +1,17 @@
 package web
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/bank"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
@@ -22,14 +26,21 @@ type bankListView struct {
 	Transactions []bank.TransactionView
 	Accounts     []ledger.AccountWithBalance
 	Imports      []bank.BankImport
+	Profiles     []bank.ProfileName
 }
 
 type bankPreviewView struct {
 	baseView
-	Filename  string
-	CSVData   string
-	Result    bank.ParseResult
-	Delimiter string
+	Preview bank.StatementPreview
+	Source  string
+	Options string
+	Mapping []bankMappingField
+	CanMap  bool
+}
+
+type bankMappingField struct {
+	Name, Label string
+	Column      int
 }
 
 func (s *Server) handleBankList(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +72,16 @@ func (s *Server) renderBankList(w http.ResponseWriter, r *http.Request, status i
 			nonBankAccs = append(nonBankAccs, a)
 		}
 	}
-	imports, _ := bank.ListImports(r.Context(), s.db, 10)
+	imports, err := bank.ListImports(r.Context(), s.db, 0)
+	if err != nil {
+		s.bankInternalError(w, r, err)
+		return
+	}
+	profiles, err := bank.ListCSVProfiles(r.Context(), s.db)
+	if err != nil {
+		s.bankInternalError(w, r, err)
+		return
+	}
 
 	view := bankListView{
 		baseView:     s.newBaseView(r, "bank.title", "bank"),
@@ -70,6 +90,7 @@ func (s *Server) renderBankList(w http.ResponseWriter, r *http.Request, status i
 		Transactions: txns,
 		Accounts:     nonBankAccs,
 		Imports:      imports,
+		Profiles:     profiles,
 	}
 	if errKey != "" {
 		view.ErrorMsg = i18n.T(lang, errKey)
@@ -78,92 +99,247 @@ func (s *Server) renderBankList(w http.ResponseWriter, r *http.Request, status i
 }
 
 func (s *Server) handleBankPreview(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseMultipartForm(maxMultipartMemory); err != nil {
-		s.renderBankList(w, r, http.StatusUnprocessableEntity, "unmatched", "bank.err_csv")
-		return
-	}
-	f, header, err := r.FormFile("csv_file")
-	if err != nil || header == nil {
-		s.renderBankList(w, r, http.StatusUnprocessableEntity, "unmatched", "bank.err_csv")
-		return
-	}
-	defer f.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(f, 5<<20))
+	raw, in, err := readStatementForm(r)
 	if err != nil {
-		s.renderBankList(w, r, http.StatusUnprocessableEntity, "unmatched", "bank.err_csv")
+		s.bankStatementError(w, r, err)
 		return
 	}
-	parsed, err := bank.ParseCSV(raw)
-	if err != nil {
-		s.renderBankList(w, r, http.StatusUnprocessableEntity, "unmatched", "bank.err_csv_header")
+	p, err := bank.PreviewStatement(r.Context(), s.db, raw, in)
+	if err != nil && !errors.Is(err, bank.ErrInvalidCSVHeader) && !errors.Is(err, bank.ErrCSVFormat) {
+		s.bankStatementError(w, r, err)
 		return
 	}
-	parsed.Rows, _ = bank.MarkDuplicateWarnings(r.Context(), s.db, parsed.Rows)
+	s.renderBankPreview(w, r, raw, p, err)
+}
 
-	delimStr := ","
-	if parsed.Delimiter == ';' {
-		delimStr = ";"
+func readStatementForm(r *http.Request) ([]byte, bank.StatementInput, error) {
+	var in bank.StatementInput
+	if isMultipartForm(r) {
+		if err := r.ParseMultipartForm(maxMultipartMemory); err != nil {
+			return nil, in, errBankForm
+		}
+		f, header, err := r.FormFile("csv_file")
+		if err != nil {
+			return nil, in, errBankForm
+		}
+		defer f.Close()
+		raw, err := io.ReadAll(io.LimitReader(f, bank.MaxStatementSize+1))
+		if err != nil {
+			return nil, in, err
+		}
+		in = bank.StatementInput{
+			Filename: header.Filename, IBAN: r.FormValue("iban"), PeriodStart: r.FormValue("period_start"),
+			PeriodEnd: r.FormValue("period_end"), ProfileName: r.FormValue("profile_name"), SaveProfile: r.FormValue("save_profile"),
+		}
+		in.Opening = statementAmount(r.FormValue("statement_opening"))
+		in.Closing = statementAmount(r.FormValue("statement_closing"))
+		return raw, in, nil
 	}
-	s.render(w, r, http.StatusOK, "bank_preview.html", bankPreviewView{
-		baseView:  s.newBaseView(r, "bank.preview_title", "bank"),
-		Filename:  header.Filename,
-		CSVData:   string(raw),
-		Result:    parsed,
-		Delimiter: delimStr,
-	})
+	if err := r.ParseForm(); err != nil {
+		return nil, in, errBankForm
+	}
+	encoded := r.PostFormValue("source")
+	if len(encoded) > base64.RawURLEncoding.EncodedLen(bank.MaxStatementSize) {
+		return nil, in, bank.ErrStatementSize
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil || len(raw) == 0 || json.Unmarshal([]byte(r.PostFormValue("statement_options")), &in) != nil {
+		return nil, in, errBankForm
+	}
+	return raw, in, nil
+}
+
+func statementAmount(value string) *int64 {
+	amount, err := money.ParseEUR(value)
+	if err != nil {
+		// The importer reports missing or invalid statement metadata.
+		return nil
+	}
+	return &amount
+}
+
+func (s *Server) handleBankRemap(w http.ResponseWriter, r *http.Request) {
+	raw, in, err := readStatementForm(r)
+	if err != nil {
+		s.bankStatementError(w, r, err)
+		return
+	}
+	in.SaveProfile = r.PostFormValue("save_profile")
+	f := bank.CSVFormat{
+		Delimiter: r.PostFormValue("delimiter"), Encoding: r.PostFormValue("encoding"),
+		Decimal: r.PostFormValue("decimal"), DateFormat: r.PostFormValue("date_format"), Header: r.PostFormValue("header") == "1",
+	}
+	if f.Delimiter == "tab" {
+		f.Delimiter = "\t"
+	}
+	for name, dest := range map[string]*int{"date": &f.Date, "amount": &f.Amount, "debit": &f.Debit,
+		"credit": &f.Credit, "counterparty": &f.Counterparty, "message": &f.Message,
+		"reference": &f.Reference, "archived_reference": &f.ArchivedReference} {
+		n, parseErr := strconv.Atoi(r.PostFormValue(name))
+		if parseErr != nil {
+			s.bankStatementError(w, r, bank.ErrCSVFormat)
+			return
+		}
+		*dest = n
+	}
+	in.Format = &f
+	p, err := bank.PreviewStatement(r.Context(), s.db, raw, in)
+	if err != nil && !errors.Is(err, bank.ErrInvalidCSVHeader) && !errors.Is(err, bank.ErrCSVFormat) {
+		s.bankStatementError(w, r, err)
+		return
+	}
+	s.renderBankPreview(w, r, raw, p, err)
+}
+
+func (s *Server) renderBankPreview(w http.ResponseWriter, r *http.Request, raw []byte, p bank.StatementPreview, previewErr error) {
+	options, err := json.Marshal(p.Input)
+	if err != nil {
+		s.bankInternalError(w, r, err)
+		return
+	}
+	f := p.Parsed.Format
+	view := bankPreviewView{
+		baseView: s.newBaseView(r, "bank.preview_title", "bank"),
+		Preview:  p, Source: base64.RawURLEncoding.EncodeToString(raw), Options: string(options),
+		CanMap: f.Encoding != "",
+		Mapping: []bankMappingField{
+			{"date", "common.date", f.Date}, {"amount", "common.amount", f.Amount},
+			{"debit", "bank.debit", f.Debit}, {"credit", "bank.credit", f.Credit},
+			{"counterparty", "bank.counterparty", f.Counterparty}, {"message", "bank.message", f.Message},
+			{"reference", "bank.reference", f.Reference}, {"archived_reference", "bank.archived_reference", f.ArchivedReference},
+		},
+	}
+	status := http.StatusOK
+	if previewErr != nil {
+		status = http.StatusUnprocessableEntity
+		view.ErrorMsg = i18n.T(view.Lang, bankStatementErrorKey(previewErr))
+	}
+	s.render(w, r, status, "bank_preview.html", view)
 }
 
 func (s *Server) handleBankImport(w http.ResponseWriter, r *http.Request) {
-	lang := i18n.DetectLang(r)
-	csvData := r.FormValue("csv_data")
-	filename := strings.TrimSpace(r.FormValue("filename"))
-
-	if strings.TrimSpace(csvData) == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
-		if err := r.ParseMultipartForm(maxMultipartMemory); err == nil {
-			if f, header, fErr := r.FormFile("csv_file"); fErr == nil && header != nil {
-				defer f.Close()
-				if raw, rErr := io.ReadAll(io.LimitReader(f, 5<<20)); rErr == nil {
-					csvData = string(raw)
-					filename = header.Filename
-				}
-			}
-		}
+	raw, in, err := readStatementForm(r)
+	if err == nil {
+		_, err = bank.CommitStatement(r.Context(), s.db, s.fileStore, raw, in,
+			r.PostFormValue("preview_digest"), r.PostFormValue("replace_overlaps") == "1", currentUserID(r))
 	}
-
-	parsed, err := bank.ParseCSV([]byte(csvData))
 	if err != nil {
-		s.renderBankList(w, r, http.StatusUnprocessableEntity, "unmatched", "bank.err_csv_header")
+		s.bankStatementError(w, r, err)
 		return
 	}
+	http.Redirect(w, r, "/bank#statement-history", http.StatusSeeOther)
+}
 
-	var closingPtr *int64
-	if rawClosing := strings.TrimSpace(r.FormValue("statement_closing")); rawClosing != "" {
-		c, pErr := money.ParseEUR(rawClosing)
-		if pErr != nil {
-			view := bankPreviewView{
-				baseView: s.newBaseView(r, "bank.preview_title", "bank"),
-				Filename: filename,
-				CSVData:  csvData,
-				Result:   parsed,
-			}
-			view.ErrorMsg = i18n.T(lang, "bank.err_closing_balance")
-			s.render(w, r, http.StatusUnprocessableEntity, "bank_preview.html", view)
-			return
-		}
-		closingPtr = &c
+var errBankForm = errors.New("invalid bank statement form")
+
+func bankStatementErrorKey(err error) string {
+	switch {
+	case errors.Is(err, errBankForm), errors.Is(err, bank.ErrEmptyCSV):
+		return "bank.err_csv"
+	case errors.Is(err, bank.ErrInvalidCSVHeader), errors.Is(err, bank.ErrCSVFormat):
+		return "bank.err_mapping"
+	case errors.Is(err, bank.ErrNoValidRows):
+		return "bank.err_no_valid_rows"
+	case errors.Is(err, bank.ErrStatementMetadata):
+		return "bank.err_metadata"
+	case errors.Is(err, bank.ErrDuplicateStatement):
+		return "bank.err_duplicate"
+	case errors.Is(err, bank.ErrStatementOverlap):
+		return "bank.err_overlap"
+	case errors.Is(err, bank.ErrStatementReplacement):
+		return "bank.err_replace"
+	case errors.Is(err, bank.ErrStatementStale):
+		return "bank.err_stale"
+	case errors.Is(err, bank.ErrStatementSize):
+		return "bank.err_size"
+	case errors.Is(err, bank.ErrTITOUnsupported):
+		return "bank.err_tito"
+	case errors.Is(err, bank.ErrCAMTUnsupported):
+		return "bank.err_camt"
+	case errors.Is(err, bank.ErrBatchPosted):
+		return "bank.err_batch_posted"
+	case errors.Is(err, bank.ErrStatementReason):
+		return "bank.err_reason"
+	case errors.Is(err, bank.ErrStatementProfile):
+		return "bank.err_profile"
+	case errors.Is(err, bank.ErrStatementTotals):
+		return "bank.err_totals"
+	default:
+		return ""
 	}
+}
 
-	if _, _, err := bank.ImportRows(r.Context(), s.db, filename, parsed.Rows, closingPtr, currentUserID(r)); err != nil {
-		if errors.Is(err, bank.ErrNoValidRows) {
-			s.renderBankList(w, r, http.StatusUnprocessableEntity, "unmatched", "bank.err_no_valid_rows")
-			return
-		}
-		slog.Error("import bank rows", "error", err)
-		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+func (s *Server) bankStatementError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, bank.ErrStatementNotFound) {
+		http.NotFound(w, r)
+	} else if key := bankStatementErrorKey(err); key != "" {
+		s.renderBankList(w, r, http.StatusUnprocessableEntity, "unmatched", key)
+	} else {
+		s.bankInternalError(w, r, err)
+	}
+}
+
+func (s *Server) bankInternalError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.Error("bank statement request", "error", err)
+	http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+}
+
+func (s *Server) handleBankStatementDownload(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		http.NotFound(w, r)
 		return
 	}
-	http.Redirect(w, r, "/bank", http.StatusSeeOther)
+	i, err := bank.GetImport(r.Context(), s.db, id)
+	if err != nil {
+		s.bankStatementError(w, r, err)
+		return
+	}
+	if i.FilePath == "" {
+		http.NotFound(w, r)
+		return
+	}
+	file, err := s.fileStore.OpenVerified(i.FilePath, i.SHA256, i.SizeBytes)
+	if err != nil {
+		s.bankInternalError(w, r, err)
+		return
+	}
+	defer file.Close()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": i.Filename}))
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, i.Filename, time.Time{}, file)
+}
+
+func (s *Server) handleBankBatchDelete(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := bank.DeleteBatch(r.Context(), s.db, id, r.FormValue("reason"), currentUserID(r)); err != nil {
+		s.bankStatementError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/bank#statement-history", http.StatusSeeOther)
+}
+
+func (s *Server) handleBankExplainDifference(w http.ResponseWriter, r *http.Request) {
+	id, err := parsePathID(r, "id")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	amount, err := strconv.ParseInt(r.FormValue("reviewed_ledger_cents"), 10, 64)
+	if err != nil {
+		s.bankStatementError(w, r, bank.ErrStatementStale)
+		return
+	}
+	if err := bank.ExplainDifference(r.Context(), s.db, id, amount, r.FormValue("reason"), currentUserID(r)); err != nil {
+		s.bankStatementError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/bank#statement-history", http.StatusSeeOther)
 }
 
 func (s *Server) handleBankMatchInvoice(w http.ResponseWriter, r *http.Request) {

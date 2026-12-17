@@ -1,41 +1,102 @@
 {{define "content"}}
+{{$p := .Preview}}
+{{$f := $p.Parsed.Format}}
 <section class="stack-lg">
   <div class="page-head page-head-row">
     <div>
       <h1 class="page-title">{{T .Lang "bank.preview_title"}}</h1>
-      <p class="page-subtitle">{{.Filename}} · {{T .Lang "bank.preview_counts" (len .Result.ValidRows) .Result.ErrorCount}}</p>
+      <p class="page-subtitle">{{$p.Input.Filename}} · {{$p.Input.IBAN}} · {{$p.Input.PeriodStart}} – {{$p.Input.PeriodEnd}}</p>
     </div>
-    <div class="btn-group">
-      <a class="btn btn-ghost btn-sm" href="/bank">{{T .Lang "common.back"}}</a>
-    </div>
+    <a class="btn btn-ghost btn-sm" href="/bank">{{T .Lang "common.back"}}</a>
   </div>
 
-  {{if gt .Result.ErrorCount 0}}
-  <div class="alert alert-warn" role="alert">
-    {{T .Lang "bank.preview_errors_warn" .Result.ErrorCount}}
-  </div>
+  {{if .CanMap}}
+  <details class="card stack-md"{{if not $p.Digest}} open{{end}}>
+    <summary>{{T .Lang "bank.csv_mapping"}} · {{if eq $f.Delimiter "\t"}}{{T .Lang "bank.tab"}}{{else}}{{$f.Delimiter}}{{end}} / {{$f.Encoding}} / {{$f.DateFormat}} / {{$f.Decimal}}</summary>
+    <form method="post" action="/bank/remap" class="form-inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="source" value="{{.Source}}">
+      <input type="hidden" name="statement_options" value="{{.Options}}">
+      <label>{{T .Lang "bank.delimiter"}}
+        <select name="delimiter">
+          <option value="tab"{{if eq $f.Delimiter "\t"}} selected{{end}}>{{T .Lang "bank.tab"}}</option>
+          <option value=";"{{if eq $f.Delimiter ";"}} selected{{end}}>;</option>
+          <option value=","{{if eq $f.Delimiter ","}} selected{{end}}>,</option>
+        </select>
+      </label>
+      <label>{{T .Lang "bank.encoding"}}
+        <select name="encoding">
+          <option value="utf-8"{{if eq $f.Encoding "utf-8"}} selected{{end}}>UTF-8</option>
+          <option value="latin-1"{{if eq $f.Encoding "latin-1"}} selected{{end}}>Latin-1</option>
+        </select>
+      </label>
+      <label>{{T .Lang "bank.decimal"}}
+        <select name="decimal">
+          <option value="mixed">{{T .Lang "bank.mixed"}}</option>
+          <option value=","{{if eq $f.Decimal ","}} selected{{end}}>,</option>
+          <option value="."{{if eq $f.Decimal "."}} selected{{end}}>.</option>
+        </select>
+      </label>
+      <label>{{T .Lang "bank.date_order"}}
+        <select name="date_format">
+          <option value="mixed">{{T .Lang "bank.mixed"}}</option>
+          <option value="ymd"{{if eq $f.DateFormat "ymd"}} selected{{end}}>2026-03-25</option>
+          <option value="dmy"{{if eq $f.DateFormat "dmy"}} selected{{end}}>25.03.2026 / 25/03/2026</option>
+          <option value="mdy"{{if eq $f.DateFormat "mdy"}} selected{{end}}>03/25/2026</option>
+        </select>
+      </label>
+      <label><input type="checkbox" name="header" value="1"{{if $f.Header}} checked{{end}}> {{T .Lang "bank.header"}}</label>
+      <p class="field-hint">{{T .Lang "bank.mapping_help"}}</p>
+      {{range .Mapping}}
+      <label>{{T $.Lang .Label}}
+        <input type="number" min="0" name="{{.Name}}" value="{{.Column}}" required>
+      </label>
+      {{end}}
+      {{if $p.Parsed.Columns}}<ol>
+        {{range $p.Parsed.Columns}}<li>{{.}}</li>{{end}}
+      </ol>{{end}}
+      <label>{{T .Lang "bank.save_profile"}} <input name="save_profile" maxlength="100" value="{{$p.Input.SaveProfile}}"></label>
+      <button type="submit" class="btn btn-secondary">{{T .Lang "bank.refresh_preview"}}</button>
+    </form>
+  </details>
   {{end}}
 
-  {{if eq (len .Result.ValidRows) 0}}
-  <div class="alert alert-error" role="alert">
-    {{T .Lang "bank.err_no_valid_rows"}}
-  </div>
-  {{else}}
+  {{if $p.Digest}}
   <section class="card stack-md">
+    <p>{{T .Lang "bank.preview_counts" (len $p.Parsed.ValidRows) $p.Parsed.ErrorCount}}</p>
+    <p>{{T .Lang "bank.statement_opening"}}: {{FormatEUR (DerefInt64 $p.Input.Opening) .Lang}} ·
+       {{T .Lang "bank.statement_closing"}}: {{FormatEUR (DerefInt64 $p.Input.Closing) .Lang}}</p>
+    {{if $p.SourceDifferenceCents}}
+    <p class="alert alert-warn">{{T .Lang "bank.source_difference" (FormatEUR $p.SourceDifferenceCents .Lang)}}</p>
+    {{end}}
+    {{if $p.Parsed.ErrorCount}}
+    <p class="alert alert-warn">{{T .Lang "bank.preview_errors_warn" $p.Parsed.ErrorCount}}</p>
+    {{end}}
+    {{if $p.DuplicateID}}
+    <p class="alert alert-error">{{T .Lang "bank.err_duplicate"}} (#{{$p.DuplicateID}})</p>
+    {{else if not $p.Parsed.ValidRows}}
+    <p class="alert alert-error">{{T .Lang "bank.err_no_valid_rows"}}</p>
+    {{else if and $p.OverlapIDs (not $p.CanReplace)}}
+    <p class="alert alert-error">{{T .Lang "bank.err_replace"}}</p>
+    {{else}}
     <form method="post" action="/bank/import" class="form-inline">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <input type="hidden" name="filename" value="{{.Filename}}">
-      <input type="hidden" name="csv_data" value="{{.CSVData}}">
-      <div class="field">
-        <label for="stmt-closing">{{T .Lang "bank.statement_closing_input"}}</label>
-        <input id="stmt-closing" type="text" name="statement_closing" placeholder="1234.56">
-        <span class="field-hint">{{T .Lang "bank.statement_closing_hint"}}</span>
-      </div>
-      <button type="submit" class="btn btn-primary">{{T .Lang "bank.import_valid_btn" (len .Result.ValidRows)}}</button>
+      <input type="hidden" name="source" value="{{.Source}}">
+      <input type="hidden" name="statement_options" value="{{.Options}}">
+      <input type="hidden" name="preview_digest" value="{{$p.Digest}}">
+      {{if $p.Input.SaveProfile}}<p>{{T .Lang "bank.save_profile"}}: {{$p.Input.SaveProfile}}</p>{{end}}
+      {{if $p.CanReplace}}
+      <label><input type="checkbox" name="replace_overlaps" value="1" required>
+        {{T .Lang "bank.replace_confirm"}} {{range $p.OverlapIDs}} #{{.}}{{end}}
+      </label>
+      {{end}}
+      <button type="submit" class="btn btn-primary">{{T .Lang "bank.import_valid_btn" (len $p.Parsed.ValidRows)}}</button>
     </form>
+    {{end}}
   </section>
   {{end}}
 
+  {{if $p.Parsed.Rows}}
   <section class="card">
     <div class="table-wrap">
       <table class="data-table">
@@ -43,25 +104,27 @@
           <tr>
             <th>#</th>
             <th>{{T .Lang "common.date"}}</th>
-            <th>{{T .Lang "common.description"}}</th>
+            <th>{{T .Lang "bank.counterparty"}}</th>
+            <th>{{T .Lang "bank.message"}}</th>
             <th>{{T .Lang "bank.reference"}}</th>
+            <th>{{T .Lang "bank.archived_reference"}}</th>
             <th class="num">{{T .Lang "common.amount"}}</th>
             <th>{{T .Lang "common.status"}}</th>
           </tr>
         </thead>
         <tbody>
-          {{range .Result.Rows}}
-          <tr{{if .Error}} class="is-error-row"{{else if .IsDuplicate}} class="is-flagged"{{end}}>
+          {{range $p.Parsed.Rows}}
+          <tr{{if .Error}} class="is-error-row"{{end}}>
             <td>{{.RowNum}}</td>
             <td>{{if .Date}}{{.Date}}{{else}}{{.RawDate}}{{end}}</td>
-            <td>{{if .Description}}{{.Description}}{{else}}{{.RawDescription}}{{end}}</td>
-            <td>{{if .Reference}}{{.Reference}}{{else}}{{.RawReference}}{{end}}</td>
+            <td>{{.Counterparty}}</td>
+            <td>{{.Message}}</td>
+            <td>{{.Reference}}</td>
+            <td>{{.ArchivedReference}}</td>
             <td class="num">{{if .Error}}{{.RawAmount}}{{else}}{{FormatEUR .AmountCents $.Lang}}{{end}}</td>
             <td>
               {{if .Error}}
                 <span class="badge badge-danger">{{T $.Lang "bank.row_rejected"}}: {{.Error}}</span>
-              {{else if .IsDuplicate}}
-                <span class="badge badge-warn">{{T $.Lang "bank.row_duplicate"}}</span>
               {{else}}
                 <span class="badge badge-success">{{T $.Lang "bank.row_valid"}}</span>
               {{end}}
@@ -72,5 +135,6 @@
       </table>
     </div>
   </section>
+  {{end}}
 </section>
 {{end}}

@@ -77,7 +77,7 @@ func SettlementCandidates(ctx context.Context, q ledger.Querier, f Filing, perio
 		sign = ">"
 	}
 	rows, err := q.QueryContext(ctx, `SELECT id, date, amount_cents, description, reference FROM bank_transactions
-		WHERE matched_type = '' AND amount_cents `+sign+` 0 AND date > ? AND abs(amount_cents) <= ?
+		WHERE deleted_at IS NULL AND matched_type = '' AND amount_cents `+sign+` 0 AND date > ? AND abs(amount_cents) <= ?
 		ORDER BY date DESC, id DESC LIMIT 50`, periodEnd, f.OutstandingAbsCents())
 	if err != nil {
 		return nil, fmt.Errorf("list VAT settlement bank candidates: %w", err)
@@ -119,7 +119,7 @@ func applyBankTxn(ctx context.Context, tx *sql.Tx, in *SettlementInput, kind str
 	}
 	var date, matched, ref string
 	var amount int64
-	err := tx.QueryRowContext(ctx, `SELECT date, amount_cents, matched_type, reference FROM bank_transactions WHERE id = ?`,
+	err := tx.QueryRowContext(ctx, `SELECT date, amount_cents, matched_type, reference FROM bank_transactions WHERE id = ? AND deleted_at IS NULL`,
 		*in.BankTransactionID).Scan(&date, &amount, &matched, &ref)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: #%d not found", ErrSettlementBankTxn, *in.BankTransactionID)

@@ -239,7 +239,7 @@ func GetReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Ti
 	g.FixURL = "/bank"
 	var unmatched, unmatchedSum int64
 	if err = q.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM bank_transactions
-		WHERE matched_type = '' AND date >= ? AND date <= ?`, start, end).Scan(&unmatched, &unmatchedSum); err != nil {
+		WHERE deleted_at IS NULL AND matched_type = '' AND date >= ? AND date <= ?`, start, end).Scan(&unmatched, &unmatchedSum); err != nil {
 		return Readiness{}, fmt.Errorf("count unmatched bank rows: %w", err)
 	}
 	if unmatched == 0 {

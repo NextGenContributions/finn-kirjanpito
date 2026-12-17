@@ -1173,7 +1173,7 @@ func GetYearEndStatus(ctx context.Context, q ledger.Querier, fyYear int) (YearEn
 
 	if scanErr := q.QueryRowContext(
 		ctx,
-		`SELECT COUNT(*) FROM bank_transactions WHERE matched_type = '' AND date >= ? AND date <= ?`,
+		`SELECT COUNT(*) FROM bank_transactions WHERE deleted_at IS NULL AND matched_type = '' AND date >= ? AND date <= ?`,
 		fyStartStr, fyEndStr,
 	).Scan(&st.UnmatchedBankCount); scanErr != nil {
 		return YearEndStatus{}, fmt.Errorf("count unmatched bank rows: %w", scanErr)

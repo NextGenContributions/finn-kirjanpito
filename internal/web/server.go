@@ -201,7 +201,11 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	// Bank import & reconciliation
 	mux.HandleFunc("GET /bank", s.requireAuth(s.handleBankList))
 	mux.HandleFunc("POST /bank/preview", s.requireAuth(s.handleBankPreview))
+	mux.HandleFunc("POST /bank/remap", s.requireAuth(s.handleBankRemap))
 	mux.HandleFunc("POST /bank/import", s.requireAuth(s.handleBankImport))
+	mux.HandleFunc("GET /bank/statements/{id}/file", s.requireAuth(s.handleBankStatementDownload))
+	mux.HandleFunc("POST /bank/statements/{id}/delete", s.requireAuth(s.handleBankBatchDelete))
+	mux.HandleFunc("POST /bank/statements/{id}/explain", s.requireAuth(s.handleBankExplainDifference))
 	mux.HandleFunc("POST /bank/{id}/match-invoice", s.requireAuth(s.handleBankMatchInvoice))
 	mux.HandleFunc("POST /bank/{id}/create-entry", s.requireAuth(s.handleBankCreateEntry))
 	mux.HandleFunc("POST /bank/{id}/ignore", s.requireAuth(s.handleBankIgnore))

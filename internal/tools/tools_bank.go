@@ -2,20 +2,33 @@ package tools
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/bank"
 )
 
 const txnID = `"txn_id":{"type":"integer","minimum":1}`
-const csvFields = `"csv_content":{"type":"string","minLength":1},"filename":{"type":"string"}`
+const statementRequired = `"iban","period_start","period_end","statement_opening_cents","statement_closing_cents"`
+const columnNumber = `{"type":"integer","minimum":0}`
+const csvFields = `"csv_content":{"type":"string","minLength":1},"content_base64":{"type":"string","minLength":1},
+	"filename":{"type":"string"},"iban":{"type":"string"},"period_start":{"type":"string"},"period_end":{"type":"string"},
+	"statement_opening_cents":{"type":"integer"},"statement_closing_cents":{"type":"integer"},
+	"profile_name":{"type":"string"},"save_profile":{"type":"string"},
+	"csv_format":{"type":"object","additionalProperties":false,"properties":{
+		"delimiter":{"type":"string","enum":[",",";","\t"]},"encoding":{"type":"string","enum":["utf-8","latin-1"]},
+		"decimal":{"type":"string","enum":[",",".","mixed"]},"date_format":{"type":"string","enum":["ymd","dmy","mdy","mixed"]},
+		"header":{"type":"boolean"},"date":` + columnNumber + `,"amount":` + columnNumber + `,"debit":` + columnNumber + `,
+		"credit":` + columnNumber + `,"counterparty":` + columnNumber + `,"message":` + columnNumber + `,
+		"reference":` + columnNumber + `,"archived_reference":` + columnNumber + `}}`
 
 func bankTools() []Tool {
 	return []Tool{
 		{Name: "bank_status_get", Description: "Get bank reconciliation status", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`), Handler: bankStatus},
-		{Name: "bank_import_preview", Description: "Preview a bank CSV import", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["csv_content"],"properties":{` + csvFields + `}}`), Handler: bankPreview},
-		{Name: "bank_import_commit", Description: "Import a bank CSV", Mode: ModeWrite, DirtyKeys: []string{"bank", "dashboard", "yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["csv_content"],"properties":{` + csvFields + `,"statement_closing_cents":{"type":"integer"},"skip_duplicates":{"type":"boolean"}}}`), Handler: bankCommit},
+		{Name: "bank_import_preview", Description: "Preview a bank CSV with its IBAN, inclusive ISO period and opening/closing cents. Supply exactly one of csv_content (UTF-8) or content_base64 (original bytes, including Latin-1). Auto-detect the CSV format, use a named profile for this IBAN, or supply csv_format (1-based columns; 0 unmapped). Review mapped rows, skipped lines, source balance difference, duplicate SHA-256 and overlapping import IDs. Include save_profile in the preview to save or update that name on commit. Does not write files.", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":[` + statementRequired + `],"properties":{` + csvFields + `}}`), Handler: bankPreview},
+		{Name: "bank_import_commit", Description: "Commit the exact reviewed bank CSV using the same arguments and preview_digest. Retains the original file and metadata, reports skipped lines, and never imports the same SHA-256 twice. Overlaps are refused unless replace_overlaps is explicitly confirmed; only fully covered batches with no linked journal entries can be replaced. Their rows are soft-deleted and originals retained.", Mode: ModeWrite, DirtyKeys: []string{"bank", "dashboard", "yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":[` + statementRequired + `,"preview_digest"],"properties":{` + csvFields + `,"preview_digest":{"type":"string","minLength":64,"maxLength":64},"replace_overlaps":{"type":"boolean"}}}`), Handler: bankCommit},
 		{Name: "bank_transactions_list", Description: "List bank transactions", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"filter":{"type":"string","enum":["unmatched","matched","ignored","all"]}}}`), Handler: bankList},
 		{Name: "bank_transaction_match_invoice", Description: "Match a bank transaction to an invoice", Mode: ModeWrite, DirtyKeys: []string{"bank", "sales", "purchases", "journal", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["txn_id","kind","invoice_id"],"properties":{` + txnID + `,"kind":{"type":"string","enum":["sales_invoice","purchase_invoice"]},` + invoiceIDProperty + `}}`), Handler: bankMatch},
 		{Name: "bank_transaction_create_entry", Description: "Create a journal entry for a bank transaction", Mode: ModeWrite, DirtyKeys: []string{"bank", "journal", "accounts", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["txn_id"],"properties":{` + txnID + `,` + accountChoice + `,"description":{"type":"string"}}}`), Handler: bankCreateEntry},
@@ -24,12 +37,16 @@ func bankTools() []Tool {
 	}
 }
 
-func importData(i bank.BankImport) map[string]any {
-	return map[string]any{"id": i.ID, "filename": i.Filename, "row_count": i.RowCount, "statement_closing_cents": i.StatementClosingCents, "imported_by": i.ImportedBy, "imported_at": i.ImportedAt}
-}
-
 func reconcileData(s bank.ReconcileStatus) map[string]any {
-	return map[string]any{"ledger_1910_cents": s.Ledger1910Cents, "statement_closing_cents": s.StatementClosingCents, "mismatch": s.Mismatch, "diff_cents": s.DiffCents}
+	data := map[string]any{"ledger_1910_cents": s.Ledger1910Cents, "statement_closing_cents": s.StatementClosingCents,
+		"mismatch": s.Mismatch, "diff_cents": s.DiffCents}
+	if i := s.LatestImport; i != nil {
+		data["ledger_cutoff_cents"] = i.LedgerCutoffCents
+		data["period_end"] = i.PeriodEnd
+		data["source_difference_cents"] = i.SourceDifferenceCents
+		data["explained"] = i.Explained()
+	}
+	return data
 }
 
 func bankStatus(ctx context.Context, cc CallContext, _ json.RawMessage) ToolResult {
@@ -41,29 +58,35 @@ func bankStatus(ctx context.Context, cc CallContext, _ json.RawMessage) ToolResu
 	if err != nil {
 		return domainError(err)
 	}
-	out := make([]map[string]any, 0, len(imports))
-	for _, i := range imports {
-		out = append(out, importData(i))
-	}
 	data := reconcileData(status)
-	data["recent_imports"] = out
+	data["recent_imports"] = imports
+	profiles, err := bank.ListCSVProfiles(ctx, cc.DB)
+	if err != nil {
+		return domainError(err)
+	}
+	data["csv_profiles"] = profiles
 	return ToolResult{Data: data, Summary: "Read bank reconciliation status"}
 }
 
 type bankCSVArgs struct {
-	Content        string `json:"csv_content"`
-	Filename       string `json:"filename"`
-	Closing        *int64 `json:"statement_closing_cents"`
-	SkipDuplicates bool   `json:"skip_duplicates"`
+	bank.StatementInput
+	Content string `json:"csv_content"`
+	Base64  string `json:"content_base64"`
+	Digest  string `json:"preview_digest"`
+	Replace bool   `json:"replace_overlaps"`
 }
 
-func parseBankRows(ctx context.Context, cc CallContext, content string) (bank.ParseResult, error) {
-	parsed, err := bank.ParseCSV([]byte(content))
-	if err != nil {
-		return parsed, err
+func (a bankCSVArgs) source() ([]byte, error) {
+	if (a.Content == "") == (a.Base64 == "") {
+		return nil, errors.New("provide exactly one of csv_content or content_base64")
 	}
-	parsed.Rows, err = bank.MarkDuplicateWarnings(ctx, cc.DB, parsed.Rows)
-	return parsed, err
+	if a.Content != "" {
+		return []byte(a.Content), nil
+	}
+	if len(a.Base64) > base64.StdEncoding.EncodedLen(bank.MaxStatementSize) {
+		return nil, bank.ErrStatementSize
+	}
+	return base64.StdEncoding.DecodeString(a.Base64)
 }
 
 func bankPreview(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
@@ -71,19 +94,25 @@ func bankPreview(ctx context.Context, cc CallContext, raw json.RawMessage) ToolR
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
-	parsed, err := parseBankRows(ctx, cc, a.Content)
+	content, err := a.source()
 	if err != nil {
-		return domainError(err)
+		return toolError("invalid_arguments", err.Error())
 	}
-	rows := make([]map[string]any, 0, len(parsed.Rows))
-	duplicates := 0
-	for _, row := range parsed.Rows {
-		if row.IsDuplicate {
-			duplicates++
-		}
-		rows = append(rows, map[string]any{"row_num": row.RowNum, "date": row.Date, "amount_cents": row.AmountCents, "description": row.Description, "reference": row.Reference, "raw_date": row.RawDate, "raw_amount": row.RawAmount, "raw_description": row.RawDescription, "raw_reference": row.RawReference, "error": row.Error, "is_duplicate": row.IsDuplicate})
+	p, err := bank.PreviewStatement(ctx, cc.DB, content, a.StatementInput)
+	if err != nil {
+		return bankStatementError(err)
 	}
-	return ToolResult{Data: map[string]any{"delimiter": string(parsed.Delimiter), "total_rows": len(rows), "valid_rows": len(parsed.ValidRows), "error_rows": parsed.ErrorCount, "duplicate_warnings": duplicates, "rows": rows}, Summary: "Previewed bank CSV"}
+	rows := make([]map[string]any, 0, len(p.Parsed.Rows))
+	for _, row := range p.Parsed.Rows {
+		rows = append(rows, map[string]any{"row_num": row.RowNum, "date": row.Date, "amount_cents": row.AmountCents,
+			"description": row.Description, "counterparty": row.Counterparty, "message": row.Message, "reference": row.Reference,
+			"archived_reference": row.ArchivedReference, "raw_date": row.RawDate, "raw_amount": row.RawAmount, "error": row.Error})
+	}
+	return ToolResult{Data: map[string]any{"delimiter": string(p.Parsed.Delimiter), "csv_format": p.Parsed.Format,
+		"statement": p.Input, "total_rows": len(rows), "valid_rows": len(p.Parsed.ValidRows), "error_rows": p.Parsed.ErrorCount,
+		"rows": rows, "skipped_rows": p.Skipped, "preview_digest": p.Digest, "sha256": p.SHA256,
+		"duplicate_import_id": p.DuplicateID, "overlap_ids": p.OverlapIDs, "can_replace": p.CanReplace,
+		"movement_cents": p.MovementCents, "source_difference_cents": p.SourceDifferenceCents}, Summary: "Previewed bank statement"}
 }
 
 func bankCommit(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
@@ -91,28 +120,31 @@ func bankCommit(ctx context.Context, cc CallContext, raw json.RawMessage) ToolRe
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
-	parsed, err := parseBankRows(ctx, cc, a.Content)
+	content, err := a.source()
 	if err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	i, err := bank.CommitStatement(ctx, cc.DB, cc.FileStore, content, a.StatementInput, a.Digest, a.Replace, &cc.User.ID)
+	if err != nil {
+		return bankStatementError(err)
+	}
+	return ToolResult{Data: map[string]any{"import_id": i.ID, "imported_count": i.RowCount, "statement": i,
+		"skipped_rows": i.Skipped, "mismatch": i.HasDifference(), "explained": i.Explained()}, Summary: "Imported bank statement", Link: "/bank"}
+}
+
+func bankStatementError(err error) ToolResult {
+	switch {
+	case errors.Is(err, bank.ErrDuplicateStatement):
+		return toolError("duplicate_statement", err.Error())
+	case errors.Is(err, bank.ErrStatementOverlap), errors.Is(err, bank.ErrStatementReplacement):
+		return toolError("statement_overlap", err.Error())
+	case errors.Is(err, bank.ErrStatementStale):
+		return toolError("statement_preview_stale", err.Error())
+	case errors.Is(err, bank.ErrTITOUnsupported), errors.Is(err, bank.ErrCAMTUnsupported):
+		return toolError("unsupported_statement_format", err.Error())
+	default:
 		return domainError(err)
 	}
-	rows := make([]bank.ParsedRow, 0, len(parsed.Rows))
-	skipped := 0
-	for _, row := range parsed.Rows {
-		if row.Error == "" && row.IsDuplicate && a.SkipDuplicates {
-			skipped++
-			continue
-		}
-		rows = append(rows, row)
-	}
-	id, count, err := bank.ImportRows(ctx, cc.DB, a.Filename, rows, a.Closing, &cc.User.ID)
-	if err != nil {
-		return domainError(err)
-	}
-	status, err := bank.GetReconcileStatus(ctx, cc.DB)
-	if err != nil {
-		return toolError("reconcile_status_failed", fmt.Sprintf("Import %d was saved, but reconciliation status failed: %v", id, err))
-	}
-	return ToolResult{Data: map[string]any{"import_id": id, "imported_count": count, "skipped_duplicates": skipped, "reconcile_status": reconcileData(status)}, Summary: "Imported bank CSV", Link: "/bank"}
 }
 
 func bankList(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
@@ -135,7 +167,10 @@ func bankList(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResu
 		for _, s := range t.Suggestions {
 			suggestions = append(suggestions, map[string]any{"kind": s.Kind, "id": s.ID, "label": s.Label, "date": s.Date, "amount_cents": s.AmountCents, "score": s.Score})
 		}
-		out = append(out, map[string]any{"id": t.ID, "date": t.Date, "amount_cents": t.AmountCents, "description": t.Description, "reference": t.Reference, "matched_type": t.MatchedType, "matched_id": t.MatchedID, "journal_entry_id": t.JournalEntryID, "suggestions": suggestions})
+		out = append(out, map[string]any{"id": t.ID, "import_id": t.ImportID, "source_line": t.SourceLine,
+			"date": t.Date, "amount_cents": t.AmountCents, "description": t.Description, "reference": t.Reference,
+			"counterparty": t.Counterparty, "message": t.Message, "archived_reference": t.ArchivedReference,
+			"matched_type": t.MatchedType, "matched_id": t.MatchedID, "journal_entry_id": t.JournalEntryID, "suggestions": suggestions})
 	}
 	return ToolResult{Data: map[string]any{"transactions": out}, Summary: "Listed bank transactions"}
 }
