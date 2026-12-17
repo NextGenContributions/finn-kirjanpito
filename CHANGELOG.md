@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-12-17
+
+### Fixed
+- Assistant page updates on a `/new` form (e.g. `/sales/new`): the refresh button now follows the `page_dirty` event's entity URL to the draft the assistant created/updated instead of re-fetching the blank form; on other pages it still hot-refreshes the main fragment.
+
 ## [1.18.0] - 2026-12-17
 
 ### Fixed
