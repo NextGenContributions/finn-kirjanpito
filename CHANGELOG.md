@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-17
+
+### Changed
+- Conversation title is now renamed inline: a pencil button swaps the heading for an input with Save/Cancel in the same place, Enter saves, Escape cancels; the separate title textbox is gone.
+- Delete button no longer wraps onto two lines when space is tight.
+
 ## [1.16.0] - 2026-12-17
 
 ### Fixed
