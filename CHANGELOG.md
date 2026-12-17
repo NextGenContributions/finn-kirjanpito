@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-17
+
+### Fixed
+- Unified form styling across the app: all text inputs (including inputs without an explicit `type`), selects, textareas, buttons, checkboxes and file pickers now follow the design system; select arrows get proper padding and a custom chevron.
+- Chat `Jump to latest` is now a solid, readable chip instead of fully transparent over the transcript.
+- Getting started checklist statuses (`Done` / `To do`) use the same pill badge style as Next deadlines.
+- Settings: Appearance and Default language moved into their own balanced section with consistent cards and full-size buttons; the VAT payment details from MyTax fieldset is styled like other form sections.
+- Purchases list uses fewer columns (date + due date, supplier + reference + VAT treatment merged) and sale/purchase line tables give dropdowns readable width; quantity/unit grouped.
+
 ## [1.7.0] - 2026-12-17
 
 ### Added
