@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-17
+
+### Fixed
+- Chat always scrolls fully to the bottom when a conversation opens and whenever mutations (tool calls, expanded details, streaming text) change the transcript height; a MutationObserver keeps the pinned state in sync.
+- Assistant page fills the viewport height so the transcript grows and the composer stays at the bottom.
+- Conversations sidebar is collapsible on desktop (toggle "Show/Hide conversations", state remembered) and collapsed by default; mobile keeps the stacked layout.
+
 ## [1.14.0] - 2026-12-17
 
 ### Fixed
