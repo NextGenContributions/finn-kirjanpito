@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-17
+
+### Changed
+- **License: GPL-3.0-or-later** (was MIT). `LICENSE` now carries the GNU GPL v3 text plus the project notice; `NOTICE` and `README.md` credit Kitsas (formerly Kitupiikki, © Arto Hyvättinen and Kitsas Oy, GPL-3.0-or-later) as the reference implementation, mark this as a modified/derived work, and carry over Kitsas' Section 7 terms (marked as modified, no Kitsas Oy support, no use of the Kitsas Oy name). Go dependencies checked: BSD-3-Clause, GPLv3-compatible.
+
 ## [1.12.0] - 2026-12-17
 
 ### Fixed
