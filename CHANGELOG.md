@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-17
+
+### Fixed
+- The "Show sidebar" button is hidden while the sidebar is visible and appears only when the sidebar is collapsed in desktop view.
+
 ## [1.11.0] - 2026-12-17
 
 ### Fixed
