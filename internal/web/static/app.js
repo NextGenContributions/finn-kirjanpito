@@ -28,6 +28,28 @@
         }).catch(function () { themeForm.submit(); });
     });
   }
+  var collapseBtn = document.querySelector("[data-sidebar-collapse]");
+  var expandBtn = document.querySelector("[data-sidebar-expand]");
+  var collapseKey = "fk-sidebar-collapsed";
+  function applySidebarCollapsed(collapsed) {
+    document.body.classList.toggle("sidebar-collapsed", collapsed);
+    if (collapseBtn) collapseBtn.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    if (expandBtn) expandBtn.setAttribute("aria-expanded", collapsed ? "true" : "false");
+  }
+  try { applySidebarCollapsed(window.localStorage.getItem(collapseKey) === "1"); } catch (err) { /* storage unavailable */ }
+  function setSidebarCollapsed(collapsed) {
+    applySidebarCollapsed(collapsed);
+    try { window.localStorage.setItem(collapseKey, collapsed ? "1" : "0"); } catch (err) { /* storage unavailable */ }
+  }
+  if (collapseBtn) collapseBtn.addEventListener("click", function () {
+    setSidebarCollapsed(true);
+    if (expandBtn) expandBtn.focus();
+  });
+  if (expandBtn) expandBtn.addEventListener("click", function () {
+    setSidebarCollapsed(false);
+    if (collapseBtn) collapseBtn.focus();
+  });
+
   var navToggle = document.querySelector("[data-nav-toggle]");
   var navMenu = document.querySelector("[data-nav-menu]");
   var navDrawer = document.querySelector("[data-nav-drawer]");

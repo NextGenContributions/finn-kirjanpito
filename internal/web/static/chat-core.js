@@ -275,13 +275,35 @@
     var button = root.document.createElement("button");
     button.type = "button";
     button.className = "chat-copy-message";
-    button.textContent = translate(i18n, "assistant.copy", "Copy");
+    button.type = "button";
+    var copyNS = "http://www.w3.org/2000/svg";
+    var copyIcon = root.document.createElementNS(copyNS, "svg");
+    copyIcon.setAttribute("viewBox", "0 0 24 24");
+    copyIcon.setAttribute("width", "14");
+    copyIcon.setAttribute("height", "14");
+    copyIcon.setAttribute("fill", "none");
+    copyIcon.setAttribute("stroke", "currentColor");
+    copyIcon.setAttribute("stroke-width", "1.8");
+    copyIcon.setAttribute("stroke-linecap", "round");
+    copyIcon.setAttribute("stroke-linejoin", "round");
+    copyIcon.setAttribute("aria-hidden", "true");
+    copyIcon.setAttribute("class", "chat-copy-icon");
+    var copyRect = root.document.createElementNS(copyNS, "rect");
+    copyRect.setAttribute("x", "9"); copyRect.setAttribute("y", "9");
+    copyRect.setAttribute("width", "11"); copyRect.setAttribute("height", "11");
+    copyRect.setAttribute("rx", "2");
+    var copyPath = root.document.createElementNS(copyNS, "path");
+    copyPath.setAttribute("d", "M5 15V5a2 2 0 0 1 2-2h10");
+    copyIcon.appendChild(copyRect); copyIcon.appendChild(copyPath);
+    var copyLabel = root.document.createElement("span");
+    copyLabel.textContent = translate(i18n, "assistant.copy", "Copy");
+    button.appendChild(copyIcon); button.appendChild(copyLabel);
     button.addEventListener("click", function () {
       var clipboard = root.navigator && root.navigator.clipboard;
       if (!clipboard || !clipboard.writeText) return;
       clipboard.writeText(text).then(function () {
-        button.textContent = translate(i18n, "assistant.copied", "Copied");
-        root.setTimeout(function () { button.textContent = translate(i18n, "assistant.copy", "Copy"); }, 1200);
+        copyLabel.textContent = translate(i18n, "assistant.copied", "Copied");
+        root.setTimeout(function () { copyLabel.textContent = translate(i18n, "assistant.copy", "Copy"); }, 1200);
       });
     });
     return button;

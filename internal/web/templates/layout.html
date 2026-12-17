@@ -22,6 +22,7 @@
     <div class="sidebar" data-nav-menu>
       <div class="sidebar-brand">
         {{template "brand" .}}
+        <button type="button" class="btn btn-icon btn-ghost sidebar-collapse no-print" data-sidebar-collapse aria-controls="primary-nav" aria-expanded="true" aria-label="{{T .Lang "nav.collapse_sidebar"}}" title="{{T .Lang "nav.collapse_sidebar"}}">{{template "icon" "panel"}}</button>
         <form method="dialog" class="drawer-close"><button class="btn btn-ghost" autofocus aria-label="{{T .Lang "nav.close"}}">{{template "icon" "close"}}</button></form>
       </div>
       <nav id="primary-nav" class="sidebar-nav" aria-label="{{T .Lang "nav.menu"}}">
@@ -64,6 +65,7 @@
   {{end}}
 
   <div class="workspace">
+  <button type="button" class="btn btn-ghost btn-sm sidebar-expand no-print" data-sidebar-expand aria-controls="primary-nav" aria-expanded="false" aria-label="{{T .Lang "nav.expand_sidebar"}}" title="{{T .Lang "nav.expand_sidebar"}}">{{template "icon" "panel"}}<span>{{T .Lang "nav.expand_sidebar"}}</span></button>
   <main id="main-content" tabindex="-1" class="container main-content" data-page-resource="{{.PageContext.Resource}}" data-page-context="{{.PageContextJSON}}">
     {{template "main-fragment" .}}
   </main>
