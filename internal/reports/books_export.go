@@ -93,8 +93,7 @@ func WriteBooksExport(ctx context.Context, db *sql.DB, dst io.Writer, request Bo
 		return "", err
 	}
 	period := booksPeriod{FromDate: from.Format(time.DateOnly), ToDate: to.Format(time.DateOnly), Year: request.Year}
-	filter := ledger.EntryFilter{FromDate: period.FromDate, ToDate: period.ToDate}
-	balances, err := bookBalances(ctx, tx, from.AddDate(0, 0, -1).Format(time.DateOnly), period.ToDate)
+	members, err := booksMembers(ctx, tx, company, from, to, period)
 	if err != nil {
 		return "", err
 	}
@@ -105,33 +104,12 @@ func WriteBooksExport(ctx context.Context, db *sql.DB, dst io.Writer, request Bo
 		Period:  period, Files: make(map[string]booksFile),
 	}
 	z := zip.NewWriter(dst)
-	for _, file := range []struct {
-		name   string
-		header string
-		write  func(*booksCSV) error
-	}{
-		{"journal.csv", "date,voucher_id,voucher_number,voucher_series,source_type,source_id,entry_id,posting_id,account_code,account_name_fi,account_name_en,entry_description,memo,line_description,debit_cents,credit_cents,is_vat_account,vat_classification,vat_rate_bp,vat_note,tax_event_ids,attachment_ids,support_reference,reverses_entry_id,reversed_by_entry_id",
-			func(c *booksCSV) error { return writeBooksJournal(ctx, tx, c, filter) }},
-		{"general_ledger.csv", "account_code,row_type,date,entry_id,voucher_number,posting_id,description,debit_cents,credit_cents,balance_cents",
-			func(c *booksCSV) error { return writeBooksLedger(ctx, tx, c, filter, balances) }},
-		{"trial_balance.csv", "account_code,account_name_fi,account_name_en,account_type,opening_cents,period_debit_cents,period_credit_cents,closing_cents",
-			func(c *booksCSV) error { return writeBooksTrialBalance(c, balances) }},
-		{"private_balance_specification.csv", balanceSpecHeader,
-			func(c *booksCSV) error { return writeBooksBalanceSpecification(ctx, tx, c, company, from, to) }},
-		{"chart_of_accounts.csv", "account_id,account_code,account_name_fi,account_name_en,account_type,pma_group,is_vat_account,is_bank,is_system,archived,role,default_description,vat_treatment,vat_rate_family",
-			func(c *booksCSV) error { return writeBooksChart(ctx, tx, c) }},
-		{"voucher_index.csv", "voucher_id,voucher_number,voucher_series,date,source_type,source_id,source_document_number,issued_document_sha256,support_reference,attachment_id,attachment_filename,attachment_mime,attachment_size_bytes,attachment_sha256",
-			func(c *booksCSV) error { return writeBooksVouchers(ctx, tx, c, period) }},
-		{"vat_events.csv", "event_id,entry_id,source_type,source_id,line_id,role,treatment,jurisdiction,rate_bp,tax_date,base_cents,vat_cents,deductible_cents,adjustment_of",
-			func(c *booksCSV) error { return writeBooksVAT(ctx, tx, c, period) }},
-		{"accrual_schedules.csv", "schedule_id,template,source_type,source_line_id,source_entry_id,source_date,result_account,clearing_account,total_cents,start_date,end_date,initial_entry_id,cancel_entry_id,cancel_date,cancel_reason,period_start,period_end,period_cents,period_entry_id",
-			func(c *booksCSV) error { return writeBooksAccruals(ctx, tx, c, period) }},
-		{"fixed_assets.csv", "fy_year,asset_id,name,category,method,acquired_date,cost_cents,residual_cents,useful_life_years,cost_account,expense_account,accumulated_account,acquisition_posting_id,opening_date,opening_accumulated_cents,prior_depreciation_cents,year_depreciation_cents,depreciation_entry_id,net_book_value_cents,disposed_date,disposal_entry_id,disposal_proceeds_cents,disposal_carrying_cents,disposal_gain_loss_cents",
-			func(c *booksCSV) error { return writeBooksAssets(ctx, tx, c, from, to, company.FYStartMonth) }},
-		{"income_tax_workpapers.csv", "fy_year,record_id,status,posting_date,journal_entry_id,reversal_entry_id,reverse_reason,digest,line_type,key,base_cents,amount_cents,legal_source,note",
-			func(c *booksCSV) error { return writeBooksIncomeTax(ctx, tx, c, from, to, company.FYStartMonth) }},
-	} {
-		info, writeErr := writeBooksCSV(z, file.name, file.header, file.write)
+	for _, file := range members {
+		entry, createErr := z.Create(file.name)
+		if createErr != nil {
+			return "", fmt.Errorf("export %s: %w", file.name, createErr)
+		}
+		info, writeErr := writeBooksCSV(entry, file.header, file.write)
 		if writeErr != nil {
 			return "", fmt.Errorf("export %s: %w", file.name, writeErr)
 		}
@@ -153,6 +131,44 @@ func WriteBooksExport(ctx context.Context, db *sql.DB, dst io.Writer, request Bo
 		return "", fmt.Errorf("finish books export snapshot: %w", err)
 	}
 	return "books-" + period.FromDate + "-" + period.ToDate + ".zip", nil
+}
+
+type booksMember struct {
+	name   string
+	header string
+	write  func(*booksCSV) error
+}
+
+// booksMembers lists the CSV members of the complete books export, reading
+// through q so callers can share one snapshot.
+func booksMembers(ctx context.Context, q ledger.Querier, company invoicing.CompanyProfile, from, to time.Time, period booksPeriod) ([]booksMember, error) {
+	filter := ledger.EntryFilter{FromDate: period.FromDate, ToDate: period.ToDate}
+	balances, err := bookBalances(ctx, q, from.AddDate(0, 0, -1).Format(time.DateOnly), period.ToDate)
+	if err != nil {
+		return nil, err
+	}
+	return []booksMember{
+		{"journal.csv", "date,voucher_id,voucher_number,voucher_series,source_type,source_id,entry_id,posting_id,account_code,account_name_fi,account_name_en,entry_description,memo,line_description,debit_cents,credit_cents,is_vat_account,vat_classification,vat_rate_bp,vat_note,tax_event_ids,attachment_ids,support_reference,reverses_entry_id,reversed_by_entry_id",
+			func(c *booksCSV) error { return writeBooksJournal(ctx, q, c, filter) }},
+		{"general_ledger.csv", "account_code,row_type,date,entry_id,voucher_number,posting_id,description,debit_cents,credit_cents,balance_cents",
+			func(c *booksCSV) error { return writeBooksLedger(ctx, q, c, filter, balances) }},
+		{"trial_balance.csv", "account_code,account_name_fi,account_name_en,account_type,opening_cents,period_debit_cents,period_credit_cents,closing_cents",
+			func(c *booksCSV) error { return writeBooksTrialBalance(c, balances) }},
+		{"private_balance_specification.csv", balanceSpecHeader,
+			func(c *booksCSV) error { return writeBooksBalanceSpecification(ctx, q, c, company, from, to) }},
+		{"chart_of_accounts.csv", "account_id,account_code,account_name_fi,account_name_en,account_type,pma_group,is_vat_account,is_bank,is_system,archived,role,default_description,vat_treatment,vat_rate_family",
+			func(c *booksCSV) error { return writeBooksChart(ctx, q, c) }},
+		{"voucher_index.csv", "voucher_id,voucher_number,voucher_series,date,source_type,source_id,source_document_number,issued_document_sha256,support_reference,attachment_id,attachment_filename,attachment_mime,attachment_size_bytes,attachment_sha256",
+			func(c *booksCSV) error { return writeBooksVouchers(ctx, q, c, period) }},
+		{"vat_events.csv", "event_id,entry_id,source_type,source_id,line_id,role,treatment,jurisdiction,rate_bp,tax_date,base_cents,vat_cents,deductible_cents,adjustment_of",
+			func(c *booksCSV) error { return writeBooksVAT(ctx, q, c, period) }},
+		{"accrual_schedules.csv", "schedule_id,template,source_type,source_line_id,source_entry_id,source_date,result_account,clearing_account,total_cents,start_date,end_date,initial_entry_id,cancel_entry_id,cancel_date,cancel_reason,period_start,period_end,period_cents,period_entry_id",
+			func(c *booksCSV) error { return writeBooksAccruals(ctx, q, c, period) }},
+		{"fixed_assets.csv", "fy_year,asset_id,name,category,method,acquired_date,cost_cents,residual_cents,useful_life_years,cost_account,expense_account,accumulated_account,acquisition_posting_id,opening_date,opening_accumulated_cents,prior_depreciation_cents,year_depreciation_cents,depreciation_entry_id,net_book_value_cents,disposed_date,disposal_entry_id,disposal_proceeds_cents,disposal_carrying_cents,disposal_gain_loss_cents",
+			func(c *booksCSV) error { return writeBooksAssets(ctx, q, c, from, to, company.FYStartMonth) }},
+		{"income_tax_workpapers.csv", "fy_year,record_id,status,posting_date,journal_entry_id,reversal_entry_id,reverse_reason,digest,line_type,key,base_cents,amount_cents,legal_source,note",
+			func(c *booksCSV) error { return writeBooksIncomeTax(ctx, q, c, from, to, company.FYStartMonth) }},
+	}, nil
 }
 
 func writeBooksBalanceSpecification(ctx context.Context, q ledger.Querier, c *booksCSV, company invoicing.CompanyProfile, from, to time.Time) error {
@@ -284,11 +300,7 @@ func (c *booksCSV) row(cells ...string) error {
 	return nil
 }
 
-func writeBooksCSV(z *zip.Writer, name, header string, write func(*booksCSV) error) (booksFile, error) {
-	entry, err := z.Create(name)
-	if err != nil {
-		return booksFile{}, err
-	}
+func writeBooksCSV(entry io.Writer, header string, write func(*booksCSV) error) (booksFile, error) {
 	hash := sha256.New()
 	c := booksCSV{writer: csv.NewWriter(io.MultiWriter(entry, hash))}
 	c.writer.UseCRLF = true

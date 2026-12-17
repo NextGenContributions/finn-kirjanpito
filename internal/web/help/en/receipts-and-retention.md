@@ -37,6 +37,8 @@ Check **Retention** in Settings:
 - **6 years for vouchers (*tositteet*)**: Receipts, sales and purchase invoices, bank statements, and transaction correspondence must be kept for at least **6 years from the end of the calendar year in which the financial year ended**. For a 2026 calendar financial year, vouchers may be deleted only after **31 December 2032** (`2026 + 6`).
 - **10 years for financial statements and ledgers**: The adopted financial statements (*tilinpäätös*), general journal, general ledger, chart of accounts, and list of ledgers must be kept for at least **10 years from the end of the financial year**. For a 2026 financial year, statements must be kept until after **31 December 2036** (`2026 + 10`).
 
+Year End → **Year archive** keeps a verifiable offline copy of each year ([guide](/help/year-archive)).
+
 The board of directors is responsible for preserving the archive safely — keep regular off-site backups of your database and uploaded files.
 
 ## Sources

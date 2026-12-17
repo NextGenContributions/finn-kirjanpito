@@ -1,0 +1,129 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "archive.title"}} — {{.Year}}
+        <a class="help-q" href="/help/year-archive" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+      </h1>
+      <p class="page-subtitle">{{.Company.Name}} · {{.Retention.FYStartDate}} – {{.Retention.FYEndDate}}</p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/year-end/{{.Year}}">{{T .Lang "yearend.title"}}</a>
+      <form method="post" action="/year-end/{{.Year}}/archives" class="inline-form" data-archive-create>
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "archive.create_btn"}}</button>
+      </form>
+    </div>
+  </div>
+
+  {{if .SuccessMsg}}<div class="alert alert-success" role="status">{{.SuccessMsg}}</div>{{end}}
+  <p class="why-box">{{T .Lang "archive.subtitle"}} {{T .Lang "archive.create_hint"}}</p>
+
+  {{with .Report}}
+  <section class="card stack-md" data-archive-report>
+    <h2>{{T $.Lang "archive.report_title" $.ReportSubject}}</h2>
+    {{if .OK}}
+    <div class="alert alert-success" role="status" data-archive-ok>{{T $.Lang "archive.report_ok" .FilesChecked}}</div>
+    {{else}}
+    <div class="alert alert-error" role="alert" data-archive-failed>{{T $.Lang "archive.report_failed" (len .Problems)}}</div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>{{T $.Lang "archive.col_problem"}}</th><th>{{T $.Lang "archive.col_file"}}</th><th>{{T $.Lang "archive.col_detail"}}</th></tr></thead>
+        <tbody>
+          {{range .Problems}}<tr><td><code>{{.Kind}}</code></td><td><code>{{.Path}}</code></td><td>{{.Detail}}</td></tr>{{end}}
+        </tbody>
+      </table>
+    </div>
+    {{end}}
+    {{if .ArchiveChecksum}}<p class="field-hint">{{T $.Lang "archive.col_hash"}}: <code>{{.ArchiveChecksum}}</code> · {{T $.Lang "archive.format" .FormatVersion}} · {{.Company.Name}} {{.FinancialYear.StartDate}} – {{.FinancialYear.EndDate}}</p>{{end}}
+    {{if $.ReportNote}}<p class="field-hint">{{$.ReportNote}}</p>{{end}}
+    {{range .Warnings}}<p class="field-hint">⚠ {{.}}</p>{{end}}
+  </section>
+  {{end}}
+
+  <section class="card stack-md">
+    <h2>{{T .Lang "archive.list_title"}}</h2>
+    {{if .Archives}}
+    <div class="table-wrap">
+      <table class="data-table" data-archive-list>
+        <thead>
+          <tr>
+            <th>{{T .Lang "archive.col_created"}}</th>
+            <th>{{T .Lang "archive.col_by"}}</th>
+            <th class="num">{{T .Lang "archive.col_size"}}</th>
+            <th>{{T .Lang "archive.col_hash"}}</th>
+            <th>{{T .Lang "archive.col_status"}}</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {{range .Archives}}
+          <tr>
+            <td>{{.CreatedAt}}<br><span class="field-hint">{{.Filename}} · {{T $.Lang "archive.format" .FormatVersion}}</span></td>
+            <td>{{or .CreatedByName "—"}}</td>
+            <td class="num">{{.SizeBytes}} B</td>
+            <td><code title="{{.ArchiveChecksum}}">{{.ArchiveChecksum}}</code><br><span class="field-hint">ZIP SHA-256 <code title="{{.SHA256}}">{{ShortHash .SHA256}}</code></span></td>
+            <td>
+              {{if .Deleted}}
+              <strong>{{T $.Lang "archive.status_deleted"}}</strong>
+              <p class="field-hint">{{T $.Lang "archive.deleted_meta" .DeletedAt (or .DeletedByName "—") .DeleteReason}}</p>
+              {{else}}
+              {{T $.Lang "archive.status_stored"}}
+              {{end}}
+              {{if .Warnings}}<p class="field-hint">⚠ {{T $.Lang "archive.warnings" (len .Warnings)}}</p>{{end}}
+              <details><summary>{{T $.Lang "archive.counts"}}</summary>
+                <ul class="field-hint">{{range $k, $v := .Counts}}<li><code>{{$k}}</code>: {{$v.Count}}</li>{{end}}</ul>
+              </details>
+            </td>
+            <td>
+              {{if not .Deleted}}
+              <div class="stack-sm">
+                <a class="btn btn-ghost btn-sm" href="/year-end/{{$.Year}}/archives/{{.ID}}/download">{{T $.Lang "archive.download"}}</a>
+                <form method="post" action="/year-end/{{$.Year}}/archives/{{.ID}}/verify" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                  <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "archive.verify"}}</button>
+                </form>
+                {{if $.IsAdmin}}
+                <details>
+                  <summary>{{T $.Lang "archive.delete"}}</summary>
+                  <form method="post" action="/year-end/{{$.Year}}/archives/{{.ID}}/delete" class="stack-sm">
+                    <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+                    {{if $.WithinRetention}}<p class="field-hint">{{T $.Lang "archive.within_retention" $.Retention.StatementsDeletableDate}}</p>{{end}}
+                    <label>{{T $.Lang "archive.delete_reason"}} <input type="text" name="reason" required maxlength="500"></label>
+                    <p class="field-hint">{{T $.Lang "archive.delete_hint"}}</p>
+                    <button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "archive.delete"}}</button>
+                  </form>
+                </details>
+                {{end}}
+              </div>
+              {{end}}
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "archive.empty"}}</p>
+    {{end}}
+  </section>
+
+  <section class="card stack-md">
+    <h2>{{T .Lang "archive.verify_upload"}}</h2>
+    <p class="field-hint">{{T .Lang "archive.verify_upload_hint"}}</p>
+    <form method="post" action="/year-end/{{.Year}}/archives/verify" enctype="multipart/form-data" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="file" name="archive" accept=".zip,application/zip" required>
+      <button type="submit" class="btn btn-ghost btn-sm">{{T .Lang "archive.verify_upload_btn"}}</button>
+    </form>
+    <p class="field-hint">{{T .Lang "archive.verify_howto"}}</p>
+  </section>
+
+  <section class="card stack-md" data-archive-retention>
+    <h2>{{T .Lang "archive.retention_title"}}</h2>
+    <blockquote class="explain-box"><p>{{T .Lang "archive.retention_body"}}</p></blockquote>
+    <p>{{T .Lang "archive.retention_dates" .Year .Retention.VouchersDeletableAfter .Retention.StatementsDeletableDate}}</p>
+    <p class="field-hint">{{T .Lang "archive.retention_keep"}}</p>
+  </section>
+</section>
+{{end}}

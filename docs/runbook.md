@@ -66,6 +66,11 @@ Pin `v1.x.y` in compose if you want to decide when to upgrade.
 - Include `DATA_DIR/files/`, `DATA_DIR/memory/`, and `DATA_DIR/agent_files/` in any custom backup
   routine; these contain receipts, per-user assistant memory, and private assistant uploads.
 - Preserve `DATA_DIR/secret.key` separately, or preserve the exact `SETTINGS_ENCRYPTION_KEY`.
+- Year archives (**Year End → Year archive**) are stored in `DATA_DIR/archives/` and are not
+  part of the backup ZIP. Download each archive and keep it off-host with its archive checksum.
+  Check a copy offline with `finn-kirjanpito archive-verify [-checksum HEX] FILE.zip` (exit code 0
+  means clean) or `sha256sum -c SHA256SUMS` in the extracted folder. See
+  [Year archive](design/year-archive.md).
 
 ### Restore
 

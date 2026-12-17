@@ -16,6 +16,8 @@ actual receipts, invoices and other originals separately and verify them against
 the attachment index; the ZIP contains references and stored hashes, not the
 originals or a fresh verification of their bytes. Store the ZIP securely and
 keep earlier copies rather than replacing them when exporting again.
+For a self-contained copy of a financial year that includes the original
+attachments and bank statement files, use the [year archive](year-archive.md).
 
 | Member | Contents |
 |---|---|

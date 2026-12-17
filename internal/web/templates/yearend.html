@@ -13,6 +13,7 @@
       {{end}}
       <a class="btn btn-ghost btn-sm" href="/opening">{{T .Lang "opening.link"}}</a>
       <a class="btn btn-ghost btn-sm" href="/year-end/{{.Status.Year}}/balance-specification">{{T .Lang "balance_spec.private_title"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/year-end/{{.Status.Year}}/archives" data-archive-link>{{T .Lang "archive.link"}}</a>
       <a class="btn btn-primary btn-sm" href="/year-end/{{.Status.Year}}/pack">{{T .Lang "yearend.pack_btn"}}</a>
     </div>
     <p class="field-hint">{{T .Lang "balance_spec.guidance"}}</p>

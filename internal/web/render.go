@@ -112,6 +112,7 @@ func loadTemplates() (*pageTemplates, error) {
 		"yearend_pack_print.html",
 		"balance_specification.html",
 		"income_tax.html",
+		"year_archives.html",
 		"deadlines.html",
 		"help_index.html",
 		"help_article.html",

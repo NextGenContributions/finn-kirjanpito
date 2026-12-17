@@ -36,6 +36,7 @@
             <th>{{T .Lang "settings.retention_fy_bounds"}}</th>
             <th>{{T .Lang "settings.retention_vouchers_col"}}</th>
             <th>{{T .Lang "settings.retention_statements_col"}}</th>
+            <th>{{T .Lang "settings.retention_archives"}}</th>
           </tr>
         </thead>
         <tbody>
@@ -45,6 +46,7 @@
             <td>{{.FYStartDate}} – {{.FYEndDate}}</td>
             <td>{{T $.Lang "settings.retention_vouchers_after" .VouchersDeletableYear .VouchersDeletableAfter}}</td>
             <td>{{T $.Lang "settings.retention_statements_after" .StatementsDeletableYear .StatementsDeletableDate}}</td>
+            <td><a href="/year-end/{{.Year}}/archives">{{T $.Lang "archive.link"}}</a></td>
           </tr>
           {{end}}
         </tbody>

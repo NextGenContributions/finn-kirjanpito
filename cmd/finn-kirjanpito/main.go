@@ -3,8 +3,11 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -16,6 +19,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/config"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/web"
 )
 
@@ -47,6 +51,8 @@ func main() {
 		case "version":
 			fmt.Println(version)
 			return
+		case "archive-verify":
+			os.Exit(runArchiveVerify(args[1:], os.Stdout, os.Stderr))
 		default:
 			fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", args[0])
 			os.Exit(2)
@@ -176,4 +182,46 @@ func runHealthcheck() error {
 		return fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// runArchiveVerify checks a year archive offline, without a database:
+// finn-kirjanpito archive-verify [-checksum HEX] [-json] ARCHIVE.zip
+func runArchiveVerify(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("archive-verify", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	expected := fs.String("checksum", "", "independently recorded archive checksum to compare with")
+	asJSON := fs.Bool("json", false, "print the report as JSON")
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "usage: finn-kirjanpito archive-verify [-checksum HEX] [-json] ARCHIVE.zip")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return 2
+	}
+	report, err := reports.VerifyYearArchiveFile(fs.Arg(0))
+	if err != nil {
+		fmt.Fprintf(stderr, "archive-verify: %v\n", err)
+		return 2
+	}
+	if want := strings.ToLower(strings.TrimSpace(*expected)); want != "" {
+		reports.CompareArchiveRecord(&report, reports.YearArchiveRecord{ArchiveChecksum: want})
+	}
+	if *asJSON {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(struct {
+			OK bool `json:"ok"`
+			reports.ArchiveReport
+		}{report.OK(), report})
+	} else {
+		fmt.Fprint(stdout, report.String())
+	}
+	if !report.OK() {
+		return 1
+	}
+	return 0
 }

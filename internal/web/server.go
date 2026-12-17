@@ -250,6 +250,12 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("POST /year-end/{year}/attest", s.requireAuth(s.handleYearEndAttest))
 	mux.HandleFunc("POST /year-end/{year}/adoption", s.requireAuth(s.handleYearEndAdoption))
 	mux.HandleFunc("POST /year-end/{year}/filings/{kind}", s.requireAuth(s.handleYearEndFiling))
+	mux.HandleFunc("GET /year-end/{year}/archives", s.requireAuth(s.handleYearArchives))
+	mux.HandleFunc("POST /year-end/{year}/archives", s.requireAuth(s.handleYearArchiveCreate))
+	mux.HandleFunc("POST /year-end/{year}/archives/verify", s.requireAuth(s.handleYearArchiveVerifyUpload))
+	mux.HandleFunc("GET /year-end/{year}/archives/{id}/download", s.requireAuth(s.handleYearArchiveDownload))
+	mux.HandleFunc("POST /year-end/{year}/archives/{id}/verify", s.requireAuth(s.handleYearArchiveVerify))
+	mux.HandleFunc("POST /year-end/{year}/archives/{id}/delete", s.requireAuth(s.handleYearArchiveDelete))
 
 	// Deadlines
 	mux.HandleFunc("GET /deadlines", s.requireAuth(s.handleDeadlinesList))

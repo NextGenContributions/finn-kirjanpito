@@ -37,6 +37,8 @@ Kirjanpitolaki määrää kaksi eri säilytysaikaa, jotka ohjelmisto laskee valm
 - **6 vuotta tositteille**: Kuitit, myynti- ja ostolaskut, tiliotteet sekä liiketapahtumiin liittyvä kirjeenvaihto on säilytettävä vähintään **6 vuotta sen kalenterivuoden lopusta, jonka aikana tilikausi on päättynyt**. Vuoden 2026 tilikauden tositteet saa siis poistaa vasta **31.12.2032** jälkeen (`2026 + 6`).
 - **10 vuotta tilinpäätökselle ja kirjanpitokirjoille**: Tilinpäätös, tase-erittelyt, tililuettelo, päiväkirja ja pääkirja on säilytettävä vähintään **10 vuotta tilikauden päättymisestä**. Vuoden 2026 tilinpäätösaineisto on säilytettävä **31.12.2036** jälkeiseen aikaan (`2026 + 10`).
 
+Tilinpäätös → **Vuosiarkisto** säilyttää tarkistettavan offline-kopion jokaisesta tilikaudesta ([ohje](/help/year-archive)).
+
 Hallitus vastaa arkiston säilymisestä — ota säännöllisesti varmuuskopiot tietokannasta ja liitetiedostoista toiselle laitteelle tai pilvitallennukseen.
 
 ## Lähteet
