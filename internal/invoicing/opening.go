@@ -125,6 +125,11 @@ func PostOpening(ctx context.Context, db *sql.DB, req OpeningRequest, userID *in
 	if err = p.ValidationError(); err != nil {
 		return OpeningResult{}, err
 	}
+	if len(p.Input.Assets) > 0 {
+		if freezeErr := ledger.CheckAssetRegisterDate(ctx, tx, p.Input.CutoverDate); freezeErr != nil {
+			return OpeningResult{}, freezeErr
+		}
+	}
 	reason := strings.TrimSpace(req.Reason)
 	active := p.Active
 	if active != nil && active.Status == ledger.OpeningPosted {
@@ -227,8 +232,10 @@ func retireOpening(ctx context.Context, tx *sql.Tx, old ledger.Opening, reason s
 			SELECT 1 FROM payments p WHERE p.kind = 'sales' AND p.invoice_id = s.id AND p.reversal_entry_id IS NULL))) +
 		(SELECT COUNT(*) FROM purchase_invoices i WHERE opening_id = ? AND (status != 'unpaid' OR EXISTS (
 			SELECT 1 FROM payments p WHERE p.kind = 'purchase' AND p.invoice_id = i.id AND p.reversal_entry_id IS NULL))) +
-		(SELECT COUNT(*) FROM asset_depreciations d JOIN assets a ON a.id = d.asset_id WHERE a.opening_id = ?)`,
-		old.ID, old.ID, old.ID).Scan(&settled); err != nil {
+		(SELECT COUNT(*) FROM assets a WHERE a.opening_id=? AND (a.disposed_date IS NOT NULL OR EXISTS
+			(SELECT 1 FROM asset_depreciations d WHERE d.asset_id=a.id) OR EXISTS
+			(SELECT 1 FROM asset_depreciation_batches b WHERE b.end_date>=?)))`,
+		old.ID, old.ID, old.ID, old.CutoverDate).Scan(&settled); err != nil {
 		return 0, fmt.Errorf("check settled opening items: %w", err)
 	}
 	if settled > 0 {

@@ -39,7 +39,13 @@
           {{range .Detail.Postings}}
           <tr>
             <td><strong>{{.AccountCode}}</strong> {{.AccountName $.Lang}}</td>
-            <td>{{.Description}}</td>
+            <td>{{.Description}} <span class="field-hint">#{{.ID}}</span>
+              {{if and $.IsAdmin (eq $.Detail.SourceType "manual") (not $.Detail.ReversedBy)}}
+                {{if or (and (gt .DebitCents 0) (eq .AccountType "expense")) (and (gt .CreditCents 0) (eq .AccountType "income"))}}
+                  <a href="/accruals?source_kind=manual&amp;source_line_id={{.ID}}">{{T $.Lang "schedules.create"}}</a>
+                {{end}}
+              {{end}}
+            </td>
             <td class="num">{{if gt .DebitCents 0}}{{FormatEUR .DebitCents $.Lang}}{{end}}</td>
             <td class="num">{{if gt .CreditCents 0}}{{FormatEUR .CreditCents $.Lang}}{{end}}</td>
           </tr>

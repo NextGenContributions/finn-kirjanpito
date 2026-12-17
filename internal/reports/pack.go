@@ -87,20 +87,21 @@ type PackGate struct {
 // StatementPack is the reviewable tilinpäätös pack: statements, prior-year
 // comparatives, notes, schedules and the close checklist.
 type StatementPack struct {
-	Year               int                   `json:"year"`
-	FYStartDate        string                `json:"fy_start_date"`
-	FYEndDate          string                `json:"fy_end_date"`
-	Company            PackCompany           `json:"company"`
-	IncomeStatement    IncomeStatementReport `json:"income_statement"`
-	BalanceSheet       BalanceSheetReport    `json:"balance_sheet"`
-	Comparatives       *PackComparatives     `json:"comparatives"`
-	ComparativesSource string                `json:"comparatives_source"`
-	Notes              PackNotes             `json:"notes"`
-	Assets             []AssetView           `json:"assets"`
-	TrialBalance       TrialBalanceReport    `json:"trial_balance"`
-	Gates              []PackGate            `json:"gates"`
-	DormantYear        bool                  `json:"dormant_year"`
-	LedgerDigest       string                `json:"ledger_digest"`
+	Year               int                      `json:"year"`
+	FYStartDate        string                   `json:"fy_start_date"`
+	FYEndDate          string                   `json:"fy_end_date"`
+	Company            PackCompany              `json:"company"`
+	IncomeStatement    IncomeStatementReport    `json:"income_statement"`
+	BalanceSheet       BalanceSheetReport       `json:"balance_sheet"`
+	Comparatives       *PackComparatives        `json:"comparatives"`
+	ComparativesSource string                   `json:"comparatives_source"`
+	Notes              PackNotes                `json:"notes"`
+	Assets             []AssetView              `json:"assets"`
+	Accruals           []ledger.AccrualSchedule `json:"accruals,omitempty"`
+	TrialBalance       TrialBalanceReport       `json:"trial_balance"`
+	Gates              []PackGate               `json:"gates"`
+	DormantYear        bool                     `json:"dormant_year"`
+	LedgerDigest       string                   `json:"ledger_digest"`
 }
 
 // figures returns the statement amounts digest of the pack's own year.
@@ -244,6 +245,9 @@ func BuildStatementPack(ctx context.Context, q ledger.Querier, fyYear int, now t
 		return StatementPack{}, Readiness{}, "", err
 	}
 	if p.Assets, err = ListAssets(ctx, q, fyYear, p.FYStartDate, p.FYEndDate); err != nil {
+		return StatementPack{}, Readiness{}, "", err
+	}
+	if p.Accruals, err = ledger.ListAccruals(ctx, q, 0, p.FYStartDate, p.FYEndDate); err != nil {
 		return StatementPack{}, Readiness{}, "", err
 	}
 	switch rd.ComparativesSource {

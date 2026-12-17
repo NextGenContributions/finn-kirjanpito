@@ -107,6 +107,8 @@ func loadTemplates() (*pageTemplates, error) {
 		"report_balance_sheet.html",
 		"report_monthly_pl.html",
 		"yearend.html",
+		"assets.html",
+		"accruals.html",
 		"yearend_pack_print.html",
 		"deadlines.html",
 		"help_index.html",

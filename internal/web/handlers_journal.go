@@ -425,6 +425,14 @@ func (s *Server) managedCorrection(r *http.Request, view *journalDetailView) {
 		} else {
 			view.ManagedLink = "/year-end"
 		}
+	case ledger.WorkflowAccrualSchedule:
+		if d.OwnerSourceID != nil {
+			view.ManagedLink = fmt.Sprintf("/accruals#schedule-%d", *d.OwnerSourceID)
+		}
+	case ledger.WorkflowAssetDisposal:
+		if d.OwnerSourceID != nil {
+			view.ManagedLink = fmt.Sprintf("/assets?edit=%d", *d.OwnerSourceID)
+		}
 	case ledger.WorkflowClosingReopen:
 		if d.OwnerSourceID != nil {
 			view.ManagedLink = fmt.Sprintf("/year-end/%d", *d.OwnerSourceID)

@@ -679,16 +679,34 @@ func parseAssetForm(r *http.Request) (reports.AssetInput, error) {
 	if err != nil || life <= 0 {
 		return reports.AssetInput{}, errors.New("invalid useful life")
 	}
-	accID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("account_id")), 10, 64)
-	depAccID, _ := strconv.ParseInt(strings.TrimSpace(r.FormValue("depreciation_account_id")), 10, 64)
+	accID, err := scheduleFormID(r, "account_id")
+	if err != nil {
+		return reports.AssetInput{}, err
+	}
+	depAccID, err := scheduleFormID(r, "depreciation_account_id")
+	if err != nil {
+		return reports.AssetInput{}, err
+	}
+	contra, err := scheduleFormID(r, "accumulated_account_id")
+	if err != nil {
+		return reports.AssetInput{}, err
+	}
+	acquisition, err := scheduleFormID(r, "acquisition_posting_id")
+	if err != nil {
+		return reports.AssetInput{}, err
+	}
 	return reports.AssetInput{
 		Name:                  r.FormValue("name"),
+		Category:              r.FormValue("category"),
+		Method:                r.FormValue("method"),
 		AcquiredDate:          r.FormValue("acquired_date"),
 		CostCents:             costCents,
 		SalvageCents:          salvageCents,
 		UsefulLifeYears:       life,
 		AccountID:             accID,
 		DepreciationAccountID: depAccID,
+		AccumulatedAccountID:  contra,
+		AcquisitionPostingID:  acquisition,
 		DisposedDate:          r.FormValue("disposed_date"),
 	}, nil
 }

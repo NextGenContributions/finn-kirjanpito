@@ -125,7 +125,11 @@
         <tbody>
           {{range .Invoice.Lines}}
           <tr>
-            <td>{{.Description}}</td>
+            <td>{{.Description}}
+              {{if and $.IsAdmin $.Invoice.JournalEntryID (ne $.Invoice.Status "credited") (gt .NetCents 0)}}
+              <a href="/accruals?source_kind=sales_invoice&amp;source_line_id={{.ID}}">{{T $.Lang "schedules.create"}}</a>
+              {{end}}
+            </td>
             <td class="num">{{FormatQty .QtyMilli $.Lang}}{{if .Unit}} {{.Unit}}{{end}}</td>
             <td class="num">{{FormatEUR .UnitPriceCents $.Lang}}{{if eq $.Invoice.PriceBasis "gross"}} <span class="field-hint">{{T $.Lang "vatform.incl_vat"}}</span>{{end}}</td>
             <td class="num">{{FormatVATRate .VATRateBP $.Lang}}</td>

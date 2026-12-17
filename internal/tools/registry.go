@@ -117,6 +117,7 @@ func NewRegistry(webSearch ...*websearch.Service) *Registry {
 	r.registerPageContextTools()
 	r.registerYearEnd()
 	r.registerOpening()
+	r.registerSchedules()
 	r.registerMemory()
 	r.registerWebSearch()
 	return r

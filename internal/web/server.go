@@ -221,6 +221,10 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("GET /reports/income-statement", s.requireAuth(s.handleReportIncomeStatement))
 	mux.HandleFunc("GET /reports/balance-sheet", s.requireAuth(s.handleReportBalanceSheet))
 	mux.HandleFunc("GET /reports/monthly-pl", s.requireAuth(s.handleReportMonthlyPL))
+	mux.HandleFunc("GET /assets", s.requireAuth(s.handleAssets))
+	mux.HandleFunc("POST /assets/{action}", s.requireAuth(s.handleAssetWrite))
+	mux.HandleFunc("GET /accruals", s.requireAuth(s.handleAccruals))
+	mux.HandleFunc("POST /accruals/{action}", s.requireAuth(s.handleAccrualWrite))
 
 	// Year end
 	mux.HandleFunc("GET /year-end", s.requireAuth(s.handleYearEndIndex))

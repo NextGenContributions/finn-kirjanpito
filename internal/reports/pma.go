@@ -59,18 +59,19 @@ type IncomeStatementReport struct {
 
 // BalanceSheetReport holds the Finnish PMA micro-company balance sheet (Tase).
 type BalanceSheetReport struct {
-	AsOfDate                  string    `json:"as_of_date"`
-	AssetLines                []PMALine `json:"asset_lines"`
-	EquityLines               []PMALine `json:"equity_lines"`
-	LiabilityLines            []PMALine `json:"liability_lines"`
-	TotalAssetsCents          int64     `json:"total_assets_cents"`
-	TotalEquityCents          int64     `json:"total_equity_cents"`
-	TotalLiabilitiesCents     int64     `json:"total_liabilities_cents"`
-	TotalEquityAndLiabilities int64     `json:"total_equity_and_liabilities_cents"`
-	ShareCapitalCents         int64     `json:"share_capital_cents"`
-	RetainedEarningsCents     int64     `json:"retained_earnings_cents"`
-	CurrentPeriodProfitCents  int64     `json:"current_period_profit_cents"`
-	Balanced                  bool      `json:"balanced"`
+	AsOfDate                  string            `json:"as_of_date"`
+	AssetLines                []PMALine         `json:"asset_lines"`
+	EquityLines               []PMALine         `json:"equity_lines"`
+	LiabilityLines            []PMALine         `json:"liability_lines"`
+	TotalAssetsCents          int64             `json:"total_assets_cents"`
+	TotalEquityCents          int64             `json:"total_equity_cents"`
+	TotalLiabilitiesCents     int64             `json:"total_liabilities_cents"`
+	TotalEquityAndLiabilities int64             `json:"total_equity_and_liabilities_cents"`
+	ShareCapitalCents         int64             `json:"share_capital_cents"`
+	RetainedEarningsCents     int64             `json:"retained_earnings_cents"`
+	CurrentPeriodProfitCents  int64             `json:"current_period_profit_cents"`
+	Balanced                  bool              `json:"balanced"`
+	ScheduleBalances          *ScheduleBalances `json:"schedule_balances,omitempty"`
 }
 
 // PMAIncomeStatement computes the micro-company income statement for [fromDate, toDate],
@@ -243,11 +244,19 @@ func PMABalanceSheet(ctx context.Context, q ledger.Querier, asOfDate string) (Ba
 		JOIN journal_entries j ON j.id = p.entry_id %s
 		WHERE a.type IN ('income', 'expense')
 	`, dateFilter)
-	if err := q.QueryRowContext(ctx, plQuery, args...).Scan(&unclosedPL); err != nil {
-		return BalanceSheetReport{}, fmt.Errorf("query unclosed pl for balance sheet: %w", err)
+	if scanErr := q.QueryRowContext(ctx, plQuery, args...).Scan(&unclosedPL); scanErr != nil {
+		return BalanceSheetReport{}, fmt.Errorf("query unclosed pl for balance sheet: %w", scanErr)
 	}
 
-	return balanceSheetFromRows(asOfDate, balances, unclosedPL), nil
+	report := balanceSheetFromRows(asOfDate, balances, unclosedPL)
+	schedules, err := scheduleBalances(ctx, q, asOfDate)
+	if err != nil {
+		return BalanceSheetReport{}, err
+	}
+	if schedules != (ScheduleBalances{}) {
+		report.ScheduleBalances = &schedules
+	}
+	return report, nil
 }
 
 func balanceSheetFromRows(asOfDate string, balances []pmaRow, unclosedPL int64) BalanceSheetReport {

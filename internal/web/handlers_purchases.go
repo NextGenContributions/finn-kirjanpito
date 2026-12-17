@@ -384,7 +384,7 @@ func (s *Server) handlePurchasesReverse(w http.ResponseWriter, r *http.Request) 
 		errKey := "sales.err_transition"
 		if k := taxErrKey(err); k != "" {
 			errKey = k
-		} else if k := lockErrKey(err); k != "" {
+		} else if k := controlErrKey(err); k != "" {
 			errKey = k
 		}
 		s.renderPurchaseDetail(w, r, http.StatusUnprocessableEntity, id, errKey)

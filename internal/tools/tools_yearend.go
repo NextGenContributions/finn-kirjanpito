@@ -13,19 +13,20 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
+const yearSchema = `{"type":"object","additionalProperties":false,"required":["year"],"properties":{"year":{"type":"integer","minimum":1990,"maximum":2200}}}`
+const assetFields = `"name":{"type":"string","minLength":1,"maxLength":200},"acquired_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"cost_cents":{"type":"integer","minimum":1},"useful_life_years":{"type":"integer","minimum":1,"maximum":100},"salvage_cents":{"type":"integer","minimum":0},` + accountChoice + `,"depreciation_account_id":{"type":"integer","minimum":1}`
+const assetRequired = `"name","acquired_date","cost_cents","useful_life_years"`
+
 func (r *Registry) registerYearEnd() {
-	const yearSchema = `{"type":"object","additionalProperties":false,"required":["year"],"properties":{"year":{"type":"integer","minimum":1990,"maximum":2200}}}`
-	const assetFields = `"name":{"type":"string","minLength":1,"maxLength":200},"acquired_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"cost_cents":{"type":"integer","minimum":1},"useful_life_years":{"type":"integer","minimum":1},"salvage_cents":{"type":"integer","minimum":0},` + accountChoice + `,"depreciation_account_id":{"type":"integer","minimum":1},"disposed_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"}`
-	const assetRequired = `"name","acquired_date","cost_cents","useful_life_years"`
 	tools := []Tool{
 		{Name: "yearend_status_get", Description: "Get year-end status", InputSchema: json.RawMessage(yearSchema), Handler: yearendRead("status")},
 		{Name: "yearend_assets_list", Description: "List fixed assets", InputSchema: json.RawMessage(yearSchema), Handler: yearendRead("assets")},
 		{Name: "yearend_notes_get", Description: "Get year-end notes", InputSchema: json.RawMessage(yearSchema), Handler: yearendRead("notes")},
 		{Name: "yearend_statements_pack_get", Description: "Get financial statements pack", InputSchema: json.RawMessage(yearSchema), Handler: yearendRead("pack")},
-		{Name: "yearend_asset_create", Description: "Create a fixed asset", Mode: ModeWrite, DirtyKeys: []string{"yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":[` + assetRequired + `],"properties":{` + assetFields + `,"depreciation_account_code":{"type":"string","minLength":1}}}`), Handler: yearendAssetSave(false)},
-		{Name: "yearend_asset_update", Description: "Update a fixed asset", Mode: ModeWrite, DirtyKeys: []string{"yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["asset_id",` + assetRequired + `],"properties":{"asset_id":{"type":"integer","minimum":1},` + assetFields + `}}`), Handler: yearendAssetSave(true)},
-		{Name: "yearend_asset_delete", Description: "Delete a fixed asset", Mode: ModeDestructive, DirtyKeys: []string{"yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["asset_id"],"properties":{"asset_id":{"type":"integer","minimum":1}}}`), Handler: yearendAssetDelete},
-		{Name: "yearend_post_depreciation", Description: "Post year-end depreciation", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "journal", "reports", "dashboard"}, InputSchema: json.RawMessage(yearSchema), Handler: yearendWrite("depreciation")},
+		{Name: "yearend_asset_create", Description: "Create a fixed asset", Mode: ModeWrite, AdminOnly: true, DirtyKeys: []string{"yearend"}, InputSchema: assetSaveSchema(false), Handler: yearendAssetSave(false)},
+		{Name: "yearend_asset_update", Description: "Update a fixed asset", Mode: ModeWrite, AdminOnly: true, DirtyKeys: []string{"yearend"}, InputSchema: assetSaveSchema(true), Handler: yearendAssetSave(true)},
+		{Name: "yearend_asset_delete", Description: "Delete a fixed asset", Mode: ModeDestructive, AdminOnly: true, DirtyKeys: []string{"yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["asset_id"],"properties":{"asset_id":{"type":"integer","minimum":1}}}`), Handler: yearendAssetDelete},
+		{Name: "yearend_post_depreciation", Description: "Post year-end depreciation", Mode: ModeDestructive, AdminOnly: true, DirtyKeys: []string{"yearend", "journal", "reports", "dashboard"}, InputSchema: json.RawMessage(yearSchema), Handler: yearendWrite("depreciation")},
 		{Name: "yearend_post_closing", Description: "Post year-end closing", Mode: ModeDestructive, DirtyKeys: []string{"yearend", "journal", "reports", "dashboard"}, InputSchema: json.RawMessage(yearSchema), Handler: yearendWrite("closing")},
 		{Name: "yearend_readiness_get", Description: "Get the closing readiness checklist: blocking gates (pass/fail/attested/not_applicable with fix_url and the facts an attestation must cover) and separate non-blocking warnings", InputSchema: json.RawMessage(yearSchema), Handler: yearendRead("readiness")},
 		{Name: "yearend_attest", Description: "Record (action attest) or withdraw (action withdraw) a reasoned attestation of one failing attestable readiness gate (vat, bank, purchase_evidence, fixed_assets, accruals, tax, comparatives). It records the user, reason and time and covers only the gate's current facts. Attest only what the user confirms after review", Mode: ModeDestructive, DirtyKeys: []string{"yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["year","gate","reason"],"properties":{"year":{"type":"integer","minimum":1990,"maximum":2200},"gate":{"type":"string","enum":["vat","bank","purchase_evidence","fixed_assets","accruals","tax","comparatives"]},"reason":{"type":"string","minLength":1,"maxLength":1000},"action":{"type":"string","enum":["attest","withdraw"]}}}`), Handler: yearendAttest},
@@ -83,7 +84,7 @@ func yearendRead(kind string) func(context.Context, CallContext, json.RawMessage
 			assets = []reports.AssetView{}
 		}
 		if kind == "assets" {
-			return ToolResult{Data: map[string]any{"assets": assets}, Summary: "Listed fixed assets"}
+			return ToolResult{Data: map[string]any{"assets": assets}, Summary: "Listed fixed assets", Link: fmt.Sprintf("/assets?year=%d", a.Year)}
 		}
 		link := fmt.Sprintf("/year-end/%d/pack", a.Year)
 		data := map[string]any{"status": status, "assets": assets, "print_url": link, "disclaimer": i18n.T(cc.Lang, "app.footer_disclaimer"),
@@ -108,6 +109,7 @@ func yearendRead(kind string) func(context.Context, CallContext, json.RawMessage
 			data["review_digest"], data["readiness"], data["sealed"] = digest, rd, false
 		}
 		data["company"], data["income_statement"], data["balance_sheet"] = pack.Company, pack.IncomeStatement, pack.BalanceSheet
+		data["assets"], data["accruals"] = pack.Assets, pack.Accruals
 		data["trial_balance"], data["notes"], data["comparatives"] = pack.TrialBalance, pack.Notes, pack.Comparatives
 		data["comparatives_source"], data["gates"] = pack.ComparativesSource, pack.Gates
 		return ToolResult{Data: data, Summary: "Generated financial statements pack", Link: link}
@@ -119,6 +121,8 @@ func yearendAssetSave(update bool) func(context.Context, CallContext, json.RawMe
 		var a struct {
 			ID                      int64  `json:"asset_id"`
 			Name                    string `json:"name"`
+			Category                string `json:"category"`
+			Method                  string `json:"method"`
 			AcquiredDate            string `json:"acquired_date"`
 			CostCents               int64  `json:"cost_cents"`
 			UsefulLifeYears         int    `json:"useful_life_years"`
@@ -127,12 +131,15 @@ func yearendAssetSave(update bool) func(context.Context, CallContext, json.RawMe
 			AccountCode             string `json:"account_code"`
 			DepreciationAccountID   *int64 `json:"depreciation_account_id"`
 			DepreciationAccountCode string `json:"depreciation_account_code"`
-			DisposedDate            string `json:"disposed_date"`
+			AccumulatedAccountID    *int64 `json:"accumulated_account_id"`
+			AccumulatedAccountCode  string `json:"accumulated_account_code"`
+			AcquisitionPostingID    int64  `json:"acquisition_posting_id"`
 		}
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return toolError("invalid_arguments", err.Error())
 		}
-		if (a.AccountID == nil) == (a.AccountCode == "") || a.DepreciationAccountID != nil && a.DepreciationAccountCode != "" {
+		if (a.AccountID == nil) == (a.AccountCode == "") || a.DepreciationAccountID != nil && a.DepreciationAccountCode != "" ||
+			a.AccumulatedAccountID != nil && a.AccumulatedAccountCode != "" {
 			return toolError("invalid_arguments", "Provide exactly one asset account and at most one depreciation account")
 		}
 		account, err := resolveAccount(ctx, cc, a.AccountID, a.AccountCode, true)
@@ -143,7 +150,13 @@ func yearendAssetSave(update bool) func(context.Context, CallContext, json.RawMe
 		if err != nil {
 			return domainError(err)
 		}
-		input := reports.AssetInput{Name: a.Name, AcquiredDate: a.AcquiredDate, CostCents: a.CostCents, UsefulLifeYears: a.UsefulLifeYears, SalvageCents: a.SalvageCents, AccountID: account, DepreciationAccountID: dep, DisposedDate: a.DisposedDate}
+		contra, err := resolveAccount(ctx, cc, a.AccumulatedAccountID, a.AccumulatedAccountCode, false)
+		if err != nil {
+			return domainError(err)
+		}
+		input := reports.AssetInput{Name: a.Name, Category: a.Category, Method: a.Method,
+			AcquiredDate: a.AcquiredDate, CostCents: a.CostCents, UsefulLifeYears: a.UsefulLifeYears, SalvageCents: a.SalvageCents,
+			AccountID: account, DepreciationAccountID: dep, AccumulatedAccountID: contra, AcquisitionPostingID: a.AcquisitionPostingID}
 		if update {
 			err = reports.UpdateAsset(ctx, cc.DB, a.ID, input, &cc.User.ID)
 		} else {
@@ -168,7 +181,7 @@ func yearendAssetSave(update bool) func(context.Context, CallContext, json.RawMe
 				if !update {
 					data["id"] = a.ID
 				}
-				return ToolResult{Data: data, Summary: "Saved fixed asset"}
+				return ToolResult{Data: data, Summary: "Saved fixed asset", Link: fmt.Sprintf("/assets?year=%d&edit=%d", year, a.ID)}
 			}
 		}
 		return toolError("domain_error", "Saved asset could not be found")

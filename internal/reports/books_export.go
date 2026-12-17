@@ -122,6 +122,10 @@ func WriteBooksExport(ctx context.Context, db *sql.DB, dst io.Writer, request Bo
 			func(c *booksCSV) error { return writeBooksVouchers(ctx, tx, c, period) }},
 		{"vat_events.csv", "event_id,entry_id,source_type,source_id,line_id,role,treatment,jurisdiction,rate_bp,tax_date,base_cents,vat_cents,deductible_cents,adjustment_of",
 			func(c *booksCSV) error { return writeBooksVAT(ctx, tx, c, period) }},
+		{"accrual_schedules.csv", "schedule_id,template,source_type,source_line_id,source_entry_id,source_date,result_account,clearing_account,total_cents,start_date,end_date,initial_entry_id,cancel_entry_id,cancel_date,cancel_reason,period_start,period_end,period_cents,period_entry_id",
+			func(c *booksCSV) error { return writeBooksAccruals(ctx, tx, c, period) }},
+		{"fixed_assets.csv", "fy_year,asset_id,name,category,method,acquired_date,cost_cents,residual_cents,useful_life_years,cost_account,expense_account,accumulated_account,acquisition_posting_id,opening_date,opening_accumulated_cents,prior_depreciation_cents,year_depreciation_cents,depreciation_entry_id,net_book_value_cents,disposed_date,disposal_entry_id,disposal_proceeds_cents,disposal_carrying_cents,disposal_gain_loss_cents",
+			func(c *booksCSV) error { return writeBooksAssets(ctx, tx, c, from, to, company.FYStartMonth) }},
 	} {
 		info, writeErr := writeBooksCSV(z, file.name, file.header, file.write)
 		if writeErr != nil {
@@ -145,6 +149,50 @@ func WriteBooksExport(ctx context.Context, db *sql.DB, dst io.Writer, request Bo
 		return "", fmt.Errorf("finish books export snapshot: %w", err)
 	}
 	return "books-" + period.FromDate + "-" + period.ToDate + ".zip", nil
+}
+
+func writeBooksAccruals(ctx context.Context, q ledger.Querier, c *booksCSV, period booksPeriod) error {
+	schedules, err := ledger.ListAccruals(ctx, q, 0, period.FromDate, period.ToDate)
+	if err != nil {
+		return err
+	}
+	for _, s := range schedules {
+		for _, p := range s.Periods {
+			if err := c.row(decimal(s.ID), s.Template, s.SourceKind, decimal(s.SourceLine), decimal(s.SourceEntry), s.SourceDate,
+				booksText(s.ResultCode), booksText(s.ClearingCode), decimal(s.AmountCents), s.StartDate, s.EndDate,
+				decimal(s.InitialEntry), optionalInt(s.CancelEntry), s.CancelDate, booksText(s.CancelReason),
+				p.StartDate, p.EndDate, decimal(p.Cents), optionalInt(p.EntryID)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func writeBooksAssets(ctx context.Context, q ledger.Querier, c *booksCSV, from, to time.Time, fyStartMonth int) error {
+	last := tax.CurrentFinancialYear(to, fyStartMonth)
+	for year := tax.CurrentFinancialYear(from, fyStartMonth); year <= last; year++ {
+		start, end := tax.FinancialYearBounds(year, fyStartMonth)
+		assets, err := ListAssets(ctx, q, year, start.Format(time.DateOnly), end.Format(time.DateOnly))
+		if err != nil {
+			return err
+		}
+		for _, a := range assets {
+			if max(a.AcquiredDate, a.OpeningDate) > to.Format(time.DateOnly) || a.AcquiredDate > end.Format(time.DateOnly) ||
+				a.OpeningDate > end.Format(time.DateOnly) || a.DisposedDate != "" && a.DisposedDate < maxDate(start, from).Format(time.DateOnly) {
+				continue
+			}
+			if err := c.row(strconv.Itoa(year), decimal(a.ID), booksText(a.Name), booksText(a.Category), a.Method, a.AcquiredDate,
+				decimal(a.CostCents), decimal(a.SalvageCents), strconv.Itoa(a.UsefulLifeYears),
+				booksText(a.AccountCode), booksText(a.DepAccountCode), booksText(a.AccumulatedCode), optionalInt(nullAssetID(a.AcquisitionPostingID)),
+				a.OpeningDate, decimal(a.OpeningAccumulated), decimal(a.PriorDepCents), decimal(a.YearDepCents), optionalInt(a.YearDepEntryID),
+				decimal(a.NetBookValueCents), a.DisposedDate, optionalInt(a.DisposalEntryID),
+				decimal(a.DisposalProceeds), decimal(a.DisposalCarrying), decimal(a.DisposalGainLoss)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 type booksCSV struct {

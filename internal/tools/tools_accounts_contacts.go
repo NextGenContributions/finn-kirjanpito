@@ -199,6 +199,22 @@ func domainError(err error) ToolResult {
 	}
 	result := toolError("domain_error", err.Error())
 	switch {
+	case errors.Is(err, ledger.ErrInvalidAccrual):
+		result.ErrorCode = "invalid_accrual"
+	case errors.Is(err, ledger.ErrAccrualNotFound), errors.Is(err, reports.ErrAssetNotFound):
+		result.ErrorCode = "not_found"
+	case errors.Is(err, ledger.ErrAccrualSource), errors.Is(err, ledger.ErrAccrualPending), errors.Is(err, ledger.ErrAssetSourceLinked):
+		result.ErrorCode = "schedule_source_conflict"
+	case errors.Is(err, ledger.ErrAssetYearFrozen):
+		result.ErrorCode = "asset_year_frozen"
+	case errors.Is(err, invoicing.ErrDepreciationCalendar):
+		result.ErrorCode = "depreciation_calendar_frozen"
+	case errors.Is(err, reports.ErrDepreciationOrder):
+		result.ErrorCode = "depreciation_order"
+	case errors.Is(err, reports.ErrYearSchedulesPending):
+		result.ErrorCode = "year_schedules_pending"
+	case errors.Is(err, reports.ErrInvalidAsset):
+		result.ErrorCode = "invalid_asset"
 	case errors.Is(err, invoicing.ErrEvidenceRequired):
 		result.ErrorCode, result.ErrorHint = "evidence_required", "Use purchase_invoice_attach_voucher, purchase_document_verify and the reviewed draft_id and revision."
 	case errors.Is(err, invoicing.ErrEvidenceOverride):

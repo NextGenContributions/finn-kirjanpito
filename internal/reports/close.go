@@ -2,7 +2,9 @@ package reports
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -281,7 +283,7 @@ func GetReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Ti
 	if err != nil {
 		return Readiness{}, err
 	}
-	g.FixURL = yearURL + "?stage=review#assets"
+	g.FixURL = fmt.Sprintf("/assets?year=%d", fyYear)
 	rd.Gates = append(rd.Gates, g)
 
 	is, err := PMAIncomeStatement(ctx, q, start, end)
@@ -291,10 +293,22 @@ func GetReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Ti
 
 	// 8. Accruals (jaksotukset) review.
 	g = newGate(GateAccruals)
-	g.FixURL = "/journal/new"
-	g.Attestable, g.ReviewRequired = true, true
-	g.Basis = fmt.Sprintf("manual=%d;result=%d", st.ManualAccrualsCount, is.NetProfitCents)
-	g.set(GateFail, "yearend.gd_accruals_review", st.ManualAccrualsCount, eur(is.NetProfitCents))
+	g.FixURL = "/accruals"
+	if st.PendingAccrualPeriods > 0 {
+		g.set(GateFail, "schedules.accrual_pending", st.PendingAccrualPeriods)
+	} else {
+		schedules, listErr := ledger.ListAccruals(ctx, q, 0, start, end)
+		if listErr != nil {
+			return Readiness{}, listErr
+		}
+		paper, encodeErr := json.Marshal(schedules)
+		if encodeErr != nil {
+			return Readiness{}, encodeErr
+		}
+		g.Attestable, g.ReviewRequired = true, true
+		g.Basis = fmt.Sprintf("manual=%d;result=%d;schedules=%x", st.ManualAccrualsCount, is.NetProfitCents, sha256.Sum256(paper))
+		g.set(GateFail, "schedules.accrual_review", len(schedules), st.ManualAccrualsCount, eur(is.NetProfitCents))
+	}
 	rd.Gates = append(rd.Gates, g)
 
 	// 9. Income tax workpaper review.
@@ -451,25 +465,46 @@ func fixedAssetsGate(ctx context.Context, q ledger.Querier, fyYear int, start, e
 	if err != nil {
 		return g, err
 	}
-	registerAccounts := map[int64]bool{}
+	expected := map[int64]int64{}
 	var count, nbv int64
+	var register []AssetView
 	for _, a := range assets {
-		if a.AcquiredDate > end || (a.DisposedDate != "" && a.DisposedDate < start) {
+		if max(a.AcquiredDate, a.OpeningDate) > end || (a.DisposedDate != "" && a.DisposedDate < start) {
 			continue
 		}
 		count++
-		registerAccounts[a.AccountID] = true
-		if a.DepreciatedForYear {
-			nbv += a.NetBookValueCents
-		} else {
-			nbv += a.NetBookValueCents - a.PlannedYearCents
+		register = append(register, a)
+		if _, ok := expected[a.AccountID]; !ok {
+			expected[a.AccountID] = 0
+		}
+		if a.AccumulatedAccountID != 0 {
+			if _, ok := expected[a.AccumulatedAccountID]; !ok {
+				expected[a.AccumulatedAccountID] = 0
+			}
+		}
+		if a.DisposalEntryID == nil || a.DisposedDate > end {
+			net := a.NetBookValueCents
+			if !a.DepreciatedForYear {
+				net -= a.PlannedYearCents
+			}
+			nbv += net
+			if a.AccumulatedAccountID == 0 {
+				expected[a.AccountID] += net
+			} else {
+				cost := a.CostCents - a.OpeningAccumulated - a.LegacyDirectCents
+				expected[a.AccountID] += cost
+				expected[a.AccumulatedAccountID] += net - cost
+			}
 		}
 	}
 	var gl int64
+	actual := map[int64]int64{}
 	for _, line := range bs.AssetLines {
 		for _, acc := range line.Accounts {
-			if line.Key == "assets_tangible" || line.Key == "assets_intangible" || registerAccounts[acc.AccountID] {
+			_, registered := expected[acc.AccountID]
+			if line.Key == "assets_tangible" || line.Key == "assets_intangible" || registered {
 				gl += acc.AmountCents
+				actual[acc.AccountID] = acc.AmountCents
 			}
 		}
 	}
@@ -482,8 +517,26 @@ func fixedAssetsGate(ctx context.Context, q ledger.Querier, fyYear int, start, e
 		return g, nil
 	}
 	g.Attestable, g.ReviewRequired = true, true
-	g.Basis = fmt.Sprintf("assets=%d;nbv=%d;gl=%d", count, nbv, gl)
-	g.set(GateFail, "yearend.gd_assets_review", count, eur(nbv), eur(gl), eur(gl-nbv))
+	unreconciled := 0
+	for id, amount := range actual {
+		if expected[id] != amount {
+			unreconciled++
+		}
+	}
+	for id, amount := range expected {
+		if _, ok := actual[id]; !ok && amount != 0 {
+			unreconciled++
+		}
+	}
+	paper, err := json.Marshal(struct {
+		Register []AssetView
+		Actual   map[int64]int64
+	}{register, actual})
+	if err != nil {
+		return g, err
+	}
+	g.Basis = fmt.Sprintf("assets=%d;nbv=%d;gl=%d;register=%x", count, nbv, gl, sha256.Sum256(paper))
+	g.set(GateFail, "schedules.assets_review", count, eur(nbv), eur(gl), eur(gl-nbv), unreconciled)
 	return g, nil
 }
 

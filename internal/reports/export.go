@@ -77,6 +77,19 @@ func ExportBalanceSheetCSV(rep BalanceSheetReport, lang string) ([]byte, error) 
 		csvsafe.Cell("Total equity and liabilities"),
 		money.FormatAmount(rep.TotalEquityAndLiabilities, lang),
 	})
+	if s := rep.ScheduleBalances; s != nil {
+		for _, item := range []struct {
+			fi, en string
+			cents  int64
+		}{
+			{"Käyttöomaisuus, hankintameno", "Fixed assets, gross cost", s.FixedGrossCents},
+			{"Kertyneet poistot", "Accumulated depreciation", s.FixedAccumulatedCents},
+			{"Käyttöomaisuus, kirjanpitoarvo", "Fixed assets, net book value", s.FixedNetCents},
+			{"Jaksotetut ennakkoon maksetut kulut", "Scheduled prepaid expenses", s.PrepaidExpenseCents},
+		} {
+			_ = w.Write([]string{"Laskelmat / Schedules", item.fi, item.en, money.FormatAmount(item.cents, lang)})
+		}
+	}
 	w.Flush()
 	if err := w.Error(); err != nil {
 		return nil, fmt.Errorf("write balance sheet csv: %w", err)

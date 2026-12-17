@@ -181,6 +181,8 @@ func (s *Server) handleSettingsCompanyPost(w http.ResponseWriter, r *http.Reques
 			key = "settings.err_payment"
 		case errors.Is(err, invoicing.ErrCompanyChanged):
 			status, key = http.StatusConflict, "settings.err_company_changed"
+		case errors.Is(err, invoicing.ErrDepreciationCalendar):
+			status, key = http.StatusConflict, "schedules.calendar_frozen"
 		}
 		s.renderSettings(w, r, status, key, "")
 		return

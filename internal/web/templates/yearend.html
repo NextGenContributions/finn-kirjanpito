@@ -37,7 +37,9 @@
   <section class="card stack-md" id="assets">
     <div class="card-head">
       <h2 class="section-title">{{T .Lang "yearend.assets_title"}}</h2>
-      {{if not .Status.YearLocked}}
+      <a class="btn btn-ghost btn-sm" href="/assets?year={{.Status.Year}}">{{T .Lang "schedules.preview"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/accruals">{{T .Lang "schedules.accruals"}}</a>
+      {{if and .IsAdmin (not .Status.YearLocked)}}
       <form method="post" action="/year-end/{{.Status.Year}}/depreciate">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "yearend.post_depreciation_btn"}}</button>
@@ -92,6 +94,9 @@
                   <input type="hidden" name="useful_life_years" value="{{.UsefulLifeYears}}">
                   <input type="hidden" name="account_id" value="{{.AccountID}}">
                   <input type="hidden" name="depreciation_account_id" value="{{.DepreciationAccountID}}">
+                  <input type="hidden" name="accumulated_account_id" value="{{.AccumulatedAccountID}}">
+                  <input type="hidden" name="acquisition_posting_id" value="{{.AcquisitionPostingID}}">
+                  <input type="hidden" name="category" value="{{.Category}}">
                   <input type="text" name="name" value="{{.Name}}" class="compact-input" aria-label="{{T $.Lang "yearend.asset_name"}}">
                   <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "common.update"}}</button>
                 </form>
@@ -100,7 +105,7 @@
                   <button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "common.remove"}}</button>
                 </form>
               </div>
-              {{else if and .YearDepEntryID (not $.Status.YearLocked) (not $.Status.ClosingDone)}}
+              {{else if and .YearDepEntryID (not .DisposalEntryID) (not $.Status.YearLocked) (not $.Status.ClosingDone)}}
               <form method="post" action="/year-end/{{$.Status.Year}}/depreciation/{{DerefInt64 .YearDepEntryID}}/reverse" class="inline-form">
                 <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                 <input type="text" name="reason" class="compact-input" required placeholder="{{T $.Lang "common.reason_placeholder"}}" aria-label="{{T $.Lang "common.reason_placeholder"}}">
@@ -156,10 +161,6 @@
           <option value="{{.ID}}"{{if eq .Code "8000"}} selected{{end}}>{{.Code}} — {{.Name $.Lang}}</option>
           {{end}}
         </select>
-      </div>
-      <div class="field">
-        <label for="asset-disposed">{{T .Lang "yearend.asset_disposed"}}</label>
-        <input id="asset-disposed" type="date" name="disposed_date">
       </div>
       <div class="field-full form-actions">
         <button type="submit" class="btn btn-primary">{{T .Lang "yearend.add_asset_btn"}}</button>

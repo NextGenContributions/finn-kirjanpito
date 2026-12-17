@@ -1,0 +1,63 @@
+{{define "content"}}
+<section class="stack-lg">
+  <header class="page-head"><h1 class="page-title">{{T .Lang "schedules.accruals"}}</h1></header>
+  <p class="why-box">{{T .Lang "schedules.accrual_help"}}</p>
+  {{if .Run}}
+    <div class="card stack-sm" role="status">
+      <p>{{T .Lang "schedules.run_result" (len .Run.Posted) (len .Run.Skipped)}}</p>
+      {{range .Run.Skipped}}<p>{{T $.Lang "schedules.locked" .Date .Period}}: {{range .Reasons}}<span class="badge">{{.}}</span> {{end}}</p>{{end}}
+    </div>
+  {{end}}
+  {{if and .IsAdmin .SourceLine}}
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "schedules.create"}} #{{.SourceLine}}</h2>
+      <form method="post" action="/accruals/create" class="form-grid">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="source_kind" value="{{.SourceKind}}">
+        <input type="hidden" name="source_line_id" value="{{.SourceLine}}">
+        <div class="field"><label for="accrual-template">{{T .Lang "schedules.template"}}</label>
+          <select id="accrual-template" name="template">
+            {{if ne .SourceKind "sales_invoice"}}<option value="prepaid_expense">{{T .Lang "schedules.prepaid_expense"}}</option><option value="late_expense">{{T .Lang "schedules.late_expense"}}</option>{{end}}
+            {{if ne .SourceKind "purchase_invoice"}}<option value="deferred_income">{{T .Lang "schedules.deferred_income"}}</option><option value="late_income">{{T .Lang "schedules.late_income"}}</option>{{end}}
+          </select>
+        </div>
+        <div class="field"><label for="accrual-amount">{{T .Lang "schedules.amount"}} (EUR)</label><input id="accrual-amount" name="amount" inputmode="decimal"></div>
+        <div class="field"><label for="accrual-start">{{T .Lang "schedules.start"}}</label><input id="accrual-start" name="start_date" type="date" required></div>
+        <div class="field"><label for="accrual-months">{{T .Lang "schedules.months"}}</label><input id="accrual-months" name="months" type="number" min="1" max="600"></div>
+        <div class="field"><label for="accrual-end">{{T .Lang "schedules.end"}}</label><input id="accrual-end" name="end_date" type="date"></div>
+        <div class="field"><label for="accrual-periods">{{T .Lang "schedules.custom_periods"}}</label><input id="accrual-periods" name="period_ends" placeholder="2028-01-31, 2028-02-29"></div>
+        <div class="field-full form-actions"><button type="submit" class="btn btn-primary">{{T .Lang "schedules.create"}}</button></div>
+      </form>
+    </section>
+  {{else if .IsAdmin}}<p>{{T .Lang "schedules.source_help"}}</p>{{end}}
+  {{range .Schedules}}
+    {{$schedule := .}}
+    <section id="schedule-{{.ID}}" class="card stack-md">
+      <h2 class="section-title">#{{.ID}} — {{T $.Lang (printf "schedules.%s" .Template)}} ({{.ResultCode}} / {{.ClearingCode}})</h2>
+      <p><a href="/journal/{{.SourceEntry}}">{{T $.Lang "schedules.source_entry"}}</a> ·
+        <a href="/journal/{{.InitialEntry}}">{{T $.Lang "schedules.reclassification"}}</a> · {{FormatEUR .AmountCents $.Lang}}</p>
+      {{if .CancelEntry}}<p><a href="/journal/{{DerefInt64 .CancelEntry}}">{{T $.Lang "schedules.cancelled"}}</a> — {{.CancelReason}}</p>{{end}}
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>{{T $.Lang "schedules.start"}}</th><th>{{T $.Lang "schedules.period_end"}}</th><th>{{T $.Lang "common.net"}}</th><th>{{T $.Lang "nav.journal"}}</th></tr></thead>
+        <tbody>{{range .Periods}}<tr><td>{{.StartDate}}</td><td>{{.EndDate}}</td><td>{{FormatEUR .Cents $.Lang}}</td><td>
+          {{if .EntryID}}<a href="/journal/{{DerefInt64 .EntryID}}">#{{DerefInt64 .EntryID}}</a>
+          {{else if .Cents}}{{if $schedule.CancelEntry}}{{T $.Lang "schedules.cancelled"}}{{else}}{{T $.Lang "schedules.planned"}}{{end}}{{else}}—{{end}}
+        </td></tr>{{end}}</tbody>
+      </table></div>
+      {{if and $.IsAdmin (.HasPending)}}
+      <form method="post" action="/accruals/run" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="schedule_id" value="{{.ID}}">
+        <label>{{T $.Lang "schedules.through"}} <input name="through_date" type="date" value="{{$.Today}}" required></label>
+        <button type="submit" class="btn btn-primary btn-sm">{{T $.Lang "schedules.run"}}</button>
+      </form>
+      <form method="post" action="/accruals/cancel" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="schedule_id" value="{{.ID}}">
+        <label>{{T $.Lang "schedules.cancel_date"}} <input name="date" type="date" value="{{$.Today}}" required></label>
+        <label>{{T $.Lang "schedules.reference"}} <input name="reason" maxlength="1000" required></label>
+        <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "schedules.cancel"}}</button>
+      </form>
+      {{end}}
+    </section>
+  {{end}}
+</section>
+{{end}}

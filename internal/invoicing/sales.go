@@ -24,7 +24,8 @@ var (
 	// ErrInvalidStatusTransition indicates an illegal state change (e.g., editing a finalised invoice).
 	ErrInvalidStatusTransition = errors.New("invalid invoice status transition")
 	// ErrCompanyChanged indicates company settings changed since they were loaded.
-	ErrCompanyChanged = errors.New("company settings changed; reload and retry")
+	ErrCompanyChanged       = errors.New("company settings changed; reload and retry")
+	ErrDepreciationCalendar = errors.New("cannot change the financial-year start month while depreciation is posted")
 )
 
 // SalesLineInput represents one input line on a sales invoice.
@@ -358,6 +359,15 @@ func updateCompanyProfile(ctx context.Context, db *sql.DB, p CompanyProfile, exp
 		return fmt.Errorf("begin update company: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	var freeze bool
+	if scanErr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM company WHERE id=1 AND fy_start_month!=?)
+		AND (EXISTS(SELECT 1 FROM asset_depreciations) OR EXISTS(SELECT 1 FROM asset_disposals))`, p.FYStartMonth).Scan(&freeze); scanErr != nil {
+		return fmt.Errorf("check depreciation calendar: %w", scanErr)
+	}
+	if freeze {
+		return ErrDepreciationCalendar
+	}
 
 	query := `UPDATE company
 		 SET name = ?, business_id = ?, vat_number = ?, vat_registered = ?, vat_period = ?,

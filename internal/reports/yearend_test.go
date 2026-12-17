@@ -18,6 +18,7 @@ import (
 func TestAssetCRUDAndDepreciationIdempotency(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := setupReportsDB(t)
+	admin := scheduleAdmin(t, sqlDB)
 
 	acc1250 := accountID(t, sqlDB, "1250")
 	acc8000 := accountID(t, sqlDB, "8000")
@@ -31,7 +32,7 @@ func TestAssetCRUDAndDepreciationIdempotency(t *testing.T) {
 		UsefulLifeYears:       4,
 		AccountID:             acc1250,
 		DepreciationAccountID: acc8000,
-	}, nil)
+	}, admin)
 	if err != nil {
 		t.Fatalf("CreateAsset: %v", err)
 	}
@@ -45,7 +46,7 @@ func TestAssetCRUDAndDepreciationIdempotency(t *testing.T) {
 		UsefulLifeYears:       4,
 		AccountID:             acc1250,
 		DepreciationAccountID: acc8000,
-	}, nil); updErr != nil {
+	}, admin); updErr != nil {
 		t.Fatalf("UpdateAsset: %v", updErr)
 	}
 
@@ -56,37 +57,37 @@ func TestAssetCRUDAndDepreciationIdempotency(t *testing.T) {
 		CostCents:       10000,
 		UsefulLifeYears: 2,
 		AccountID:       acc1250,
-	}, nil)
+	}, admin)
 	if err != nil {
 		t.Fatalf("CreateAsset tmp: %v", err)
 	}
-	if delErr := DeleteAsset(ctx, sqlDB, tmpID, nil); delErr != nil {
+	if delErr := DeleteAsset(ctx, sqlDB, tmpID, admin); delErr != nil {
 		t.Fatalf("DeleteAsset tmp: %v", delErr)
 	}
 
-	// Post depreciation for 2026 -> 1 entry created for €300.00 (Dr 8000 / Cr 1250).
-	posted, err := PostYearEndDepreciation(ctx, sqlDB, 2026, nil)
+	// Post depreciation for 2026 -> 1 entry created for €300.00 (Dr 8000 / Cr 1259).
+	posted, err := PostYearEndDepreciation(ctx, sqlDB, 2026, admin)
 	if err != nil || posted != 1 {
 		t.Fatalf("PostYearEndDepreciation first = %d, err=%v", posted, err)
 	}
 
 	// Idempotent second call for 2026 posts 0 new entries!
-	posted2, err := PostYearEndDepreciation(ctx, sqlDB, 2026, nil)
+	posted2, err := PostYearEndDepreciation(ctx, sqlDB, 2026, admin)
 	if err != nil || posted2 != 0 {
 		t.Fatalf("PostYearEndDepreciation second = %d, err=%v", posted2, err)
 	}
 
 	// Deleting asset with posted depreciation is refused.
-	if err := DeleteAsset(ctx, sqlDB, assetID, nil); !errors.Is(err, ErrAssetHasDepreciations) {
+	if err := DeleteAsset(ctx, sqlDB, assetID, admin); !errors.Is(err, ErrAssetHasDepreciations) {
 		t.Fatalf("DeleteAsset after dep err = %v, want ErrAssetHasDepreciations", err)
 	}
 
-	// Check ledger balances: 8000 has +300.00 debit, 1250 has -300.00 credit.
-	var dep8000, cr1250 int64
+	// Check ledger balances: 8000 has +300.00 debit, 1259 has +300.00 credit.
+	var dep8000, cr1259 int64
 	_ = sqlDB.QueryRow(`SELECT COALESCE(SUM(p.debit_cents - p.credit_cents), 0) FROM postings p WHERE p.account_id = ?`, acc8000).Scan(&dep8000)
-	_ = sqlDB.QueryRow(`SELECT COALESCE(SUM(p.credit_cents - p.debit_cents), 0) FROM postings p WHERE p.account_id = ?`, acc1250).Scan(&cr1250)
-	if dep8000 != 30000 || cr1250 != 30000 {
-		t.Fatalf("dep8000=%d cr1250=%d, want 30000", dep8000, cr1250)
+	_ = sqlDB.QueryRow(`SELECT COALESCE(SUM(p.credit_cents - p.debit_cents), 0) FROM postings p WHERE p.account_id = ?`, accountID(t, sqlDB, "1259")).Scan(&cr1259)
+	if dep8000 != 30000 || cr1259 != 30000 {
+		t.Fatalf("dep8000=%d cr1259=%d, want 30000", dep8000, cr1259)
 	}
 }
 

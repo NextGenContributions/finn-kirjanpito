@@ -37,6 +37,7 @@ var (
 	ErrLaterYearClosed = errors.New("a later financial year is already closed; reopen it first")
 	// ErrDepreciationNotFound indicates the entry is not a recorded asset depreciation.
 	ErrDepreciationNotFound = errors.New("journal entry is not a recorded asset depreciation")
+	ErrYearSchedulesPending = errors.New("post due accruals and fixed asset depreciation before closing the financial year")
 )
 
 // SealInput documents a financial-year seal. DormantAttestation is required,
@@ -78,12 +79,16 @@ type YearSeal struct {
 type Asset struct {
 	ID                    int64  `json:"id"`
 	Name                  string `json:"name"`
+	Category              string `json:"category"`
+	Method                string `json:"method"`
 	AcquiredDate          string `json:"acquired_date"`
 	CostCents             int64  `json:"cost_cents"`
 	UsefulLifeYears       int    `json:"useful_life_years"`
 	SalvageCents          int64  `json:"salvage_cents"`
 	AccountID             int64  `json:"account_id"`
 	DepreciationAccountID int64  `json:"depreciation_account_id"`
+	AccumulatedAccountID  int64  `json:"accumulated_account_id"`
+	AcquisitionPostingID  int64  `json:"acquisition_posting_id"`
 	DisposedDate          string `json:"disposed_date"`
 	CreatedAt             string `json:"created_at"`
 }
@@ -95,6 +100,14 @@ type AssetView struct {
 	AccountFI          string `json:"account_fi"`
 	AccountEN          string `json:"account_en"`
 	DepAccountCode     string `json:"dep_account_code"`
+	AccumulatedCode    string `json:"accumulated_account_code"`
+	OpeningDate        string `json:"opening_date,omitempty"`
+	OpeningAccumulated int64  `json:"opening_accumulated_cents,omitempty"`
+	LegacyDirectCents  int64  `json:"direct_depreciation_cents,omitempty"`
+	DisposalEntryID    *int64 `json:"disposal_entry_id,omitempty"`
+	DisposalProceeds   int64  `json:"disposal_proceeds_cents,omitempty"`
+	DisposalCarrying   int64  `json:"disposal_carrying_cents,omitempty"`
+	DisposalGainLoss   int64  `json:"disposal_gain_loss_cents,omitempty"`
 	PriorDepCents      int64  `json:"prior_dep_cents"`
 	YearDepCents       int64  `json:"year_dep_cents"` // posted if DepreciatedForYear, otherwise planned
 	PlannedYearCents   int64  `json:"planned_year_cents"`
@@ -114,12 +127,16 @@ func (a AssetView) AccountName(lang string) string {
 // AssetInput holds validated fields for creating or updating an asset.
 type AssetInput struct {
 	Name                  string
+	Category              string
+	Method                string
 	AcquiredDate          string
 	CostCents             int64
 	UsefulLifeYears       int
 	SalvageCents          int64
 	AccountID             int64
 	DepreciationAccountID int64
+	AccumulatedAccountID  int64
+	AcquisitionPostingID  int64
 	DisposedDate          string
 }
 
@@ -146,6 +163,7 @@ type YearEndStatus struct {
 	UnmatchedBankCount       int       `json:"unmatched_bank_count"`
 	UnfiledVATCount          int       `json:"unfiled_vat_count"`
 	ManualAccrualsCount      int       `json:"manual_accruals_count"`
+	PendingAccrualPeriods    int       `json:"pending_accrual_periods"`
 	UndepreciatedAssetsCount int       `json:"undepreciated_assets_count"`
 	ClosingDone              bool      `json:"closing_done"`
 	ClosingEntryID           *int64    `json:"closing_entry_id"`
@@ -159,30 +177,31 @@ type YearEndStatus struct {
 
 // CreateAsset inserts a new fixed asset into the asset register.
 func CreateAsset(ctx context.Context, db *sql.DB, in AssetInput, userID *int64) (int64, error) {
-	norm, err := validateAssetInput(ctx, db, in)
-	if err != nil {
-		return 0, err
-	}
-
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin create asset: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var disp any
-	if norm.DisposedDate != "" {
-		disp = norm.DisposedDate
+	if roleErr := ledger.RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return 0, roleErr
+	}
+	norm, err := validateAssetInput(ctx, tx, in, Asset{})
+	if err != nil {
+		return 0, err
+	}
+	if freezeErr := ledger.CheckAssetRegisterDate(ctx, tx, norm.AcquiredDate); freezeErr != nil {
+		return 0, freezeErr
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	res, err := tx.ExecContext(
 		ctx,
 		`INSERT INTO assets (
 			name, acquired_date, cost_cents, useful_life_years, salvage_cents,
-			account_id, depreciation_account_id, disposed_date, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			account_id, depreciation_account_id, created_at, category, accumulated_account_id, acquisition_posting_id
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		norm.Name, norm.AcquiredDate, norm.CostCents, norm.UsefulLifeYears, norm.SalvageCents,
-		norm.AccountID, norm.DepreciationAccountID, disp, now,
+		norm.AccountID, norm.DepreciationAccountID, now, norm.Category, norm.AccumulatedAccountID, nullAssetID(norm.AcquisitionPostingID),
 	)
 	if err != nil {
 		return 0, fmt.Errorf("insert asset: %w", err)
@@ -203,49 +222,47 @@ func CreateAsset(ctx context.Context, db *sql.DB, in AssetInput, userID *int64) 
 // UpdateAsset updates an asset in the register. Structural fields (cost, salvage, useful life, accounts)
 // cannot be modified once depreciation entries have been posted for the asset.
 func UpdateAsset(ctx context.Context, db *sql.DB, assetID int64, in AssetInput, userID *int64) error {
-	norm, err := validateAssetInput(ctx, db, in)
-	if err != nil {
-		return err
-	}
-
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin update asset: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if roleErr := ledger.RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return roleErr
+	}
 	existing, err := getAssetRow(ctx, tx, assetID)
 	if err != nil {
 		return err
 	}
-
-	var depCount int
-	if scanErr := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM asset_depreciations WHERE asset_id = ?`, assetID).Scan(&depCount); scanErr != nil {
-		return fmt.Errorf("count asset depreciations: %w", scanErr)
+	norm, err := validateAssetInput(ctx, tx, in, existing)
+	if err != nil {
+		return err
 	}
-	if depCount > 0 {
-		if norm.CostCents != existing.CostCents ||
-			norm.SalvageCents != existing.SalvageCents ||
-			norm.UsefulLifeYears != existing.UsefulLifeYears ||
-			norm.AccountID != existing.AccountID ||
-			norm.DepreciationAccountID != existing.DepreciationAccountID ||
-			norm.AcquiredDate != existing.AcquiredDate {
+	structural := norm.CostCents != existing.CostCents || norm.SalvageCents != existing.SalvageCents ||
+		norm.UsefulLifeYears != existing.UsefulLifeYears || norm.AccountID != existing.AccountID ||
+		norm.DepreciationAccountID != existing.DepreciationAccountID || norm.AccumulatedAccountID != existing.AccumulatedAccountID ||
+		norm.AcquisitionPostingID != existing.AcquisitionPostingID || norm.AcquiredDate != existing.AcquiredDate
+	if structural {
+		frozen, err := assetHasHistory(ctx, tx, assetID)
+		if err != nil {
+			return err
+		}
+		if frozen || existing.DisposedDate != "" {
 			return ErrAssetHasDepreciations
 		}
-	}
-
-	var disp any
-	if norm.DisposedDate != "" {
-		disp = norm.DisposedDate
+		if err := ledger.CheckAssetRegisterDate(ctx, tx, min(existing.AcquiredDate, norm.AcquiredDate)); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE assets
 		 SET name = ?, acquired_date = ?, cost_cents = ?, useful_life_years = ?, salvage_cents = ?,
-		     account_id = ?, depreciation_account_id = ?, disposed_date = ?
+		     account_id = ?, depreciation_account_id = ?, category = ?, accumulated_account_id = ?, acquisition_posting_id = ?
 		 WHERE id = ?`,
 		norm.Name, norm.AcquiredDate, norm.CostCents, norm.UsefulLifeYears, norm.SalvageCents,
-		norm.AccountID, norm.DepreciationAccountID, disp, assetID,
+		norm.AccountID, norm.DepreciationAccountID, norm.Category, nullAssetID(norm.AccumulatedAccountID), nullAssetID(norm.AcquisitionPostingID), assetID,
 	); err != nil {
 		return fmt.Errorf("update asset: %w", err)
 	}
@@ -266,16 +283,22 @@ func DeleteAsset(ctx context.Context, db *sql.DB, assetID int64, userID *int64) 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if roleErr := ledger.RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return roleErr
+	}
 	existing, err := getAssetRow(ctx, tx, assetID)
 	if err != nil {
 		return err
 	}
-	var depCount int
-	if scanErr := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM asset_depreciations WHERE asset_id = ?`, assetID).Scan(&depCount); scanErr != nil {
-		return fmt.Errorf("count asset depreciations: %w", scanErr)
+	frozen, err := assetHasHistory(ctx, tx, assetID)
+	if err != nil {
+		return err
 	}
-	if depCount > 0 {
+	if frozen || existing.DisposedDate != "" {
 		return ErrAssetHasDepreciations
+	}
+	if err := ledger.CheckAssetRegisterDate(ctx, tx, existing.AcquiredDate); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM assets WHERE id = ?`, assetID); err != nil {
 		return fmt.Errorf("delete asset: %w", err)
@@ -295,7 +318,12 @@ func ListAssets(ctx context.Context, q ledger.Querier, fyYear int, fyStart, fyEn
 		ctx,
 		`SELECT a.id, a.name, a.acquired_date, a.cost_cents, a.useful_life_years, a.salvage_cents,
 		        a.account_id, a.depreciation_account_id, COALESCE(a.disposed_date, ''), a.created_at,
-		        acc.code, acc.name_fi, acc.name_en, dacc.code,
+		        a.category, COALESCE(a.accumulated_account_id,0), COALESCE(a.acquisition_posting_id,0),
+		        acc.code, acc.name_fi, acc.name_en, dacc.code, COALESCE(cacc.code,''),
+		        COALESCE(o.cutover_date,''), a.opening_accumulated_cents, disp.journal_entry_id,
+		        COALESCE(disp.proceeds_cents,0), COALESCE(disp.carrying_cents,0), COALESCE(disp.gain_loss_cents,0),
+		        COALESCE((SELECT SUM(ad.amount_cents) FROM asset_depreciations ad
+		          WHERE ad.asset_id=a.id AND ad.fy_year<=? AND ad.credit_account_id IS NULL),0),
 		        a.opening_accumulated_cents + COALESCE((SELECT SUM(ad.amount_cents) FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year < ?), 0),
 		        COALESCE((SELECT ad.amount_cents FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year = ?), 0),
 		        EXISTS (SELECT 1 FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year = ?),
@@ -303,8 +331,11 @@ func ListAssets(ctx context.Context, q ledger.Querier, fyYear int, fyStart, fyEn
 		 FROM assets a
 		 JOIN accounts acc ON acc.id = a.account_id
 		 JOIN accounts dacc ON dacc.id = a.depreciation_account_id
+		 LEFT JOIN accounts cacc ON cacc.id = a.accumulated_account_id
+		 LEFT JOIN opening_balances o ON o.id = a.opening_id
+		 LEFT JOIN asset_disposals disp ON disp.asset_id = a.id
 		 ORDER BY a.acquired_date ASC, a.id ASC`,
-		fyYear, fyYear, fyYear, fyYear,
+		fyYear, fyYear, fyYear, fyYear, fyYear,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list assets: %w", err)
@@ -318,21 +349,26 @@ func ListAssets(ctx context.Context, q ledger.Querier, fyYear int, fyStart, fyEn
 		if scanErr := rows.Scan(
 			&av.ID, &av.Name, &av.AcquiredDate, &av.CostCents, &av.UsefulLifeYears, &av.SalvageCents,
 			&av.AccountID, &av.DepreciationAccountID, &av.DisposedDate, &av.CreatedAt,
-			&av.AccountCode, &av.AccountFI, &av.AccountEN, &av.DepAccountCode,
+			&av.Category, &av.AccumulatedAccountID, &av.AcquisitionPostingID,
+			&av.AccountCode, &av.AccountFI, &av.AccountEN, &av.DepAccountCode, &av.AccumulatedCode,
+			&av.OpeningDate, &av.OpeningAccumulated, &av.DisposalEntryID, &av.DisposalProceeds, &av.DisposalCarrying, &av.DisposalGainLoss,
+			&av.LegacyDirectCents,
 			&av.PriorDepCents, &av.YearDepCents, &depDone, &av.YearDepEntryID,
 		); scanErr != nil {
 			return nil, fmt.Errorf("scan asset: %w", scanErr)
 		}
+		av.Method = AssetStraightLine
 		av.DepreciatedForYear = depDone == 1
-		av.PlannedYearCents = CalcStraightLineDepreciation(
-			av.CostCents, av.SalvageCents, av.UsefulLifeYears,
-			av.AcquiredDate, av.DisposedDate, fyStart, fyEnd, av.PriorDepCents,
-		)
 		if !av.DepreciatedForYear {
+			av.PlannedYearCents = assetPeriodDepreciation(av, fyStart, fyEnd, av.DisposedDate)
 			av.YearDepCents = av.PlannedYearCents
 			av.NetBookValueCents = av.CostCents - av.PriorDepCents
 		} else {
+			av.PlannedYearCents = av.YearDepCents
 			av.NetBookValueCents = av.CostCents - av.PriorDepCents - av.YearDepCents
+		}
+		if av.AcquiredDate > fyEnd || av.OpeningDate > fyEnd || av.DisposalEntryID != nil && av.DisposedDate <= fyEnd {
+			av.NetBookValueCents = 0
 		}
 		out = append(out, av)
 	}
@@ -342,16 +378,15 @@ func ListAssets(ctx context.Context, q ledger.Querier, fyYear int, fyStart, fyEn
 	return out, nil
 }
 
-// CalcStraightLineDepreciation computes straight-line annual depreciation in cents for [fyStart, fyEnd],
-// pro-rated by whole/started months owned in the financial year and capped so net book value never
-// drops below salvageCents.
+// CalcStraightLineDepreciation uses started months of useful life. Differences
+// of rounded cumulative amounts allocate the rounding cents within that life.
 func CalcStraightLineDepreciation(
 	costCents, salvageCents int64,
 	usefulLifeYears int,
 	acquiredDate, disposedDate, fyStart, fyEnd string,
 	priorAccumulated int64,
 ) int64 {
-	if usefulLifeYears <= 0 {
+	if usefulLifeYears <= 0 || usefulLifeYears > 1000 {
 		return 0
 	}
 	depreciable := costCents - salvageCents
@@ -375,63 +410,62 @@ func CalcStraightLineDepreciation(
 	if err != nil {
 		return 0
 	}
-	if acq.After(end) {
-		return 0
-	}
-
-	var hasDisp bool
-	var disp time.Time
+	start = maxDate(start, acq)
 	if strings.TrimSpace(disposedDate) != "" {
-		disp, err = time.Parse("2006-01-02", strings.TrimSpace(disposedDate))
+		disp, err := time.Parse("2006-01-02", strings.TrimSpace(disposedDate))
 		if err != nil {
 			return 0
 		}
-		if !disp.After(start) {
-			return 0
+		if disp.Before(end) {
+			end = disp
 		}
-		hasDisp = true
 	}
-
-	activeMonths := 0
-	for i := 0; i < 12; i++ {
-		mStart := start.AddDate(0, i, 0)
-		mEnd := mStart.AddDate(0, 1, -1)
-		if acq.After(mEnd) {
-			continue
-		}
-		if hasDisp && disp.Before(mStart) {
-			continue
-		}
-		activeMonths++
-	}
-	if activeMonths == 0 {
+	if end.Before(start) {
 		return 0
 	}
-
-	annual := halfUpDiv(depreciable, int64(usefulLifeYears))
-	dep := annual
-	if activeMonths < 12 {
-		dep = halfUpDiv(annual*int64(activeMonths), 12)
+	monthIndex := func(d time.Time) int64 { return int64(d.Year()*12 + int(d.Month())) }
+	life := int64(usefulLifeYears) * 12
+	first := min(monthIndex(start)-monthIndex(acq), life)
+	last := min(monthIndex(end)-monthIndex(acq)+1, life)
+	if first < life && last == life {
+		// Legacy and opening balances may have used a different rounding plan.
+		return remaining
 	}
-	if dep > remaining {
-		dep = remaining
-	} else if activeMonths == 12 && remaining > dep && remaining-dep < int64(usefulLifeYears) {
-		// Clear final-year sub-euro integer rounding remainder so asset reaches exact salvage.
-		dep = remaining
+	allocated := func(age int64) int64 {
+		return depreciable/life*age + (depreciable%life*age+life/2)/life
 	}
-	return dep
+	return min(remaining, allocated(last)-allocated(first))
 }
 
-// PostYearEndDepreciation posts one journal entry per active asset that has not yet been depreciated
-// for fyYear: Dr depreciation_account (8000) / Cr asset_account (1230|1250).
-// Idempotent per (asset_id, fy_year) via asset_depreciations.
+func maxDate(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
+// PostYearEndDepreciation posts one journal entry for all due assets and freezes
+// the year's register calculation until the controlled reversal of that entry.
 func PostYearEndDepreciation(ctx context.Context, db *sql.DB, fyYear int, userID *int64) (int, error) {
+	if fyYear < 1990 || fyYear > 2200 {
+		return 0, ledger.ErrInvalidDate
+	}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("begin post depreciation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if roleErr := ledger.RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return 0, roleErr
+	}
+	var batch bool
+	if scanErr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM asset_depreciation_batches WHERE fy_year=?)`, fyYear).Scan(&batch); scanErr != nil {
+		return 0, scanErr
+	}
+	if batch {
+		return 0, nil
+	}
 	if ensureYearNotSealedErr := ensureYearNotSealed(ctx, tx, fyYear); ensureYearNotSealedErr != nil {
 		return 0, ensureYearNotSealedErr
 	}
@@ -449,49 +483,54 @@ func PostYearEndDepreciation(ctx context.Context, db *sql.DB, fyYear int, userID
 		return 0, err
 	}
 
-	postedCount := 0
+	var due []AssetView
+	var lines []ledger.PostingInput
 	for _, a := range assets {
-		if a.DepreciatedForYear {
+		if a.DepreciatedForYear || a.PlannedYearCents <= 0 {
 			continue
 		}
-		amount := a.PlannedYearCents
-		if amount <= 0 {
-			continue
+		if orderErr := checkDepreciationOrder(ctx, tx, a, fyYear, comp.FYStartMonth); orderErr != nil {
+			return 0, orderErr
 		}
-		srcID := a.ID
-		entryID, postErr := ledger.PostEntry(ctx, tx, ledger.EntryInput{
-			Date:        fyEndStr,
-			Description: fmt.Sprintf("Depreciation %d — %s", fyYear, a.Name),
-			SourceType:  ledger.SourceDepreciation,
-			SourceID:    &srcID,
-			CreatedBy:   userID,
-			Lines: []ledger.PostingInput{
-				{AccountID: a.DepreciationAccountID, DebitCents: amount, Description: a.Name},
-				{AccountID: a.AccountID, CreditCents: amount, Description: a.Name},
-			},
-		})
-		if postErr != nil {
-			return 0, postErr
+		if accountErr := checkAssetAccounts(ctx, tx, a.AccountID, a.DepreciationAccountID, a.AccumulatedAccountID); accountErr != nil {
+			return 0, accountErr
 		}
-
+		due = append(due, a)
+		lines = append(lines, depreciationLines(a, a.PlannedYearCents)...)
+	}
+	if len(due) == 0 {
+		return 0, nil
+	}
+	srcID := int64(fyYear)
+	entryID, err := ledger.PostEntry(ctx, tx, ledger.EntryInput{
+		Date: fyEndStr, Description: fmt.Sprintf("Depreciation FY %d", fyYear), SourceType: ledger.SourceDepreciation,
+		SourceID: &srcID, CreatedBy: userID, Lines: lines,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO asset_depreciation_batches (fy_year,end_date,journal_entry_id) VALUES (?,?,?)`,
+		fyYear, fyEndStr, entryID); err != nil {
+		return 0, fmt.Errorf("record annual depreciation: %w", err)
+	}
+	for _, a := range due {
 		if _, insErr := tx.ExecContext(
 			ctx,
-			`INSERT INTO asset_depreciations (asset_id, fy_year, journal_entry_id, amount_cents)
-			 VALUES (?, ?, ?, ?)`,
-			a.ID, fyYear, entryID, amount,
+			`INSERT INTO asset_depreciations (asset_id, fy_year, journal_entry_id, amount_cents, credit_account_id)
+			 VALUES (?, ?, ?, ?, ?)`,
+			a.ID, fyYear, entryID, a.PlannedYearCents, nullAssetID(a.AccumulatedAccountID),
 		); insErr != nil {
 			return 0, fmt.Errorf("record asset depreciation (%d, %d): %w", a.ID, fyYear, insErr)
 		}
-		postedCount++
 	}
 
-	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_depreciation_posted", "asset_depreciations", nil, fmt.Sprintf("FY %d (%d assets)", fyYear, postedCount)); err != nil {
+	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_depreciation_posted", "asset_depreciations", &entryID, fmt.Sprintf("FY %d (%d assets)", fyYear, len(due))); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit post depreciation: %w", err)
 	}
-	return postedCount, nil
+	return len(due), nil
 }
 
 // sealedLockError reports the year seal that refuses a year-end action.
@@ -692,6 +731,18 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 	}
 	if ensureYearNotSealedErr := ensureYearNotSealed(ctx, tx, fyYear); ensureYearNotSealedErr != nil {
 		return 0, ensureYearNotSealedErr
+	}
+
+	pending, err := pendingAccruals(ctx, tx, fyEndStr)
+	if err != nil {
+		return 0, err
+	}
+	assets, err := ListAssets(ctx, tx, fyYear, fyStartStr, fyEndStr)
+	if err != nil {
+		return 0, err
+	}
+	if pending > 0 || undepreciatedAssets(assets) > 0 {
+		return 0, ErrYearSchedulesPending
 	}
 
 	lines, err := closingLines(ctx, tx, fyYear, fyStartStr, fyEndStr)
@@ -1000,28 +1051,42 @@ func ReverseDepreciation(ctx context.Context, db *sql.DB, entryID int64, userID 
 		return 0, fmt.Errorf("begin reverse depreciation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var assetID int64
+	if roleErr := ledger.RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return 0, roleErr
+	}
 	var fyYear int
 	var date string
 	err = tx.QueryRowContext(ctx,
-		`SELECT ad.asset_id, ad.fy_year, j.date FROM asset_depreciations ad
-		 JOIN journal_entries j ON j.id = ad.journal_entry_id WHERE ad.journal_entry_id = ?`, entryID).
-		Scan(&assetID, &fyYear, &date)
+		`SELECT ad.fy_year, j.date FROM asset_depreciations ad JOIN journal_entries j ON j.id=ad.journal_entry_id
+		 WHERE ad.journal_entry_id=? AND j.source_type=? LIMIT 1`, entryID, ledger.SourceDepreciation).
+		Scan(&fyYear, &date)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrDepreciationNotFound
 	}
 	if err != nil {
 		return 0, fmt.Errorf("load depreciation: %w", err)
 	}
+	var later bool
+	if scanErr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM asset_depreciations a JOIN assets s ON s.id=a.asset_id
+		WHERE a.journal_entry_id=? AND (s.disposed_date>=? OR EXISTS
+			(SELECT 1 FROM asset_depreciations b WHERE b.asset_id=a.asset_id AND b.fy_year>a.fy_year)))`, entryID, date).Scan(&later); scanErr != nil {
+		return 0, scanErr
+	}
+	if later {
+		return 0, ErrDepreciationOrder
+	}
 	revID, err := tax.ReverseManagedEntry(ctx, tx, entryID, date, userID, reason, ledger.SourceDepreciation)
 	if err != nil {
 		return 0, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM asset_depreciations WHERE asset_id = ? AND fy_year = ?`, assetID, fyYear); err != nil {
+		`DELETE FROM asset_depreciations WHERE journal_entry_id=?`, entryID); err != nil {
 		return 0, fmt.Errorf("remove asset depreciation: %w", err)
 	}
-	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_depreciation_reversed", "assets", &assetID,
+	if _, err := tx.ExecContext(ctx, `DELETE FROM asset_depreciation_batches WHERE journal_entry_id=?`, entryID); err != nil {
+		return 0, err
+	}
+	if err := ledger.WriteAudit(ctx, tx, userID, "yearend_depreciation_reversed", "asset_depreciations", &entryID,
 		fmt.Sprintf("FY %d entry %d reversed by %d — %s", fyYear, entryID, revID, reason)); err != nil {
 		return 0, err
 	}
@@ -1204,21 +1269,22 @@ func GetYearEndStatus(ctx context.Context, q ledger.Querier, fyYear int) (YearEn
 		}
 	}
 
-	_ = q.QueryRowContext(
+	if scanErr := q.QueryRowContext(
 		ctx,
 		`SELECT COUNT(*) FROM journal_entries WHERE source_type = 'manual' AND date >= ? AND date <= ?`,
 		fyStartStr, fyEndStr,
-	).Scan(&st.ManualAccrualsCount)
+	).Scan(&st.ManualAccrualsCount); scanErr != nil {
+		return YearEndStatus{}, fmt.Errorf("count manual journal entries: %w", scanErr)
+	}
+	if st.PendingAccrualPeriods, err = pendingAccruals(ctx, q, fyEndStr); err != nil {
+		return YearEndStatus{}, err
+	}
 
 	assets, err := ListAssets(ctx, q, fyYear, fyStartStr, fyEndStr)
 	if err != nil {
 		return YearEndStatus{}, err
 	}
-	for _, a := range assets {
-		if !a.DepreciatedForYear && a.PlannedYearCents > 0 {
-			st.UndepreciatedAssetsCount++
-		}
-	}
+	st.UndepreciatedAssetsCount = undepreciatedAssets(assets)
 
 	closingJEID, closed, err := currentClosing(ctx, q, fyYear)
 	if err != nil {
@@ -1251,53 +1317,19 @@ func GetYearEndStatus(ctx context.Context, q ledger.Querier, fyYear int) (YearEn
 	return st, nil
 }
 
-func validateAssetInput(ctx context.Context, q ledger.Querier, in AssetInput) (AssetInput, error) {
-	in.Name = strings.TrimSpace(in.Name)
-	in.AcquiredDate = strings.TrimSpace(in.AcquiredDate)
-	in.DisposedDate = strings.TrimSpace(in.DisposedDate)
-	if in.Name == "" || in.CostCents <= 0 || in.SalvageCents < 0 || in.SalvageCents > in.CostCents || in.UsefulLifeYears <= 0 {
-		return AssetInput{}, ErrInvalidAsset
-	}
-	acq, err := time.Parse("2006-01-02", in.AcquiredDate)
-	if err != nil {
-		return AssetInput{}, fmt.Errorf("%w: invalid acquired date", ErrInvalidAsset)
-	}
-	if in.DisposedDate != "" {
-		disp, dispErr := time.Parse("2006-01-02", in.DisposedDate)
-		if dispErr != nil || disp.Before(acq) {
-			return AssetInput{}, fmt.Errorf("%w: invalid disposed date", ErrInvalidAsset)
-		}
-	}
-	acc, err := ledger.GetAccountByID(ctx, q, in.AccountID)
-	if err != nil || acc.Type != "asset" {
-		return AssetInput{}, fmt.Errorf("%w: invalid asset account", ErrInvalidAsset)
-	}
-	if in.DepreciationAccountID == 0 {
-		acc8000, aErr := ledger.GetAccountByCode(ctx, q, "8000")
-		if aErr != nil {
-			return AssetInput{}, aErr
-		}
-		in.DepreciationAccountID = acc8000.ID
-	} else {
-		dacc, dErr := ledger.GetAccountByID(ctx, q, in.DepreciationAccountID)
-		if dErr != nil || dacc.Type != "expense" {
-			return AssetInput{}, fmt.Errorf("%w: invalid depreciation account", ErrInvalidAsset)
-		}
-	}
-	return in, nil
-}
-
 func getAssetRow(ctx context.Context, q ledger.Querier, id int64) (Asset, error) {
 	var a Asset
 	err := q.QueryRowContext(
 		ctx,
 		`SELECT id, name, acquired_date, cost_cents, useful_life_years, salvage_cents,
-		        account_id, depreciation_account_id, COALESCE(disposed_date, ''), created_at
+		        account_id, depreciation_account_id, COALESCE(disposed_date, ''), created_at,
+		        category, COALESCE(accumulated_account_id,0), COALESCE(acquisition_posting_id,0)
 		 FROM assets WHERE id = ?`,
 		id,
 	).Scan(
 		&a.ID, &a.Name, &a.AcquiredDate, &a.CostCents, &a.UsefulLifeYears, &a.SalvageCents,
 		&a.AccountID, &a.DepreciationAccountID, &a.DisposedDate, &a.CreatedAt,
+		&a.Category, &a.AccumulatedAccountID, &a.AcquisitionPostingID,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1305,15 +1337,6 @@ func getAssetRow(ctx context.Context, q ledger.Querier, id int64) (Asset, error)
 		}
 		return Asset{}, fmt.Errorf("get asset %d: %w", id, err)
 	}
+	a.Method = AssetStraightLine
 	return a, nil
-}
-
-func halfUpDiv(num, den int64) int64 {
-	if den <= 0 {
-		return 0
-	}
-	if num >= 0 {
-		return (num + den/2) / den
-	}
-	return -((-num + den/2) / den)
 }

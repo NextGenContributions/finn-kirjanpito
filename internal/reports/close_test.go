@@ -211,7 +211,7 @@ func TestUnreviewedDifferencesAreRejectedUntilAttested(t *testing.T) {
 		t.Fatal(err)
 	}
 	assets := rd.Gate(GateFixedAssets)
-	if assets.Status != GateFail || !assets.Attestable || assets.Basis != "assets=1;nbv=180000;gl=-59000" {
+	if assets.Status != GateFail || !assets.Attestable || !strings.HasPrefix(assets.Basis, "assets=1;nbv=180000;gl=-59000;") {
 		t.Fatalf("fixed assets gate: %+v", assets)
 	}
 	if bank := rd.Gate(GateBank); bank.Status != GateFail || !strings.Contains(bank.Detail, "1 bank rows") {

@@ -239,6 +239,10 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 		if sourceType == SourceManual && input.Reverses == nil && acc.JournalControl() {
 			return 0, fmt.Errorf("%w: %s requires its source workflow", ErrAccountRole, acc.Code)
 		}
+		if (sourceType == SourceAccrual || sourceType == SourceDepreciation || sourceType == SourceAssetDisposal) &&
+			(acc.IsVATAccount || line.VAT != nil || len(input.TaxEvents) > 0) {
+			return 0, fmt.Errorf("%w: %s must be VAT-neutral", ErrAccountRole, sourceType)
+		}
 		if line.VAT != nil {
 			if _, vatErr := vatClassEvent(acc, line.DebitCents, line.CreditCents, *line.VAT); vatErr != nil {
 				return 0, vatErr
@@ -427,6 +431,12 @@ func reverseEntry(ctx context.Context, tx *sql.Tx, entryID int64, reverseDate st
 		return 0, &ManagedSourceError{EntryID: orig.ID, Number: orig.Number, SourceType: owner.SourceType, SourceID: owner.SourceID, Workflow: workflow}
 	case managedSource != "" && owner.SourceType != managedSource:
 		return 0, fmt.Errorf("entry #%d is not a %s entry", orig.Number, managedSource)
+	}
+	if linkErr := CheckAccrualSourceCorrection(ctx, tx, entryID, 0); linkErr != nil {
+		return 0, linkErr
+	}
+	if linkErr := CheckAssetSourceCorrection(ctx, tx, entryID); linkErr != nil {
+		return 0, linkErr
 	}
 	impact, err := entryImpact(ctx, tx, entryID, owner.SourceType)
 	if err != nil {

@@ -33,8 +33,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 26 {
-		t.Fatalf("schema_migrations count = %d, want 26", migCount)
+	if migCount != 27 {
+		t.Fatalf("schema_migrations count = %d, want 27", migCount)
 	}
 
 	var accCount int
@@ -89,6 +89,41 @@ func databaseBeforeMigration(t *testing.T, before string) *sql.DB {
 		}
 	}
 	return sqlDB
+}
+
+func TestP16MigrationPreservesBookedLegacyDepreciation(t *testing.T) {
+	database := databaseBeforeMigration(t, "0026_accruals_fixed_assets.sql")
+	if _, err := database.Exec(`INSERT INTO accounts (code,name_fi,name_en,type,pma_group,role)
+		VALUES ('1980','Oma tili','Existing account','asset','receivables','asset');
+		INSERT INTO journal_entries (id,number,date,period,description,source_type,source_id,created_at)
+		VALUES (22,1,'2025-12-31','2025-12','Legacy depreciation','depreciation',31,'2025-12-31');
+		INSERT INTO postings (entry_id,account_id,debit_cents,credit_cents)
+		VALUES (22,(SELECT id FROM accounts WHERE code='1250'),0,999),(22,(SELECT id FROM accounts WHERE code='8000'),999,0);
+		INSERT INTO assets (id,name,acquired_date,cost_cents,useful_life_years,account_id,depreciation_account_id,created_at)
+		VALUES (31,'Legacy','2025-01-01',5000,5,(SELECT id FROM accounts WHERE code='1250'),
+		(SELECT id FROM accounts WHERE code='8000'),'2025-01-01');
+		INSERT INTO asset_depreciations (asset_id,fy_year,journal_entry_id,amount_cents) VALUES (31,2025,22,999);
+		INSERT INTO audit_log (at,action,entity,entity_id,detail) VALUES ('2025-12-31','legacy','assets',31,'preserve me');
+		INSERT INTO period_lock_reasons (period,reason,locked_at) VALUES ('2025-12','manual','2026-01-02');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	var name, lock, detail string
+	var amount, credit, batches int64
+	var contra sql.NullInt64
+	err := database.QueryRow(`SELECT d.amount_cents,d.credit_account_id,
+		(SELECT credit_cents FROM postings p JOIN accounts a ON a.id=p.account_id WHERE a.code='1250' AND p.entry_id=22),
+		(SELECT name_en FROM accounts WHERE code='1980'),(SELECT reason FROM period_lock_reasons WHERE period='2025-12'),
+		(SELECT detail FROM audit_log WHERE action='legacy'),(SELECT COUNT(*) FROM asset_depreciation_batches)
+		FROM asset_depreciations d WHERE asset_id=31 AND fy_year=2025 AND journal_entry_id=22`).
+		Scan(&amount, &contra, &credit, &name, &lock, &detail, &batches)
+	if err != nil || contra.Valid || amount != 999 || credit != 999 || name != "Existing account" ||
+		lock != "manual" || detail != "preserve me" || batches != 0 {
+		t.Fatalf("migration rewrote history: amount=%d contra=%v credit=%d name=%q lock=%q audit=%q batches=%d: %v",
+			amount, contra, credit, name, lock, detail, batches, err)
+	}
 }
 
 func TestStatementMigrationPreservesLegacyImports(t *testing.T) {

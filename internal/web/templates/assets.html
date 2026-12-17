@@ -1,0 +1,92 @@
+{{define "content"}}
+<section class="stack-lg">
+  <header class="page-head"><h1 class="page-title">{{T .Lang "yearend.assets_title"}}</h1></header>
+  <p class="why-box">{{T .Lang "schedules.depreciation_help"}}</p>
+  <div class="btn-group">
+    <form method="get" action="/assets" class="inline-form">
+      <label for="asset-year">{{T .Lang "yearend.title"}}</label>
+      <select id="asset-year" name="year">{{range .Years}}<option value="{{.}}"{{if eq . $.Year}} selected{{end}}>{{.}}</option>{{end}}</select>
+      <button type="submit" class="btn btn-ghost btn-sm">{{T .Lang "common.filter"}}</button>
+    </form>
+    {{if .IsAdmin}}
+    <a href="/assets?year={{.Year}}#asset-form" class="btn btn-ghost btn-sm">{{T .Lang "yearend.add_asset_btn"}}</a>
+    <form method="post" action="/assets/post-depreciation">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="year" value="{{.Year}}">
+      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "yearend.post_depreciation_btn"}}</button>
+    </form>
+    {{end}}
+  </div>
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "schedules.preview"}} — {{.Year}}</h2>
+    {{if .Assets}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>{{T .Lang "yearend.asset_name"}}</th><th>{{T .Lang "schedules.category"}}</th>
+          <th>{{T .Lang "yearend.asset_acquired"}}</th><th>{{T .Lang "common.account"}}</th>
+          <th class="num">{{T .Lang "yearend.asset_cost"}}</th><th class="num">{{T .Lang "schedules.accumulated"}}</th>
+          <th class="num">{{T .Lang "yearend.asset_year_dep"}}</th><th class="num">{{T .Lang "yearend.asset_nbv"}}</th>
+          <th>{{T .Lang "yearend.asset_disposed"}}</th>{{if .IsAdmin}}<th>{{T .Lang "common.update"}}</th>{{end}}</tr></thead>
+        <tbody>{{range .Assets}}<tr>
+          <td>{{.Name}}{{if .AcquisitionPostingID}} <span class="field-hint">#{{.AcquisitionPostingID}}</span>{{end}}</td>
+          <td>{{.Category}}</td><td>{{.AcquiredDate}}</td>
+          <td>{{.AccountCode}}{{if .AccumulatedCode}} / {{.AccumulatedCode}}{{end}}</td>
+          <td class="num">{{FormatEUR .CostCents $.Lang}}</td>
+          <td class="num">{{FormatEUR .PriorDepCents $.Lang}}</td>
+          <td class="num">{{if .YearDepEntryID}}<a href="/journal/{{DerefInt64 .YearDepEntryID}}">{{FormatEUR .YearDepCents $.Lang}}</a>{{else}}{{FormatEUR .PlannedYearCents $.Lang}} <span class="field-hint">{{T $.Lang "schedules.planned"}}</span>{{end}}</td>
+          <td class="num">{{FormatEUR .NetBookValueCents $.Lang}}</td>
+          <td>{{if .DisposalEntryID}}<a href="/journal/{{DerefInt64 .DisposalEntryID}}">{{.DisposedDate}}</a> ({{FormatEUR .DisposalGainLoss $.Lang}}){{else}}{{.DisposedDate}}{{end}}</td>
+          {{if $.IsAdmin}}<td><a href="/assets?year={{$.Year}}&amp;edit={{.ID}}#asset-form">{{T $.Lang "common.update"}}</a></td>{{end}}
+        </tr>{{end}}</tbody>
+      </table>
+    </div>
+    {{else}}<p class="empty-state">{{T .Lang "yearend.assets_empty"}}</p>{{end}}
+  </section>
+
+  {{if .IsAdmin}}
+  <section id="asset-form" class="card stack-md">
+    <h2 class="section-title">{{if .Selected.ID}}{{.Selected.Name}}{{else}}{{T .Lang "yearend.add_asset_btn"}}{{end}}</h2>
+    <form method="post" action="/assets/save" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="year" value="{{.Year}}">
+      <input type="hidden" name="asset_id" value="{{.Selected.ID}}">
+      <div class="field"><label for="asset-name">{{T .Lang "yearend.asset_name"}}</label><input id="asset-name" name="name" value="{{.Selected.Name}}" required></div>
+      <div class="field"><label for="asset-category">{{T .Lang "schedules.category"}}</label><input id="asset-category" name="category" value="{{.Selected.Category}}"></div>
+      <div class="field"><label for="asset-acquired">{{T .Lang "yearend.asset_acquired"}}</label><input id="asset-acquired" name="acquired_date" type="date" value="{{or .Selected.AcquiredDate .Today}}" required></div>
+      <div class="field"><label for="asset-cost">{{T .Lang "yearend.asset_cost"}} (EUR)</label><input id="asset-cost" name="cost" value="{{if .Selected.ID}}{{FormatAmount .Selected.CostCents "en"}}{{end}}" inputmode="decimal" required></div>
+      <div class="field"><label for="asset-salvage">{{T .Lang "yearend.asset_salvage"}} (EUR)</label><input id="asset-salvage" name="salvage" value="{{FormatAmount .Selected.SalvageCents "en"}}" inputmode="decimal"></div>
+      <div class="field"><label for="asset-life">{{T .Lang "yearend.asset_life"}}</label><input id="asset-life" name="useful_life_years" type="number" min="1" max="100" value="{{.Life}}" required></div>
+      <div class="field"><label for="asset-method">{{T .Lang "schedules.method"}}</label><select id="asset-method" name="method"><option value="straight_line">{{T .Lang "schedules.straight_line"}}</option></select></div>
+      <div class="field"><label for="asset-account">{{T .Lang "yearend.asset_account"}}</label>
+        <select id="asset-account" name="account_id" required>{{range .CostAccounts}}<option value="{{.ID}}"{{if or (eq .ID $.Selected.AccountID) (and (not $.Selected.ID) (eq .Code "1250"))}} selected{{end}}>{{.Code}} — {{.Name $.Lang}}</option>{{end}}</select>
+      </div>
+      <div class="field"><label for="asset-contra">{{T .Lang "schedules.accumulated"}}</label>
+        <select id="asset-contra" name="accumulated_account_id"><option value="">{{T .Lang "schedules.account_default"}}</option>{{range .Contra}}<option value="{{.ID}}"{{if eq .ID $.Selected.AccumulatedAccountID}} selected{{end}}>{{.Code}} — {{.Name $.Lang}}</option>{{end}}</select>
+      </div>
+      <div class="field"><label for="asset-expense">{{T .Lang "yearend.asset_dep_account"}}</label>
+        <select id="asset-expense" name="depreciation_account_id"><option value="">8000 ({{T .Lang "schedules.account_default"}})</option>{{range .Expenses}}<option value="{{.ID}}"{{if eq .ID $.Selected.DepreciationAccountID}} selected{{end}}>{{.Code}} — {{.Name $.Lang}}</option>{{end}}</select>
+      </div>
+      <div class="field"><label for="asset-source">{{T .Lang "schedules.acquisition_posting"}}</label><input id="asset-source" name="acquisition_posting_id" type="number" min="1" value="{{if .Selected.AcquisitionPostingID}}{{.Selected.AcquisitionPostingID}}{{end}}"></div>
+      <div class="field-full form-actions"><button type="submit" class="btn btn-primary">{{if .Selected.ID}}{{T .Lang "common.update"}}{{else}}{{T .Lang "yearend.add_asset_btn"}}{{end}}</button></div>
+    </form>
+  </section>
+  {{if and .Selected.ID (not .Selected.DisposedDate)}}
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "schedules.dispose"}} — {{.Selected.Name}}</h2>
+    <p class="why-box">{{T .Lang "schedules.dispose_help"}}</p>
+    <form method="post" action="/assets/dispose" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="year" value="{{.Year}}">
+      <input type="hidden" name="asset_id" value="{{.Selected.ID}}">
+      <div class="field"><label for="dispose-date">{{T .Lang "yearend.asset_disposed"}}</label><input id="dispose-date" name="date" type="date" required></div>
+      <div class="field"><label for="dispose-proceeds">{{T .Lang "schedules.proceeds"}} (EUR)</label><input id="dispose-proceeds" name="proceeds" inputmode="decimal" value="0" required></div>
+      <div class="field"><label for="dispose-posting">{{T .Lang "schedules.proceeds_posting"}}</label><input id="dispose-posting" name="proceeds_posting_id" type="number" min="1"></div>
+      <div class="field"><label><input name="non_vat_bank_sale" type="checkbox"> {{T .Lang "schedules.bank_sale"}}</label></div>
+      <div class="field"><label for="dispose-reference">{{T .Lang "schedules.reference"}}</label><input id="dispose-reference" name="reference" maxlength="1000" required></div>
+      <div class="field-full form-actions"><button type="submit" class="btn btn-primary">{{T .Lang "schedules.dispose"}}</button></div>
+    </form>
+  </section>
+  {{end}}
+  {{end}}
+</section>
+{{end}}

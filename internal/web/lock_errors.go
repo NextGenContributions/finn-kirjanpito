@@ -52,6 +52,10 @@ func workflowErrKey(workflow string) string {
 		return "journal.err_managed_payment_undo"
 	case ledger.WorkflowDepreciationReversal:
 		return "journal.err_managed_depreciation"
+	case ledger.WorkflowAccrualSchedule:
+		return "schedules.managed_accrual"
+	case ledger.WorkflowAssetDisposal:
+		return "schedules.managed_disposal"
 	case ledger.WorkflowClosingReopen:
 		return "journal.err_managed_closing"
 	case ledger.WorkflowVATReopen:
@@ -74,6 +78,16 @@ func controlErrKey(err error) string {
 		return k
 	}
 	switch {
+	case errors.Is(err, ledger.ErrAccrualPending):
+		return "schedules.source_pending"
+	case errors.Is(err, ledger.ErrAssetSourceLinked):
+		return "schedules.source_asset"
+	case errors.Is(err, reports.ErrDepreciationOrder):
+		return "schedules.order"
+	case errors.Is(err, reports.ErrYearSchedulesPending):
+		return "schedules.close_pending"
+	case errors.Is(err, ledger.ErrAssetYearFrozen):
+		return "schedules.frozen"
 	case errors.Is(err, ledger.ErrControlledReopenRequired):
 		return "settings.err_unlock_controlled"
 	case errors.Is(err, ledger.ErrReasonRequired):

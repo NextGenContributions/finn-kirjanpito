@@ -69,6 +69,8 @@
         <a href="/bank" class="nav-link{{if eq .ActiveNav "bank"}} is-active{{end}}">{{T .Lang "nav.bank"}}</a>
         <a href="/reports/trial-balance" class="nav-link{{if eq .ActiveNav "reports"}} is-active{{end}}">{{T .Lang "nav.reports"}}</a>
         <a href="/year-end" class="nav-link{{if eq .ActiveNav "yearend"}} is-active{{end}}">{{T .Lang "nav.yearend"}}</a>
+        <a href="/assets" class="nav-link{{if eq .ActiveNav "assets"}} is-active{{end}}">{{T .Lang "yearend.assets_title"}}</a>
+        <a href="/accruals" class="nav-link{{if eq .ActiveNav "accruals"}} is-active{{end}}">{{T .Lang "schedules.accruals"}}</a>
         <a href="/deadlines" class="nav-link{{if eq .ActiveNav "deadlines"}} is-active{{end}}">{{T .Lang "nav.deadlines"}}</a>
         <a href="/help" class="nav-link{{if eq .ActiveNav "help"}} is-active{{end}}">{{T .Lang "nav.help"}}</a>
         {{if or .AssistantEnabled .IsAdmin}}<a href="/assistant" class="nav-link{{if eq .ActiveNav "assistant"}} is-active{{end}}">{{T .Lang "assistant.title"}}</a>{{end}}

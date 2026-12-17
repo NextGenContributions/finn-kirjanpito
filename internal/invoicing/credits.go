@@ -448,6 +448,14 @@ func issueCreditNote(ctx context.Context, tx *sql.Tx, invoiceID int64, in Credit
 	if len(lines) == 0 {
 		return CreditNoteDetail{}, ErrNothingToCredit
 	}
+	if linkErr := ledger.CheckAssetSourceCorrection(ctx, tx, *inv.JournalEntryID); linkErr != nil {
+		return CreditNoteDetail{}, linkErr
+	}
+	for _, line := range lines {
+		if linkErr := ledger.CheckAccrualSourceCorrection(ctx, tx, *inv.JournalEntryID, line.InvoiceLineID); linkErr != nil {
+			return CreditNoteDetail{}, linkErr
+		}
+	}
 	if inv.PaidCents > 0 {
 		var credit int64
 		for _, l := range lines {

@@ -443,7 +443,7 @@ func creditErrKey(err error) string {
 	if k := taxErrKey(err); k != "" {
 		return k
 	}
-	if k := lockErrKey(err); k != "" {
+	if k := controlErrKey(err); k != "" {
 		return k
 	}
 	return "sales.err_transition"

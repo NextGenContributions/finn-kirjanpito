@@ -23,6 +23,8 @@ const (
 	// one settlement of open invoices, possibly partial, grouped or with residuals.
 	SourcePaymentAllocation = "payment_allocation"
 	SourceDepreciation      = "depreciation"
+	SourceAccrual           = "accrual_schedule"
+	SourceAssetDisposal     = "asset_disposal"
 	SourceYearClosing       = "year_closing"
 	// SourceVATTransfer entries have source_id = vat_return_snapshots.id.
 	SourceVATTransfer = "vat_transfer"
@@ -38,6 +40,8 @@ const (
 	WorkflowPurchaseReversal     = "purchase_reversal"
 	WorkflowPaymentUndo          = "payment_undo"
 	WorkflowDepreciationReversal = "depreciation_reversal"
+	WorkflowAccrualSchedule      = "accrual_schedule"
+	WorkflowAssetDisposal        = "asset_disposal"
 	WorkflowClosingReopen        = "closing_reopen"
 	WorkflowVATReopen            = "vat_reopen"
 	WorkflowVATSettlementReverse = "vat_settlement_reverse"
@@ -45,6 +49,40 @@ const (
 
 // ErrManagedSource indicates a generic reversal of an entry owned by a source workflow.
 var ErrManagedSource = errors.New("journal entry is owned by a source workflow")
+
+var ErrAssetSourceLinked = errors.New("journal entry is linked to an asset acquisition or disposal")
+var ErrAssetYearFrozen = errors.New("the asset register is frozen for a posted or sealed year")
+
+// CheckAssetRegisterDate prevents backdated register changes from changing a
+// posted schedule, including changes through the opening-balances workflow.
+func CheckAssetRegisterDate(ctx context.Context, q Querier, date string) error {
+	var frozen bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM asset_depreciation_batches WHERE end_date>=? UNION ALL
+		SELECT 1 FROM fiscal_year_seals WHERE reopened_at IS NULL AND end_date>=?)`, date, date).Scan(&frozen); err != nil {
+		return err
+	}
+	if frozen {
+		return ErrAssetYearFrozen
+	}
+	return nil
+}
+
+// CheckAssetSourceCorrection protects the acquisition or proceeds behind a
+// register entry when the source transaction is reversed or credited.
+func CheckAssetSourceCorrection(ctx context.Context, q Querier, entryID int64) error {
+	var linked bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM postings p LEFT JOIN assets a ON a.acquisition_posting_id=p.id
+		LEFT JOIN asset_disposals d ON d.proceeds_posting_id=p.id WHERE p.entry_id=? AND (a.id IS NOT NULL OR d.asset_id IS NOT NULL))`,
+		entryID).Scan(&linked); err != nil {
+		return err
+	}
+	if linked {
+		return ErrAssetSourceLinked
+	}
+	return nil
+}
 
 // ManagedWorkflow returns the correction workflow that owns entries of
 // sourceType, or "" when the generic reversal applies.
@@ -60,6 +98,10 @@ func ManagedWorkflow(sourceType string) string {
 		return WorkflowPaymentUndo
 	case SourceDepreciation:
 		return WorkflowDepreciationReversal
+	case SourceAccrual:
+		return WorkflowAccrualSchedule
+	case SourceAssetDisposal:
+		return WorkflowAssetDisposal
 	case SourceYearClosing:
 		return WorkflowClosingReopen
 	case SourceVATTransfer:
@@ -85,6 +127,10 @@ func WorkflowDescription(workflow string) string {
 		return "the payment undo / bank unmatch with a reason (Undo payment on the journal entry or bank allocation page, tool payment_undo)"
 	case WorkflowDepreciationReversal:
 		return "the year-end depreciation reversal (year-end page; reopen a posted closing first)"
+	case WorkflowAccrualSchedule:
+		return "the accrual schedule (cancel unposted periods; correct booked periods separately with evidence)"
+	case WorkflowAssetDisposal:
+		return "a separately documented asset disposal correction; disposal entries cannot be generically reversed"
 	case WorkflowClosingReopen:
 		return "a controlled reopen of the year-end closing (administrator with a reason, year-end page)"
 	case WorkflowVATReopen:
