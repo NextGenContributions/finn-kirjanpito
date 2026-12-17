@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-17
+
+### Changed
+- Assistant prompt now instructs: when the user asks to change the page they are viewing and `page_context.entity_id` is present, update that draft via `*_update_draft`; on `/new` forms create the draft once and return its link.
+
 ## [1.19.0] - 2026-12-17
 
 ### Fixed
