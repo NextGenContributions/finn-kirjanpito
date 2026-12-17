@@ -93,8 +93,8 @@ const ManagedTaxSourcesSQL = `'sales_invoice', 'purchase_invoice', 'sales_credit
 // VAT with Vero (transfer, payment or refund) and never count as tax.
 const SettlementSourcesSQL = `'vat_transfer', 'vat_settlement'`
 
-// VATAccountsSQL includes the two control accounts even if an old chart lacks their VAT flags.
-const VATAccountsSQL = `(a.is_vat_account = 1 OR a.code IN ('1918', '2960'))`
+// VATAccountsSQL also recognizes untyped legacy VAT accounts for reconciliation.
+const VATAccountsSQL = `(a.role IN ('vat_input', 'vat_output') OR (a.role = '' AND a.is_vat_account = 1))`
 
 // vatClassEvent maps a classified posting to its tax event. The sign follows the
 // account side: credit on an output (liability) VAT account and debit on an input
@@ -109,8 +109,9 @@ func vatClassEvent(acc Account, debit, credit int64, v PostingVAT) (*TaxEventInp
 	if v.RateBP < 0 || (VATClassNeedsRate(v.Class) && v.RateBP == 0) {
 		return nil, fmt.Errorf("%w: %s needs the VAT rate", ErrVATClassification, v.Class)
 	}
-	outputSide := acc.Type == "liability"
-	if !outputSide && acc.Type != "asset" {
+	outputSide := acc.Role == RoleVATOutput || (acc.Role == "" && acc.Type == "liability")
+	inputSide := acc.Role == RoleVATInput || (acc.Role == "" && acc.Type == "asset")
+	if !outputSide && !inputSide {
 		return nil, fmt.Errorf("%w: account %s has no VAT side", ErrVATClassification, acc.Code)
 	}
 	signed := debit - credit

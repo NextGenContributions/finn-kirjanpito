@@ -1,0 +1,56 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head">
+    <h1 class="page-title">{{T .Lang "products.title"}}</h1>
+    <p class="page-subtitle">{{T .Lang "products.help"}}</p>
+  </div>
+  <div class="two-col">
+    <section class="card">
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>{{T .Lang "products.name"}}</th><th>{{T .Lang "products.net_price"}}</th><th>{{T .Lang "products.active"}}</th><th>{{T .Lang "common.actions"}}</th></tr></thead>
+          <tbody>
+            {{range .Products}}
+            <tr>
+              <td>{{.Name}}{{if .Description}}<div class="field-hint">{{.Description}}</div>{{end}}</td>
+              <td>{{FormatEUR .UnitPriceCents $.Lang}}{{if .Unit}} / {{.Unit}}{{end}}</td>
+              <td>{{if .Active}}{{T $.Lang "products.active"}}{{else}}{{T $.Lang "products.archived"}}{{end}}</td>
+              <td><a class="btn btn-ghost btn-sm" href="/products/{{.ID}}/edit">{{T $.Lang "common.edit"}}</a></td>
+            </tr>
+            {{else}}<tr><td colspan="4">{{T .Lang "products.empty"}}</td></tr>{{end}}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <form method="post" class="card stack-md">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <h2 class="section-title">{{if .Product.ID}}{{T .Lang "products.edit"}}{{else}}{{T .Lang "products.add"}}{{end}}</h2>
+      <div class="field"><label for="product-name">{{T .Lang "products.name"}}</label><input id="product-name" name="name" value="{{.Product.Name}}" maxlength="200" required></div>
+      <div class="field"><label for="product-desc">{{T .Lang "common.description"}}</label><input id="product-desc" name="description" value="{{.Product.Description}}" maxlength="300"></div>
+      <div class="field">
+        <label for="product-sale">{{T .Lang "products.sale_account"}}</label>
+        <select id="product-sale" name="sale_account_id">
+          <option value="">—</option>
+          {{range .Sales}}<option value="{{.ID}}"{{if eq .ID $.SaleID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>{{end}}
+        </select>
+      </div>
+      <div class="field">
+        <label for="product-purchase">{{T .Lang "products.purchase_account"}}</label>
+        <select id="product-purchase" name="purchase_account_id">
+          <option value="">—</option>
+          {{range .Purchases}}<option value="{{.ID}}"{{if eq .ID $.PurchaseID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>{{end}}
+        </select>
+      </div>
+      {{template "vat_default_fields" .VAT}}
+      <div class="field"><label for="product-unit">{{T .Lang "products.unit"}}</label><input id="product-unit" name="unit" value="{{.Product.Unit}}" maxlength="32"></div>
+      <div class="field"><label for="product-price">{{T .Lang "products.net_price"}}</label><input id="product-price" name="unit_price" value="{{.Price}}" inputmode="decimal" required></div>
+      <label><input type="checkbox" name="active" value="1"{{if .Product.Active}} checked{{end}}> {{T .Lang "products.active"}}</label>
+      <p class="field-hint">{{T .Lang "products.archive_help"}}</p>
+      <div class="form-actions">
+        {{if .Product.ID}}<a href="/products" class="btn btn-ghost">{{T .Lang "products.add"}}</a>{{end}}
+        <button class="btn btn-primary">{{T .Lang "common.save"}}</button>
+      </div>
+    </form>
+  </div>
+</section>
+{{end}}

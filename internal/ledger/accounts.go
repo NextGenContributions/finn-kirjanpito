@@ -37,27 +37,58 @@ func RequirePostingAccount(ctx context.Context, q Querier, code string) (Account
 // CheckCostAccount validates the expense or asset account of a purchase line.
 // Control accounts (receivables, payables, VAT, bank, equity, system roles) are refused.
 func CheckCostAccount(a Account) error {
-	if a.Archived {
-		return fmt.Errorf("%w: %s", ErrArchivedAccount, a.Code)
+	if err := a.checkLineAccount(); err != nil {
+		return err
 	}
-	if (a.Type != "expense" && a.Type != "asset") || a.IsSystem || a.IsVATAccount || a.IsBank {
+	if (a.Role != RoleExpense && a.Role != RoleAsset && a.Role != RoleFixed) || a.PMAGroup == "cash" || a.IsSystem || a.IsVATAccount {
 		return fmt.Errorf("%w: %s %s is not an expense or asset account for purchases", ErrAccountRole, a.Code, a.NameEN)
 	}
 	return nil
 }
 
+// CheckSalesAccount validates a user-selected revenue account.
+func CheckSalesAccount(a Account) error {
+	if err := a.checkLineAccount(); err != nil {
+		return err
+	}
+	if (a.Role != RoleSales && a.Role != RoleRevenue) || a.IsVATAccount {
+		return fmt.Errorf("%w: %s is not a revenue account for sales", ErrAccountRole, a.Code)
+	}
+	return nil
+}
+
+func (a Account) checkLineAccount() error {
+	if a.Archived {
+		return fmt.Errorf("%w: %s", ErrArchivedAccount, a.Code)
+	}
+	return ValidateChartMappings([]ChartMapping{{a.Code, a.Type, a.Role, a.PMAGroup}})
+}
+
+// JournalControl accounts are posted to only by their source workflows.
+// Bank and ordinary equity accounts are valid journal counterparts.
+func (a Account) JournalControl() bool {
+	return a.Role == RoleAR || a.Role == RoleAP || a.Role == RoleResult
+}
+
 // Account represents a row in the chart of accounts.
 type Account struct {
-	ID           int64
-	Code         string
-	NameFI       string
-	NameEN       string
-	Type         string
-	PMAGroup     string
+	ID       int64
+	Code     string
+	NameFI   string
+	NameEN   string
+	Type     string
+	PMAGroup string
+	AccountSettings
 	IsVATAccount bool
 	IsBank       bool
 	IsSystem     bool
 	Archived     bool
+}
+
+type AccountSettings struct {
+	Role               AccountRole `json:"role"`
+	DefaultDescription string      `json:"default_description"`
+	VATDefault
 }
 
 // Name returns the account name in the requested language ("fi" or "en").
@@ -83,6 +114,17 @@ type CreateAccountInput struct {
 	NameEN   string
 	Type     string
 	PMAGroup string
+	AccountSettings
+}
+
+const accountColumns = `a.id, a.code, a.name_fi, a.name_en, a.type, a.pma_group, a.role,
+	a.default_description, a.default_vat_treatment, a.default_vat_rate_family,
+	` + VATAccountsSQL + `, (a.role = 'bank'), a.is_system, a.archived`
+
+func (a *Account) scanFields() []any {
+	return []any{&a.ID, &a.Code, &a.NameFI, &a.NameEN, &a.Type, &a.PMAGroup, &a.Role,
+		&a.DefaultDescription, &a.Treatment, &a.RateFamily,
+		&a.IsVATAccount, &a.IsBank, &a.IsSystem, &a.Archived}
 }
 
 // ListAccounts returns all accounts ordered by code, optionally including archived accounts,
@@ -93,8 +135,7 @@ func ListAccounts(ctx context.Context, q Querier, includeArchived bool) ([]Accou
 		where = "WHERE a.archived = 0"
 	}
 	query := fmt.Sprintf(`
-		SELECT a.id, a.code, a.name_fi, a.name_en, a.type, a.pma_group,
-		       `+VATAccountsSQL+`, a.is_bank, a.is_system, a.archived,
+		SELECT `+accountColumns+`,
 		       COALESCE(SUM(p.debit_cents), 0), COALESCE(SUM(p.credit_cents), 0)
 		FROM accounts a
 		LEFT JOIN postings p ON p.account_id = a.id
@@ -112,18 +153,9 @@ func ListAccounts(ctx context.Context, q Querier, includeArchived bool) ([]Accou
 	var out []AccountWithBalance
 	for rows.Next() {
 		var row AccountWithBalance
-		var isVAT, isBank, isSys, arch int
-		if scanErr := rows.Scan(
-			&row.ID, &row.Code, &row.NameFI, &row.NameEN, &row.Type, &row.PMAGroup,
-			&isVAT, &isBank, &isSys, &arch,
-			&row.DebitCents, &row.CreditCents,
-		); scanErr != nil {
+		if scanErr := rows.Scan(append(row.scanFields(), &row.DebitCents, &row.CreditCents)...); scanErr != nil {
 			return nil, fmt.Errorf("scan account: %w", scanErr)
 		}
-		row.IsVATAccount = isVAT == 1
-		row.IsBank = isBank == 1
-		row.IsSystem = isSys == 1
-		row.Archived = arch == 1
 		row.BalanceCents = naturalBalance(row.Type, row.DebitCents, row.CreditCents)
 		out = append(out, row)
 	}
@@ -136,46 +168,34 @@ func ListAccounts(ctx context.Context, q Querier, includeArchived bool) ([]Accou
 // GetAccountByCode loads an account by its unique code (e.g. "1910").
 func GetAccountByCode(ctx context.Context, q Querier, code string) (Account, error) {
 	var a Account
-	var isVAT, isBank, isSys, arch int
 	err := q.QueryRowContext(
 		ctx,
-		`SELECT id, code, name_fi, name_en, type, pma_group, `+VATAccountsSQL+`, is_bank, is_system, archived
-		 FROM accounts a WHERE code = ?`,
+		`SELECT `+accountColumns+` FROM accounts a WHERE code = ?`,
 		strings.TrimSpace(code),
-	).Scan(&a.ID, &a.Code, &a.NameFI, &a.NameEN, &a.Type, &a.PMAGroup, &isVAT, &isBank, &isSys, &arch)
+	).Scan(a.scanFields()...)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Account{}, fmt.Errorf("%w: %s", ErrAccountNotFound, code)
 		}
 		return Account{}, fmt.Errorf("get account %s: %w", code, err)
 	}
-	a.IsVATAccount = isVAT == 1
-	a.IsBank = isBank == 1
-	a.IsSystem = isSys == 1
-	a.Archived = arch == 1
 	return a, nil
 }
 
 // GetAccountByID loads an account by primary key.
 func GetAccountByID(ctx context.Context, q Querier, id int64) (Account, error) {
 	var a Account
-	var isVAT, isBank, isSys, arch int
 	err := q.QueryRowContext(
 		ctx,
-		`SELECT id, code, name_fi, name_en, type, pma_group, `+VATAccountsSQL+`, is_bank, is_system, archived
-		 FROM accounts a WHERE id = ?`,
+		`SELECT `+accountColumns+` FROM accounts a WHERE id = ?`,
 		id,
-	).Scan(&a.ID, &a.Code, &a.NameFI, &a.NameEN, &a.Type, &a.PMAGroup, &isVAT, &isBank, &isSys, &arch)
+	).Scan(a.scanFields()...)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Account{}, ErrAccountNotFound
 		}
 		return Account{}, fmt.Errorf("get account %d: %w", id, err)
 	}
-	a.IsVATAccount = isVAT == 1
-	a.IsBank = isBank == 1
-	a.IsSystem = isSys == 1
-	a.Archived = arch == 1
 	return a, nil
 }
 
@@ -196,8 +216,14 @@ func CreateAccount(ctx context.Context, db *sql.DB, in CreateAccountInput, userI
 	if !isValidAccountType(accType) {
 		return 0, fmt.Errorf("%w: invalid account type %q", ErrInvalidAccount, accType)
 	}
-	if pma == "" {
+	if pma == "" && in.Role == "" {
 		pma = defaultPMAGroup(accType)
+	}
+	if in.Role == "" {
+		in.Role = defaultRole(accType, pma)
+	}
+	if err := validateAccountSettings(code, accType, pma, in.AccountSettings); err != nil {
+		return 0, err
 	}
 
 	tx, err := db.BeginTx(ctx, nil)
@@ -208,9 +234,11 @@ func CreateAccount(ctx context.Context, db *sql.DB, in CreateAccountInput, userI
 
 	res, err := tx.ExecContext(
 		ctx,
-		`INSERT INTO accounts (code, name_fi, name_en, type, pma_group, is_vat_account, is_bank, is_system, archived)
-		 VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0)`,
-		code, nameFI, nameEN, accType, pma,
+		`INSERT INTO accounts (code, name_fi, name_en, type, pma_group, role, default_description,
+			default_vat_treatment, default_vat_rate_family, is_vat_account, is_bank)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		code, nameFI, nameEN, accType, pma, in.Role, strings.TrimSpace(in.DefaultDescription), in.Treatment, in.RateFamily,
+		in.Role == RoleVATInput || in.Role == RoleVATOutput, in.Role == RoleBank,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("insert account: %w", err)
@@ -226,6 +254,67 @@ func CreateAccount(ctx context.Context, db *sql.DB, in CreateAccountInput, userI
 		return 0, fmt.Errorf("commit create account: %w", err)
 	}
 	return id, nil
+}
+
+func validateAccountSettings(code, accType, group string, settings AccountSettings) error {
+	if err := ValidateChartMappings([]ChartMapping{{code, accType, settings.Role, group}}); err != nil {
+		return err
+	}
+	if settings.Role == RoleVATInput || settings.Role == RoleVATOutput {
+		if settings.Treatment != "" && settings.Treatment != "domestic" {
+			return ErrVATDefault
+		}
+	}
+	purchase := settings.Role == RoleExpense || settings.Role == RoleFixed || settings.Role == RoleAsset || settings.Role == RoleVATInput
+	return settings.Validate(!purchase, purchase)
+}
+
+// UpdateAccountSettings changes the chart mapping and prospective line defaults atomically.
+func UpdateAccountSettings(ctx context.Context, db *sql.DB, id int64, group string, settings AccountSettings, userID *int64) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin account settings: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	acc, err := GetAccountByID(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if acc.IsSystem && acc.Role != settings.Role {
+		return fmt.Errorf("%w: system account %s role is reserved", ErrAccountRole, acc.Code)
+	}
+	if acc.Role != settings.Role && (acc.IsVATAccount || settings.Role == RoleVATInput || settings.Role == RoleVATOutput) {
+		var used bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM postings WHERE account_id = ?)`, id).Scan(&used); err != nil {
+			return fmt.Errorf("check existing VAT account postings: %w", err)
+		}
+		if used {
+			return fmt.Errorf("%w: cannot reclassify the VAT role of posted account %s", ErrAccountRole, acc.Code)
+		}
+	}
+	settings.DefaultDescription = strings.TrimSpace(settings.DefaultDescription)
+	if err := validateAccountSettings(acc.Code, acc.Type, group, settings); err != nil {
+		return err
+	}
+	if acc.AccountSettings == settings && acc.PMAGroup == group {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET pma_group = ?, role = ?, default_description = ?,
+		default_vat_treatment = ?, default_vat_rate_family = ?, is_vat_account = ?, is_bank = ? WHERE id = ?`,
+		group, settings.Role, settings.DefaultDescription, settings.Treatment, settings.RateFamily,
+		settings.Role == RoleVATInput || settings.Role == RoleVATOutput, settings.Role == RoleBank, id); err != nil {
+		return fmt.Errorf("update account settings: %w", err)
+	}
+	detail := fmt.Sprintf("%s: role %q -> %q; PMA group %q -> %q; description %q -> %q; VAT treatment %q -> %q; VAT rate family %q -> %q",
+		acc.Code, acc.Role, settings.Role, acc.PMAGroup, group, acc.DefaultDescription, settings.DefaultDescription,
+		acc.Treatment, settings.Treatment, acc.RateFamily, settings.RateFamily)
+	if err := WriteAudit(ctx, tx, userID, "account_settings_updated", "accounts", &id, detail); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit account settings: %w", err)
+	}
+	return nil
 }
 
 // ArchiveAccount archives (or unarchives) a non-system account after checking it has a zero balance.

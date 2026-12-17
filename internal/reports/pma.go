@@ -76,6 +76,9 @@ type BalanceSheetReport struct {
 // PMAIncomeStatement computes the micro-company income statement for [fromDate, toDate],
 // excluding year_closing entries so closed financial years continue to display operational results.
 func PMAIncomeStatement(ctx context.Context, q ledger.Querier, fromDate, toDate string) (IncomeStatementReport, error) {
+	if err := ledger.ValidateChart(ctx, q); err != nil {
+		return IncomeStatementReport{}, err
+	}
 	var conds []string
 	var args []any
 	conds = append(conds, "j.source_type != 'year_closing'")
@@ -142,28 +145,21 @@ func incomeStatementFromRows(fromDate, toDate string, balances []pmaRow) IncomeS
 	totals := make(map[string]int64)
 
 	for _, b := range balances {
-		id, code, nameFI, nameEN, accType, pmaGroup, debit, credit := b.ID, b.Code, b.NameFI, b.NameEN, b.Type, b.PMAGroup, b.Debit, b.Credit
-		group := normalizePLGroup(code, accType, pmaGroup)
-		var amt int64
-		if isIncomeGroup(group, accType) {
-			amt = credit - debit
-		} else {
-			amt = debit - credit
-		}
-		if amt == 0 {
+		signed := b.Credit - b.Debit
+		if signed == 0 {
 			continue
 		}
-		totals[group] += amt
-		displayAmt := amt
-		if !isIncomeGroup(group, accType) {
-			displayAmt = -amt
+		amt := signed
+		if b.Type == "expense" {
+			amt = -signed
 		}
-		grouped[group] = append(grouped[group], PMAAccountAmount{
-			AccountID:   id,
-			Code:        code,
-			NameFI:      nameFI,
-			NameEN:      nameEN,
-			AmountCents: displayAmt,
+		totals[b.PMAGroup] += amt
+		grouped[b.PMAGroup] = append(grouped[b.PMAGroup], PMAAccountAmount{
+			AccountID:   b.ID,
+			Code:        b.Code,
+			NameFI:      b.NameFI,
+			NameEN:      b.NameEN,
+			AmountCents: signed,
 		})
 	}
 
@@ -206,6 +202,9 @@ func incomeStatementFromRows(fromDate, toDate string, balances []pmaRow) IncomeS
 // Unclosed P&L net income up to asOfDate is folded into current_profit (2090) so
 // Assets == Equity + Liabilities holds identically both before and after closing entries.
 func PMABalanceSheet(ctx context.Context, q ledger.Querier, asOfDate string) (BalanceSheetReport, error) {
+	if err := ledger.ValidateChart(ctx, q); err != nil {
+		return BalanceSheetReport{}, err
+	}
 	dateFilter := ""
 	var args []any
 	if strings.TrimSpace(asOfDate) != "" {
@@ -257,7 +256,7 @@ func balanceSheetFromRows(asOfDate string, balances []pmaRow, unclosedPL int64) 
 
 	for _, r := range balances {
 		id, code, nameFI, nameEN, accType, pmaGroup, debit, credit := r.ID, r.Code, r.NameFI, r.NameEN, r.Type, r.PMAGroup, r.Debit, r.Credit
-		group := normalizeBSGroup(code, accType, pmaGroup)
+		group := pmaGroup
 		var amt int64
 		if accType == "asset" {
 			amt = debit - credit
@@ -320,77 +319,4 @@ func balanceSheetFromRows(asOfDate string, balances []pmaRow, unclosedPL int64) 
 	b.TotalEquityAndLiabilities = b.TotalEquityCents + b.TotalLiabilitiesCents
 	b.Balanced = b.TotalAssetsCents == b.TotalEquityAndLiabilities
 	return b
-}
-
-func normalizePLGroup(code, accType, pmaGroup string) string {
-	switch pmaGroup {
-	case "turnover", "other_income", "materials", "staff_costs", "depreciation",
-		"other_expenses", "financial_income", "financial_expenses", "income_taxes":
-		return pmaGroup
-	}
-	switch {
-	case strings.HasPrefix(code, "49"):
-		return "other_income"
-	case strings.HasPrefix(code, "4"):
-		return "turnover"
-	case strings.HasPrefix(code, "5"):
-		return "materials"
-	case strings.HasPrefix(code, "7"):
-		return "staff_costs"
-	case strings.HasPrefix(code, "8"):
-		return "depreciation"
-	case strings.HasPrefix(code, "99"):
-		return "income_taxes"
-	case strings.HasPrefix(code, "9") && accType == "income":
-		return "financial_income"
-	case strings.HasPrefix(code, "9"):
-		return "financial_expenses"
-	case accType == "income":
-		return "other_income"
-	default:
-		return "other_expenses"
-	}
-}
-
-func isIncomeGroup(group, accType string) bool {
-	if group == "turnover" || group == "other_income" || group == "financial_income" {
-		return true
-	}
-	if group == "materials" || group == "staff_costs" || group == "depreciation" ||
-		group == "other_expenses" || group == "financial_expenses" || group == "income_taxes" {
-		return false
-	}
-	return accType == "income"
-}
-
-func normalizeBSGroup(code, accType, pmaGroup string) string {
-	switch pmaGroup {
-	case "assets_intangible", "assets_tangible", "investments", "inventory", "receivables", "cash",
-		"share_capital", "retained_earnings", "current_profit", "liabilities_long", "liabilities_short":
-		return pmaGroup
-	}
-	switch accType {
-	case "asset":
-		switch {
-		case strings.HasPrefix(code, "123"):
-			return "assets_intangible"
-		case strings.HasPrefix(code, "12"):
-			return "assets_tangible"
-		case strings.HasPrefix(code, "19"):
-			return "cash"
-		default:
-			return "receivables"
-		}
-	case "equity":
-		switch code {
-		case "2010":
-			return "share_capital"
-		case "2090":
-			return "current_profit"
-		default:
-			return "retained_earnings"
-		}
-	default:
-		return "liabilities_short"
-	}
 }

@@ -48,9 +48,9 @@ func PostManualEntry(ctx context.Context, tx *sql.Tx, in ledger.EntryInput) (int
 			if err != nil {
 				return 0, err
 			}
-			// Outside the interval an unclassified VAT line would never
-			// appear in a return for review.
-			needsLiability = needsLiability || acc.IsVATAccount
+			if acc.IsVATAccount {
+				return 0, fmt.Errorf("%w: %s requires explicit VAT classification", ledger.ErrVATClassification, acc.Code)
+			}
 			continue
 		}
 		if err := CheckPostingVAT(in.Date, *l.VAT); err != nil {

@@ -192,15 +192,6 @@ func journalCreate(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 	}
 	link := fmt.Sprintf("/journal/%d", id)
 	data := map[string]any{"id": id, "number": d.Number, "link": link, "vat_postings": vatPostings}
-	var unclassified int
-	for _, p := range vatPostings {
-		if p.Classification == "" && !p.Managed {
-			unclassified++
-		}
-	}
-	if unclassified > 0 {
-		data["warning"] = fmt.Sprintf("%d VAT-account line(s) are unclassified and will block the VAT return until classified with journal_vat_classify.", unclassified)
-	}
 	return ToolResult{Data: data, Summary: "Created journal entry", Link: link}
 }
 

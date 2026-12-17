@@ -31,6 +31,7 @@ type purchasesListView struct {
 type purchaseLineForm struct {
 	Description   string
 	AccountID     int64
+	Unit          string
 	Qty           string
 	UnitPrice     string
 	VATRateBP     int
@@ -43,6 +44,7 @@ type purchasesFormView struct {
 	Draft           invoicing.PurchaseDraft
 	Suppliers       []invoicing.Contact
 	ExpenseAccounts []ledger.AccountWithBalance
+	Products        []invoicing.Product
 	Calendar        tax.Calendar
 	ContactID       int64
 	SupplierName    string
@@ -414,17 +416,6 @@ func (s *Server) buildPurchasesFormView(r *http.Request) purchasesFormView {
 	suppliers, _ := invoicing.ListContacts(r.Context(), s.db, "supplier")
 	expAccounts := s.loadExpenseAndAssetAccounts(r)
 
-	var defaultAccID int64
-	for _, a := range expAccounts {
-		if a.Code == "6100" || a.Code == "6000" {
-			defaultAccID = a.ID
-			break
-		}
-	}
-	if defaultAccID == 0 && len(expAccounts) > 0 {
-		defaultAccID = expAccounts[0].ID
-	}
-
 	// Purchases default to the standard rate even when the buyer is not VAT-liable:
 	// the supplier's VAT is then recorded as part of the cost, never dropped.
 	defaultRate := rates.VATStandardBP
@@ -433,6 +424,7 @@ func (s *Server) buildPurchasesFormView(r *http.Request) purchasesFormView {
 		baseView:        s.newBaseView(r, "purchases.new", "purchases"),
 		Suppliers:       suppliers,
 		ExpenseAccounts: expAccounts,
+		Products:        s.invoiceProducts(r, true),
 		Calendar:        comp.Calendar(),
 		Date:            todayISO(),
 		DueDate:         defaultDueDateISO(),
@@ -440,7 +432,7 @@ func (s *Server) buildPurchasesFormView(r *http.Request) purchasesFormView {
 		PriceBasis:      invoicing.PriceBasisNet,
 		DeductiblePct:   "100",
 		Lines: []purchaseLineForm{
-			{AccountID: defaultAccID, Qty: "1", VATRateBP: defaultRate},
+			{Qty: "1", VATRateBP: defaultRate},
 		},
 		VAT: newVATChoices(true),
 	}
@@ -476,6 +468,7 @@ func (s *Server) buildPurchasesFormViewFromInput(r *http.Request, in invoicing.P
 func (s *Server) loadExpenseAndAssetAccounts(r *http.Request) []ledger.AccountWithBalance {
 	all, err := ledger.ListAccounts(r.Context(), s.db, false)
 	if err != nil {
+		slog.Error("load purchase accounts", "error", err)
 		return nil
 	}
 	var out []ledger.AccountWithBalance
@@ -508,6 +501,7 @@ func parsePurchaseForm(r *http.Request) (invoicing.PurchaseInvoiceInput, []purch
 
 	descs := r.Form["line_description"]
 	accs := r.Form["line_account_id"]
+	units := r.Form["line_unit"]
 	qtys := r.Form["line_qty"]
 	prices := r.Form["line_unit_price"]
 	rates := r.Form["line_vat_rate_bp"]
@@ -531,6 +525,10 @@ func parsePurchaseForm(r *http.Request) (invoicing.PurchaseInvoiceInput, []purch
 		var accID int64
 		if i < len(accs) {
 			accID, _ = strconv.ParseInt(strings.TrimSpace(accs[i]), 10, 64)
+		}
+		var unit string
+		if i < len(units) {
+			unit = strings.TrimSpace(units[i])
 		}
 		qtyStr := ""
 		if i < len(qtys) {
@@ -562,6 +560,7 @@ func parsePurchaseForm(r *http.Request) (invoicing.PurchaseInvoiceInput, []purch
 		lineForms = append(lineForms, purchaseLineForm{
 			Description:   desc,
 			AccountID:     accID,
+			Unit:          unit,
 			Qty:           qtyStr,
 			UnitPrice:     priceStr,
 			VATRateBP:     bp,
@@ -579,6 +578,7 @@ func parsePurchaseForm(r *http.Request) (invoicing.PurchaseInvoiceInput, []purch
 		in.Lines = append(in.Lines, invoicing.PurchaseLineInput{
 			Description:    desc,
 			AccountID:      accID,
+			Unit:           unit,
 			QtyMilli:       qtyMilli,
 			UnitPriceCents: unitCents,
 			VATRateBP:      bp,

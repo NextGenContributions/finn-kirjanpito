@@ -197,15 +197,9 @@ func TestManualVATPostingsMustBeClassified(t *testing.T) {
 		{AccountID: mustAccount(t, sqlDB, "1918"), DebitCents: 25_50},
 		{AccountID: mustAccount(t, sqlDB, "1910"), CreditCents: 125_50},
 	}}
-	tx, err := sqlDB.BeginTx(ctx, nil)
+	// Historical unclassified lines can still be resolved without reopening input for new entries.
+	entryID, err := ledger.CreateEntry(ctx, sqlDB, in)
 	if err != nil {
-		t.Fatal(err)
-	}
-	entryID, err := tax.PostManualEntry(ctx, tx, in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 )
 
@@ -31,8 +33,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 22 {
-		t.Fatalf("schema_migrations count = %d, want 22", migCount)
+	if migCount != 23 {
+		t.Fatalf("schema_migrations count = %d, want 23", migCount)
 	}
 
 	var accCount int
@@ -87,6 +89,54 @@ func databaseBeforeMigration(t *testing.T, before string) *sql.DB {
 		}
 	}
 	return sqlDB
+}
+
+func TestAccountDefaultsMigrationKeepsHistoricalReports(t *testing.T) {
+	database := databaseBeforeMigration(t, "0022_account_product_defaults.sql")
+	if _, err := database.Exec(`
+		INSERT INTO accounts (code, name_fi, name_en, type, pma_group) VALUES
+		 ('4710','Vanha myynti','Old sales','income',''),
+		 ('5800','Vanhat ostot','Old purchases','expense',''),
+		 ('1299','Kalusto','Equipment','asset',''),
+		 ('4988','Palvelu','Services','income','turnover');
+		INSERT INTO journal_entries (id, number, date, period, description, source_type, created_at)
+		VALUES (1,1,'2025-01-31','2025-01','Legacy journal','manual','2025-01-31');
+		INSERT INTO postings (entry_id, account_id, debit_cents, credit_cents)
+		SELECT 1,id,CASE code WHEN '5800' THEN 3000 WHEN '1299' THEN 2000 WHEN '1910' THEN 9000 ELSE 0 END,
+			CASE code WHEN '4710' THEN 10000 WHEN '4988' THEN 4000 ELSE 0 END
+		FROM accounts WHERE code IN ('4710','5800','1299','1910','4988');`); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "before-0022.db")
+	if err := BackupSnapshot(ctx, database, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyIntegrity(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	pl, err := reports.PMAIncomeStatement(ctx, database, "2025-01-01", "2025-12-31")
+	if err != nil || pl.TurnoverCents != 14000 || pl.MaterialsCents != 3000 || pl.NetProfitCents != 11000 {
+		t.Fatalf("income statement changed after remapping: %+v, %v", pl, err)
+	}
+	bs, err := reports.PMABalanceSheet(ctx, database, "2025-12-31")
+	if err != nil || !bs.Balanced || bs.TotalAssetsCents != 11000 || bs.AssetLines[2].AmountCents != 2000 ||
+		bs.CurrentPeriodProfitCents != 11000 {
+		t.Fatalf("balance sheet changed after remapping: %+v, %v", bs, err)
+	}
+	monthly, err := reports.MonthlyPL(ctx, database, 2025, 1)
+	if err != nil || monthly.NetProfits[0] != 11000 || monthly.TotalNet != 11000 {
+		t.Fatalf("monthly report changed after remapping: %+v, %v", monthly, err)
+	}
+	for code, want := range map[string]ledger.AccountRole{"4710": ledger.RoleSales, "1299": ledger.RoleFixed, "1918": ledger.RoleVATInput, "2960": ledger.RoleVATOutput} {
+		a, err := ledger.GetAccountByCode(ctx, database, code)
+		if err != nil || a.Role != want {
+			t.Fatalf("account %s role = %q, want %q (%v)", code, a.Role, want, err)
+		}
+	}
 }
 
 func TestEUSalesMigrationDoesNotInventFilingHistory(t *testing.T) {

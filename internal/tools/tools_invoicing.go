@@ -49,24 +49,55 @@ var legacyTreatments = []string{"eu_b2b", "reverse_charge"}
 const dateProperty = `{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"}`
 
 var (
-	invoiceLineProperties = `"description":{"type":"string","minLength":1,"maxLength":300},"qty_milli":{"type":"integer","minimum":1},"unit_price_cents":{"type":"integer","minimum":1},"vat_rate_bp":{"type":"integer","enum":` + rateEnumJSON() + `}`
+	invoiceLineProperties = `"description":{"type":"string","minLength":1,"maxLength":300},"qty_milli":{"type":"integer","minimum":1},"unit":{"type":"string","maxLength":32},"product_id":{"type":"integer","minimum":1,"description":"Copy defaults onto a new line; omit account, description, unit, price and VAT code/rate"},"unit_price_cents":{"type":"integer","minimum":1},"vat_rate_bp":{"type":"integer","enum":` + rateEnumJSON() + `}`
 	expectedTotals        = `,"price_basis":{"type":"string","enum":["net","gross"]},"vat_date":` + dateProperty + `,"expected_total_gross_cents":{"type":"integer","minimum":0},"expected_total_vat_cents":{"type":"integer","minimum":0}`
-	salesFields           = `"contact_id":{"type":"integer","minimum":1},"customer_name":{"type":"string","minLength":1,"maxLength":200},"date":` + dateProperty + `,"due_date":` + dateProperty + `,"supply_date":` + dateProperty + `,"vat_treatment":{"type":"string","enum":` + enumJSON(tax.SalesTreatments(), tax.UnsupportedTreatments(), legacyTreatments) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `},"notes":{"type":"string","maxLength":1000}` + expectedTotals + `,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["description","unit_price_cents","vat_rate_bp"],"properties":{` + invoiceLineProperties + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(false), tax.UnsupportedTreatments()) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `}}}}`
+	salesFields           = `"contact_id":{"type":"integer","minimum":1},"customer_name":{"type":"string","minLength":1,"maxLength":200},"date":` + dateProperty + `,"due_date":` + dateProperty + `,"supply_date":` + dateProperty + `,"vat_treatment":{"type":"string","enum":` + enumJSON(tax.SalesTreatments(), tax.UnsupportedTreatments(), legacyTreatments) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `},"notes":{"type":"string","maxLength":1000}` + expectedTotals + `,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"properties":{` + invoiceLineProperties + `,` + accountChoice + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(false), tax.UnsupportedTreatments()) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `}}}}`
 	purchaseVATFields     = `,"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.PurchaseExemptGrounds()) + `},"deductible_pct_bp":{"type":"integer","minimum":0,"maximum":10000}`
 	purchaseFields        = `"contact_id":{"type":"integer","minimum":1},"supplier_name":{"type":"string","minLength":1,"maxLength":200},"invoice_ref":{"type":"string","maxLength":100},"date":` + dateProperty + `,"due_date":` + dateProperty + `,"vat_treatment":{"type":"string","enum":` + enumJSON(tax.PurchaseTreatments(), tax.UnsupportedTreatments(), legacyTreatments) + `}` + purchaseVATFields + expectedTotals +
-		`,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["description","unit_price_cents","vat_rate_bp"],"properties":{` + invoiceLineProperties + `,` + accountChoice + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(true), tax.UnsupportedTreatments()) + `}` + purchaseVATFields + `}}}`
+		`,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"properties":{` + invoiceLineProperties + `,` + accountChoice + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(true), tax.UnsupportedTreatments()) + `}` + purchaseVATFields + `}}}`
 )
 
 type invoiceLineArgs struct {
 	Description    string `json:"description"`
 	QtyMilli       *int64 `json:"qty_milli"`
-	UnitPriceCents int64  `json:"unit_price_cents"`
-	VATRateBP      int    `json:"vat_rate_bp"`
+	UnitPriceCents *int64 `json:"unit_price_cents"`
+	VATRateBP      *int   `json:"vat_rate_bp"`
 	AccountID      *int64 `json:"account_id"`
 	AccountCode    string `json:"account_code"`
+	ProductID      int64  `json:"product_id"`
+	Unit           string `json:"unit"`
 	VATCode        string `json:"vat_code"`
 	ExemptGrounds  string `json:"exempt_grounds"`
 	DeductiblePct  *int   `json:"deductible_pct_bp"`
+}
+
+func (l invoiceLineArgs) account(ctx context.Context, cc CallContext, purchase bool) (int64, error) {
+	if l.ProductID != 0 {
+		if l.AccountID != nil || l.AccountCode != "" || l.Description != "" || l.Unit != "" ||
+			l.UnitPriceCents != nil || l.VATRateBP != nil || l.VATCode != "" {
+			return 0, fmt.Errorf("%w: product_id must not be mixed with explicit line defaults", invoicing.ErrInvalidProduct)
+		}
+		return 0, nil
+	}
+	if l.Description == "" || l.UnitPriceCents == nil || l.VATRateBP == nil ||
+		(l.AccountID != nil && l.AccountCode != "") || (purchase && l.AccountID == nil && l.AccountCode == "") {
+		return 0, fmt.Errorf("%w: specify description, unit_price_cents and vat_rate_bp, and an eligible account for purchases", ledger.ErrInvalidAccount)
+	}
+	if l.AccountID != nil {
+		return *l.AccountID, nil
+	}
+	if l.AccountCode == "" {
+		return 0, nil
+	}
+	a, err := ledger.GetAccountByCode(ctx, cc.DB, l.AccountCode)
+	return a.ID, err
+}
+
+func (l invoiceLineArgs) priceAndRate() (int64, int) {
+	if l.ProductID != 0 {
+		return 0, 0
+	}
+	return *l.UnitPriceCents, *l.VATRateBP
 }
 
 func (l invoiceLineArgs) quantity() int64 {
@@ -111,7 +142,7 @@ func purchaseData(i invoicing.PurchaseInvoice) map[string]any {
 func salesDetailData(d invoicing.SalesInvoiceDetail, lang string) map[string]any {
 	lines := make([]map[string]any, 0, len(d.Lines))
 	for _, l := range d.Lines {
-		lines = append(lines, map[string]any{"id": l.ID, "invoice_id": l.InvoiceID, "description": l.Description, "qty_milli": l.QtyMilli, "unit_price_cents": l.UnitPriceCents, "vat_rate_bp": l.VATRateBP, "vat_code": string(l.VATCode), "exempt_grounds": l.ExemptGrounds, "net_cents": l.NetCents, "vat_cents": l.VATCents, "gross_cents": l.GrossCents})
+		lines = append(lines, map[string]any{"id": l.ID, "invoice_id": l.InvoiceID, "description": l.Description, "account_id": l.AccountID, "unit": l.Unit, "qty_milli": l.QtyMilli, "unit_price_cents": l.UnitPriceCents, "vat_rate_bp": l.VATRateBP, "vat_code": string(l.VATCode), "exempt_grounds": l.ExemptGrounds, "net_cents": l.NetCents, "vat_cents": l.VATCents, "gross_cents": l.GrossCents})
 	}
 	breakdown := make([]map[string]any, 0, len(d.VATBreakdown))
 	for _, v := range d.VATBreakdown {
@@ -135,7 +166,7 @@ func taxEventsData(events []ledger.TaxEvent) []map[string]any {
 func purchaseDetailData(d invoicing.PurchaseInvoiceDetail, voucher any) map[string]any {
 	lines := make([]map[string]any, 0, len(d.Lines))
 	for _, l := range d.Lines {
-		lines = append(lines, map[string]any{"id": l.ID, "invoice_id": l.InvoiceID, "description": l.Description, "account_id": l.AccountID, "account_code": l.AccountCode, "account_name_fi": l.AccountFI, "account_name_en": l.AccountEN, "qty_milli": l.QtyMilli, "unit_price_cents": l.UnitPriceCents, "vat_rate_bp": l.VATRateBP, "vat_code": string(l.VATCode), "exempt_grounds": l.ExemptGrounds, "net_cents": l.NetCents, "vat_cents": l.VATCents, "gross_cents": l.GrossCents, "deductible_pct_bp": l.DeductiblePctBP, "deductible_vat_cents": l.DeductibleVATCents, "nonrecoverable_vat_cents": l.NonrecoverableVATCents, "cost_cents": l.CostCents()})
+		lines = append(lines, map[string]any{"id": l.ID, "invoice_id": l.InvoiceID, "description": l.Description, "account_id": l.AccountID, "unit": l.Unit, "account_code": l.AccountCode, "account_name_fi": l.AccountFI, "account_name_en": l.AccountEN, "qty_milli": l.QtyMilli, "unit_price_cents": l.UnitPriceCents, "vat_rate_bp": l.VATRateBP, "vat_code": string(l.VATCode), "exempt_grounds": l.ExemptGrounds, "net_cents": l.NetCents, "vat_cents": l.VATCents, "gross_cents": l.GrossCents, "deductible_pct_bp": l.DeductiblePctBP, "deductible_vat_cents": l.DeductibleVATCents, "nonrecoverable_vat_cents": l.NonrecoverableVATCents, "cost_cents": l.CostCents()})
 	}
 	var contact any
 	if d.Contact != nil {
@@ -239,7 +270,12 @@ func saveSales(update bool) func(context.Context, CallContext, json.RawMessage) 
 		in := invoicing.SalesInvoiceInput{ContactID: a.ContactID, CustomerName: a.CustomerName, Date: a.Date, DueDate: a.DueDate, VATTreatment: a.VATTreatment, Notes: a.Notes,
 			VATDate: a.VATDate, SupplyDate: a.SupplyDate, PriceBasis: a.PriceBasis, ExemptGrounds: a.ExemptGrounds, ExpectedGrossCents: a.ExpectedGross, ExpectedVATCents: a.ExpectedVAT}
 		for _, l := range a.Lines {
-			in.Lines = append(in.Lines, invoicing.SalesLineInput{Description: l.Description, QtyMilli: l.quantity(), UnitPriceCents: l.UnitPriceCents, VATRateBP: l.VATRateBP, VATCode: l.VATCode, ExemptGrounds: l.ExemptGrounds})
+			id, err := l.account(ctx, cc, false)
+			if err != nil {
+				return domainError(err)
+			}
+			price, rate := l.priceAndRate()
+			in.Lines = append(in.Lines, invoicing.SalesLineInput{Description: l.Description, AccountID: id, ProductID: l.ProductID, Unit: l.Unit, QtyMilli: l.quantity(), UnitPriceCents: price, VATRateBP: rate, VATCode: l.VATCode, ExemptGrounds: l.ExemptGrounds})
 		}
 		var err error
 		if update {
@@ -320,20 +356,12 @@ func createPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) To
 		PurchaseEvidence: a.PurchaseEvidence, Store: cc.FileStore,
 		VATDate: a.VATDate, PriceBasis: a.PriceBasis, ExemptGrounds: a.ExemptGrounds, DeductiblePctBP: a.DeductiblePct, ExpectedGrossCents: a.ExpectedGross, ExpectedVATCents: a.ExpectedVAT}
 	for _, l := range a.Lines {
-		if (l.AccountID == nil) == (l.AccountCode == "") {
-			return toolError("invalid_arguments", "Each line must specify exactly one account_id or account_code")
+		id, err := l.account(ctx, cc, true)
+		if err != nil {
+			return domainError(err)
 		}
-		var id int64
-		if l.AccountID != nil {
-			id = *l.AccountID
-		} else {
-			account, err := ledger.GetAccountByCode(ctx, cc.DB, l.AccountCode)
-			if err != nil {
-				return domainError(err)
-			}
-			id = account.ID
-		}
-		in.Lines = append(in.Lines, invoicing.PurchaseLineInput{Description: l.Description, AccountID: id, QtyMilli: l.quantity(), UnitPriceCents: l.UnitPriceCents, VATRateBP: l.VATRateBP, VATCode: l.VATCode, ExemptGrounds: l.ExemptGrounds, DeductiblePctBP: l.DeductiblePct})
+		price, rate := l.priceAndRate()
+		in.Lines = append(in.Lines, invoicing.PurchaseLineInput{Description: l.Description, AccountID: id, ProductID: l.ProductID, Unit: l.Unit, QtyMilli: l.quantity(), UnitPriceCents: price, VATRateBP: rate, VATCode: l.VATCode, ExemptGrounds: l.ExemptGrounds, DeductiblePctBP: l.DeductiblePct})
 	}
 	id, err := invoicing.CreatePurchaseInvoice(ctx, cc.DB, in, &cc.User.ID)
 	if err != nil {

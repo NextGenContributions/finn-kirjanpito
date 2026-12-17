@@ -578,7 +578,11 @@ func postCreditNote(ctx context.Context, tx *sql.Tx, inv SalesInvoiceDetail, not
 			original[ev.LineID] = ev
 		}
 	}
-	debits := map[string]int64{}
+	lineAccounts := make(map[int64]int64, len(inv.Lines))
+	for _, l := range inv.Lines {
+		lineAccounts[l.ID] = l.AccountID
+	}
+	debits := map[int64]int64{}
 	var vatTotal int64
 	taxEvents := make([]ledger.TaxEventInput, 0, len(note.Lines))
 	for _, l := range note.Lines {
@@ -586,7 +590,11 @@ func postCreditNote(ctx context.Context, tx *sql.Tx, inv SalesInvoiceDetail, not
 		if !ok {
 			return 0, fmt.Errorf("%w: no original tax event for line %d", ledger.ErrInvalidTaxEvent, l.InvoiceLineID)
 		}
-		debits[salesAccountCode(l.VATCode)] -= l.NetCents
+		acc, err := salesLineAccount(ctx, tx, lineAccounts[l.InvoiceLineID], l.VATCode)
+		if err != nil {
+			return 0, err
+		}
+		debits[acc.ID] -= l.NetCents
 		vatTotal -= l.VATCents
 		origID := ev.ID
 		taxEvents = append(taxEvents, ledger.TaxEventInput{
@@ -600,15 +608,11 @@ func postCreditNote(ctx context.Context, tx *sql.Tx, inv SalesInvoiceDetail, not
 		return 0, err
 	}
 	var postings []ledger.PostingInput
-	for _, code := range []string{"4000", "4010", "4020"} {
-		if debits[code] <= 0 {
+	for _, id := range sortedAccountIDs(debits) {
+		if debits[id] <= 0 {
 			continue
 		}
-		acc, accErr := ledger.RequirePostingAccount(ctx, tx, code)
-		if accErr != nil {
-			return 0, accErr
-		}
-		postings = append(postings, ledger.PostingInput{AccountID: acc.ID, DebitCents: debits[code], Description: note.Number})
+		postings = append(postings, ledger.PostingInput{AccountID: id, DebitCents: debits[id], Description: note.Number})
 	}
 	if vatTotal > 0 {
 		acc2960, accErr := ledger.RequirePostingAccount(ctx, tx, "2960")
@@ -662,9 +666,14 @@ func buildCreditSnapshot(inv SalesInvoiceDetail, orig *IssuedDocument, comp Comp
 			s.BuyerSource = BuyerFromCurrentContact
 		}
 	}
+	units := make(map[int64]string, len(inv.Lines))
+	for _, l := range inv.Lines {
+		units[l.ID] = l.Unit
+	}
 	for _, l := range note.Lines {
 		s.Lines = append(s.Lines, LineSnapshot{
 			LineID: l.ID, InvoiceLineID: l.InvoiceLineID, Description: l.Description, QtyMilli: l.QtyMilli,
+			Unit:           units[l.InvoiceLineID],
 			UnitPriceCents: l.UnitPriceCents, VATRateBP: l.VATRateBP, VATCode: string(l.VATCode), ExemptGrounds: l.ExemptGrounds,
 			NetCents: l.NetCents, VATCents: l.VATCents, GrossCents: l.GrossCents,
 		})

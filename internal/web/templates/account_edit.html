@@ -1,0 +1,15 @@
+{{define "content"}}
+<section class="stack-lg">
+  <h1 class="page-title">{{T .Lang "accounts.edit"}} — {{.Account.Code}} {{.Account.Name .Lang}}</h1>
+  {{if .Detail}}<p class="alert alert-error">{{.Detail}}</p>{{end}}
+  <form method="post" class="card stack-md">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <p class="why-box">{{T .Lang "accounts.defaults_help"}}</p>
+    {{template "account_mapping_fields" .Fields}}
+    <div class="form-actions">
+      <a class="btn btn-ghost" href="/accounts">{{T .Lang "accounts.title"}}</a>
+      <button class="btn btn-primary">{{T .Lang "common.save"}}</button>
+    </div>
+  </form>
+</section>
+{{end}}

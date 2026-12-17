@@ -392,7 +392,7 @@ func CreateEntryForTxn(ctx context.Context, db *sql.DB, txnID, accountID int64, 
 	if err != nil {
 		return 0, err
 	}
-	if target.ID == acc1910.ID || target.Archived {
+	if target.ID == acc1910.ID || target.Archived || target.JournalControl() || target.IsVATAccount {
 		return 0, ErrInvalidAccountChoice
 	}
 

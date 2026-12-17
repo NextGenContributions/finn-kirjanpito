@@ -136,7 +136,7 @@ func CalendarTurnover(ctx context.Context, q ledger.Querier, year int) (int64, e
 		) d
 		JOIN journal_entries j ON j.id = d.entry_id AND j.source_type IN ('sales_invoice', 'sales_credit_note')
 		JOIN postings p ON p.entry_id = j.id
-		JOIN accounts a ON a.id = p.account_id AND a.pma_group = 'turnover' AND a.type = 'income'`,
+		JOIN accounts a ON a.id = p.account_id AND a.role = 'sales'`,
 		start, end, start, end).Scan(&cents)
 	if err != nil {
 		return 0, fmt.Errorf("query calendar turnover: %w", err)

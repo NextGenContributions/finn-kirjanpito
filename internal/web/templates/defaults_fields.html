@@ -1,0 +1,54 @@
+{{define "vat_default_fields"}}
+<div class="field">
+  <label for="default-treatment">{{T .Lang "defaults.treatment"}}</label>
+  <select id="default-treatment" name="vat_treatment">
+    <option value="">{{T .Lang "defaults.none"}}</option>
+    {{range .Treatments}}<option value="{{.}}"{{if eq . $.Treatment}} selected{{end}}>{{if eq . "domestic"}}{{T $.Lang "defaults.domestic"}}{{else}}{{T $.Lang (printf "vatcode.%s" .)}}{{end}}</option>{{end}}
+  </select>
+</div>
+<div class="field">
+  <label for="default-family">{{T .Lang "defaults.rate_family"}}</label>
+  <select id="default-family" name="vat_rate_family">
+    <option value="">{{T .Lang "defaults.none"}}</option>
+    {{range .Families}}<option value="{{.}}"{{if eq . $.RateFamily}} selected{{end}}>{{T $.Lang (printf "defaults.family_%s" .)}}</option>{{end}}
+  </select>
+  <span class="field-hint">{{T .Lang "defaults.rate_help"}}</span>
+</div>
+{{end}}
+
+{{define "invoice_product_picker"}}
+{{if .Products}}
+<select data-line-product aria-label="{{T .Lang "products.pick"}}">
+  <option value="">{{T .Lang "products.pick"}}</option>
+  {{range .Products}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select>
+{{end}}
+{{end}}
+
+{{define "account_default_data"}}data-default-description="{{.DefaultDescription}}" data-default-treatment="{{.Treatment}}" data-default-family="{{.RateFamily}}"{{end}}
+
+{{define "account_mapping_fields"}}
+<div class="field">
+  <label for="account-role">{{T .Lang "accounts.role"}}</label>
+  <select id="account-role" name="role"{{if not .AllowAuto}} required{{end}}>
+    {{if .AllowAuto}}<option value="">{{T .Lang "accounts.auto"}}</option>{{end}}
+    {{range .Roles}}
+    <option value="{{.Role}}"{{if eq .Role $.Settings.Role}} selected{{end}}>{{T $.Lang (printf "accounts.role_%s" .Role)}}</option>
+    {{end}}
+  </select>
+</div>
+<div class="field">
+  <label for="pma-group">{{T .Lang "accounts.pma_group"}}</label>
+  <select id="pma-group" name="pma_group"{{if not .AllowAuto}} required{{end}}>
+    <option value="">{{if .AllowAuto}}{{T .Lang "accounts.auto"}}{{else}}—{{end}}</option>
+    {{range .Groups}}
+    <option value="{{.}}"{{if eq . $.Group}} selected{{end}}>{{T $.Lang (printf "accounts.group_%s" .)}}</option>
+    {{end}}
+  </select>
+</div>
+<div class="field">
+  <label for="default-description">{{T .Lang "defaults.description"}}</label>
+  <input id="default-description" name="default_description" value="{{.Settings.DefaultDescription}}">
+</div>
+{{template "vat_default_fields" .VAT}}
+{{end}}

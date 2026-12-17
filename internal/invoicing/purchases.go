@@ -26,6 +26,8 @@ type PurchaseLineInput struct {
 	Description string
 	AccountID   int64
 	QtyMilli    int64
+	ProductID   int64 // optional shorthand for a new line; never persisted
+	Unit        string
 	// UnitPriceCents is net or VAT-inclusive according to the invoice PriceBasis.
 	// Reverse-charge lines carry no supplier VAT, so their price is always the net amount.
 	UnitPriceCents int64
@@ -69,6 +71,7 @@ type PurchaseLine struct {
 	ID             int64
 	InvoiceID      int64
 	Description    string
+	Unit           string
 	AccountID      int64
 	AccountCode    string
 	AccountFI      string
@@ -200,10 +203,10 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 			ctx,
 			`INSERT INTO purchase_invoice_lines (
 				invoice_id, description, account_id, qty_milli, unit_price_cents, vat_rate_bp, vat_code, exempt_grounds,
-				net_cents, vat_cents, gross_cents, deductible_pct_bp, deductible_vat_cents, nonrecoverable_vat_cents
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				net_cents, vat_cents, gross_cents, deductible_pct_bp, deductible_vat_cents, nonrecoverable_vat_cents, unit
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			invID, l.Description, l.AccountID, l.QtyMilli, l.UnitPriceCents, l.VATRateBP, l.VATCode, l.ExemptGrounds,
-			l.NetCents, l.VATCents, l.GrossCents, l.DeductiblePctBP, l.DeductibleVATCents, l.NonrecoverableVATCents,
+			l.NetCents, l.VATCents, l.GrossCents, l.DeductiblePctBP, l.DeductibleVATCents, l.NonrecoverableVATCents, l.Unit,
 		)
 		if insErr != nil {
 			return 0, fmt.Errorf("insert purchase line: %w", insErr)
@@ -548,7 +551,7 @@ func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Pu
 		ctx,
 		`SELECT l.id, l.invoice_id, l.description, l.account_id, a.code, a.name_fi, a.name_en,
 		        l.qty_milli, l.unit_price_cents, l.vat_rate_bp, l.vat_code, l.exempt_grounds, l.net_cents, l.vat_cents, l.gross_cents,
-		        l.deductible_pct_bp, l.deductible_vat_cents, l.nonrecoverable_vat_cents
+		        l.deductible_pct_bp, l.deductible_vat_cents, l.nonrecoverable_vat_cents, l.unit
 		 FROM purchase_invoice_lines l
 		 JOIN accounts a ON a.id = l.account_id
 		 WHERE l.invoice_id = ?
@@ -565,7 +568,7 @@ func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Pu
 		if scanErr := rows.Scan(
 			&l.ID, &l.InvoiceID, &l.Description, &l.AccountID, &l.AccountCode, &l.AccountFI, &l.AccountEN,
 			&l.QtyMilli, &l.UnitPriceCents, &l.VATRateBP, &l.VATCode, &l.ExemptGrounds, &l.NetCents, &l.VATCents, &l.GrossCents,
-			&l.DeductiblePctBP, &l.DeductibleVATCents, &l.NonrecoverableVATCents,
+			&l.DeductiblePctBP, &l.DeductibleVATCents, &l.NonrecoverableVATCents, &l.Unit,
 		); scanErr != nil {
 			return PurchaseInvoiceDetail{}, fmt.Errorf("scan purchase line: %w", scanErr)
 		}
@@ -651,6 +654,20 @@ func preparePurchaseInvoice(ctx context.Context, tx *sql.Tx, in PurchaseInvoiceI
 	var codes []tax.VATCode
 	var netSum, vatSum, grossSum, supplierVAT int64
 	for _, li := range in.Lines {
+		if li.ProductID != 0 {
+			d, dErr := ProductLineDefaults(ctx, tx, li.ProductID, true, taxDate)
+			if dErr != nil {
+				return fail(dErr)
+			}
+			li.Description, li.Unit, li.AccountID = d.Description, d.Unit, d.AccountID
+			li.VATCode, li.VATRateBP, li.UnitPriceCents = d.VATCode, d.VATRateBP, d.UnitPriceCents
+			if in.PriceBasis == PriceBasisGross && !tax.VATCode(d.VATCode).IsReverseCharge() {
+				_, _, li.UnitPriceCents, err = CalcLine(1000, d.UnitPriceCents, d.VATRateBP)
+				if err != nil {
+					return fail(err)
+				}
+			}
+		}
 		desc := strings.TrimSpace(li.Description)
 		if desc == "" || li.AccountID <= 0 || li.QtyMilli <= 0 || li.UnitPriceCents < 0 {
 			return fail(fmt.Errorf("%w: invalid purchase line", ErrInvalidPurchaseInvoice))
@@ -679,7 +696,7 @@ func preparePurchaseInvoice(ctx context.Context, tx *sql.Tx, in PurchaseInvoiceI
 			return fail(groundsErr)
 		}
 		line := PurchaseLine{
-			Description: desc, AccountID: li.AccountID, QtyMilli: li.QtyMilli, UnitPriceCents: li.UnitPriceCents,
+			Description: desc, AccountID: li.AccountID, Unit: strings.TrimSpace(li.Unit), QtyMilli: li.QtyMilli, UnitPriceCents: li.UnitPriceCents,
 			VATRateBP: resolved.RateBP, VATCode: resolved.Code, ExemptGrounds: grounds,
 		}
 		var calcErr error

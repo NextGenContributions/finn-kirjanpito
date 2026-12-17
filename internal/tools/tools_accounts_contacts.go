@@ -22,6 +22,7 @@ import (
 
 func (r *Registry) registerAccountsContacts() {
 	const contactFields = `"type":{"type":"string","enum":["customer","supplier"]},"name":{"type":"string","minLength":1,"maxLength":200},"business_id":{"type":"string"},"vat_number":{"type":"string"},"email":{"type":"string"},"address":{"type":"string"},"iban":{"type":"string"}`
+	accountFields := `"pma_group":{"type":"string"},"role":{"type":"string","minLength":1},"default_description":{"type":"string"},` + defaultVATProperties
 	tools := []Tool{
 		{Name: "accounts_list", Description: "List chart of accounts with balances", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"include_archived":{"type":"boolean"},"type":{"type":"string","enum":["asset","liability","equity","income","expense"]}}}`),
 			Handler: func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
@@ -41,11 +42,13 @@ func (r *Registry) registerAccountsContacts() {
 					if a.Type != "" && a.Type != account.Type {
 						continue
 					}
-					out = append(out, map[string]any{"id": account.ID, "code": account.Code, "name_fi": account.NameFI, "name_en": account.NameEN, "type": account.Type, "pma_group": account.PMAGroup, "is_vat_account": account.IsVATAccount, "is_bank": account.IsBank, "is_system": account.IsSystem, "archived": account.Archived, "balance_cents": account.BalanceCents, "balance_eur": money.FormatEUR(account.BalanceCents, cc.Lang)})
+					data := accountData(account.Account)
+					data["balance_cents"], data["balance_eur"] = account.BalanceCents, money.FormatEUR(account.BalanceCents, cc.Lang)
+					out = append(out, data)
 				}
 				return ToolResult{Data: map[string]any{"accounts": out}, Summary: fmt.Sprintf("Found %d accounts", len(out))}
 			}},
-		{Name: "account_create", Description: "Create a custom account", Mode: ModeWrite, DirtyKeys: []string{"accounts"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code","name_fi","name_en","type"],"properties":{"code":{"type":"string","minLength":1},"name_fi":{"type":"string","minLength":1},"name_en":{"type":"string","minLength":1},"type":{"type":"string","enum":["asset","liability","equity","income","expense"]},"pma_group":{"type":"string"}}}`),
+		{Name: "account_create", Description: "Create a custom account", Mode: ModeWrite, DirtyKeys: []string{"accounts"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["code","name_fi","name_en","type"],"properties":{"code":{"type":"string","minLength":1},"name_fi":{"type":"string","minLength":1},"name_en":{"type":"string","minLength":1},"type":{"type":"string","enum":["asset","liability","equity","income","expense"]},` + accountFields + `}}`),
 			Handler: func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
 				var a struct {
 					Code     string `json:"code"`
@@ -53,11 +56,12 @@ func (r *Registry) registerAccountsContacts() {
 					NameEN   string `json:"name_en"`
 					Type     string `json:"type"`
 					PMAGroup string `json:"pma_group"`
+					ledger.AccountSettings
 				}
 				if err := json.Unmarshal(raw, &a); err != nil {
 					return toolError("invalid_arguments", err.Error())
 				}
-				id, err := ledger.CreateAccount(ctx, cc.DB, ledger.CreateAccountInput{Code: a.Code, NameFI: a.NameFI, NameEN: a.NameEN, Type: a.Type, PMAGroup: a.PMAGroup}, &cc.User.ID)
+				id, err := ledger.CreateAccount(ctx, cc.DB, ledger.CreateAccountInput{Code: a.Code, NameFI: a.NameFI, NameEN: a.NameEN, Type: a.Type, PMAGroup: a.PMAGroup, AccountSettings: a.AccountSettings}, &cc.User.ID)
 				if err != nil {
 					return domainError(err)
 				}
@@ -65,8 +69,11 @@ func (r *Registry) registerAccountsContacts() {
 				if err != nil {
 					return domainError(err)
 				}
-				return ToolResult{Data: map[string]any{"id": id, "account": map[string]any{"id": account.ID, "code": account.Code, "name_fi": account.NameFI, "name_en": account.NameEN, "type": account.Type, "pma_group": account.PMAGroup, "is_vat_account": account.IsVATAccount, "is_bank": account.IsBank, "is_system": account.IsSystem, "archived": account.Archived}}, Summary: "Created account " + a.Code, Link: "/accounts"}
+				return ToolResult{Data: map[string]any{"id": id, "account": accountData(account)}, Summary: "Created account " + a.Code, Link: "/accounts"}
 			}},
+		{Name: "account_update_settings", Description: "Replace an account's PMA mapping and prospective line defaults; omit defaults to clear them", Mode: ModeWrite, DirtyKeys: []string{"accounts"},
+			InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["account_id","pma_group","role"],"properties":{"account_id":{"type":"integer","minimum":1},` + accountFields + `}}`),
+			Handler:     updateAccountSettings},
 		{Name: "account_archive", Description: "Archive or restore a custom account", Mode: ModeWrite, DirtyKeys: []string{"accounts"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["account_id","archived"],"properties":{"account_id":{"type":"integer","minimum":1},"archived":{"type":"boolean"}}}`),
 			Handler: func(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
 				var a struct {
@@ -161,6 +168,27 @@ func (r *Registry) registerAccountsContacts() {
 
 func contactData(contact invoicing.Contact) map[string]any {
 	return map[string]any{"id": contact.ID, "type": contact.Type, "name": contact.Name, "business_id": contact.BusinessID, "vat_number": contact.VATNumber, "email": contact.Email, "address": contact.Address, "iban": contact.IBAN}
+}
+
+func accountData(a ledger.Account) map[string]any {
+	return map[string]any{"id": a.ID, "code": a.Code, "name_fi": a.NameFI, "name_en": a.NameEN, "type": a.Type,
+		"role": a.Role, "pma_group": a.PMAGroup, "default_description": a.DefaultDescription, "vat_treatment": a.Treatment,
+		"vat_rate_family": a.RateFamily, "is_vat_account": a.IsVATAccount, "is_bank": a.IsBank, "is_system": a.IsSystem, "archived": a.Archived}
+}
+
+func updateAccountSettings(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
+	var a struct {
+		ID    int64  `json:"account_id"`
+		Group string `json:"pma_group"`
+		ledger.AccountSettings
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return toolError("invalid_arguments", err.Error())
+	}
+	if err := ledger.UpdateAccountSettings(ctx, cc.DB, a.ID, a.Group, a.AccountSettings, &cc.User.ID); err != nil {
+		return domainError(err)
+	}
+	return ToolResult{Data: map[string]any{"account_id": a.ID}, Summary: "Updated account settings", Link: "/accounts"}
 }
 
 func domainError(err error) ToolResult {
@@ -267,7 +295,7 @@ func domainError(err error) ToolResult {
 		result.ErrorCode, result.ErrorHint = "gate_not_attestable", "Only failing attestable gates accept an attestation; fix the others in the books."
 	case errors.Is(err, reports.ErrAttestationNotFound), errors.Is(err, reports.ErrNoStatementVersion):
 		result.ErrorCode = "not_found"
-	case errors.Is(err, reports.ErrActorRequired), errors.Is(err, reports.ErrAttestationLength), errors.Is(err, reports.ErrInvalidAdoption),
+	case errors.Is(err, ledger.ErrInvalidAccount), errors.Is(err, reports.ErrActorRequired), errors.Is(err, reports.ErrAttestationLength), errors.Is(err, reports.ErrInvalidAdoption),
 		errors.Is(err, reports.ErrInvalidFiling):
 		result.ErrorCode = "invalid_arguments"
 	case errors.Is(err, reports.ErrAdoptionRecorded), errors.Is(err, reports.ErrFilingRecorded):
@@ -303,7 +331,13 @@ func domainError(err error) ToolResult {
 	case errors.Is(err, ledger.ErrArchivedAccount):
 		result.ErrorCode, result.ErrorHint = "archived_account", "Choose an active account; archived accounts accept no new postings."
 	case errors.Is(err, ledger.ErrAccountRole):
-		result.ErrorCode, result.ErrorHint = "invalid_account_role", "Purchase lines need an expense or asset account, not a control (bank, receivable, payable, VAT or system) account."
+		result.ErrorCode, result.ErrorHint = "invalid_account_role", "Use a sales or revenue account for sales and an expense or eligible asset account for purchases. Managed control accounts require their source workflow."
+	case errors.Is(err, ledger.ErrChartMapping):
+		result.ErrorCode, result.ErrorHint = "invalid_pma_mapping", "Assign every listed account a compatible posting group and role in Accounts."
+	case errors.Is(err, ledger.ErrVATDefault):
+		result.ErrorCode, result.ErrorHint = "invalid_vat_default", "Choose domestic and a rate family, or a supported treatment with an appropriate rate family for the direction."
+	case errors.Is(err, invoicing.ErrInvalidProduct), errors.Is(err, invoicing.ErrProductInactive), errors.Is(err, invoicing.ErrProductNotFound):
+		result.ErrorCode, result.ErrorHint = "invalid_product", "Choose an active product with an eligible account for the invoice direction."
 	case errors.Is(err, ledger.ErrVATClassification), errors.Is(err, ledger.ErrAlreadyClassified), errors.Is(err, ledger.ErrManagedVATPosting):
 		result.ErrorCode, result.ErrorHint = "invalid_vat_classification", "Classify only manual postings on VAT accounts: output classes on 2960, input classes on 1918; domestic output and all reverse charges need vat_rate_bp."
 	case errors.Is(err, vat.ErrUnclassifiedVAT):

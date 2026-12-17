@@ -52,7 +52,7 @@
           <tr>
             <td>{{.Description}}</td>
             <td>{{.AccountCode}} {{.AccountName $.Lang}}</td>
-            <td class="num">{{FormatQty .QtyMilli $.Lang}}</td>
+            <td class="num">{{FormatQty .QtyMilli $.Lang}}{{if .Unit}} {{.Unit}}{{end}}</td>
             <td class="num">{{FormatEUR .UnitPriceCents $.Lang}}{{if eq $.Invoice.PriceBasis "gross"}} <span class="field-hint">{{T $.Lang "vatform.incl_vat"}}</span>{{end}}</td>
             <td class="num">{{FormatVATRate .VATRateBP $.Lang}}</td>
             <td>{{T $.Lang (VATCodeKey .VATCode)}}{{if .ExemptGrounds}} — {{T $.Lang (printf "exempt.%s" .ExemptGrounds)}}{{end}}{{if and .VATRateBP (ne .DeductiblePctBP 10000)}} ({{FormatPct .DeductiblePctBP $.Lang}}){{end}}</td>

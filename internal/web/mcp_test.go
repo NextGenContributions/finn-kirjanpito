@@ -124,6 +124,49 @@ func TestMCPRoundTripAndTokenUI(t *testing.T) {
 	if body = call(writeToken, session, "contacts_list", `{}`); !strings.Contains(body, `"isError":false`) {
 		t.Fatal(body)
 	}
+	productToken := create("write")
+	productStatus, productHeaders, productBody := request("POST", productToken, "", init)
+	productSession := productHeaders.Get("Mcp-Session-Id")
+	if productStatus != 200 || productSession == "" {
+		t.Fatalf("initialize product session: %d %s", productStatus, productBody)
+	}
+	productCall := func(name, args string) string {
+		t.Helper()
+		return call(productToken, productSession, name, args)
+	}
+	var saleAccount, controlAccount int64
+	if scanErr := database.QueryRow(`SELECT (SELECT id FROM accounts WHERE code='4000'), (SELECT id FROM accounts WHERE code='1700')`).
+		Scan(&saleAccount, &controlAccount); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if body = productCall("product_create", fmt.Sprintf(`{"name":"Bad product","sale_account_id":%d,"unit_price_cents":100}`, controlAccount)); !strings.Contains(body, "invalid_account_role") {
+		t.Fatalf("MCP accepted a subledger control account for sales: %s", body)
+	}
+	if body = productCall("product_create", fmt.Sprintf(`{"name":"MCP product","sale_account_id":%d,"unit":"h","unit_price_cents":100}`, saleAccount)); !strings.Contains(body, `"isError":false`) {
+		t.Fatalf("MCP product create: %s", body)
+	}
+	var productID int64
+	if scanErr := database.QueryRow(`SELECT id FROM products WHERE name='MCP product'`).Scan(&productID); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if body = productCall("product_list", `{}`); !strings.Contains(body, `"MCP product"`) {
+		t.Fatalf("MCP product listing: %s", body)
+	}
+	if body = productCall("sales_invoice_create_draft", fmt.Sprintf(`{"customer_name":"Product buyer","date":"2026-01-01","due_date":"2026-01-15","vat_treatment":"domestic","lines":[{"product_id":%d}]}`, productID)); !strings.Contains(body, `"isError":false`) {
+		t.Fatalf("MCP apply product: %s", body)
+	}
+	var lineAccount int64
+	var description, unit string
+	if scanErr := database.QueryRow(`SELECT l.account_id,l.description,l.unit FROM sales_invoice_lines l JOIN sales_invoices i ON i.id=l.invoice_id WHERE i.customer_name='Product buyer'`).
+		Scan(&lineAccount, &description, &unit); scanErr != nil || lineAccount != saleAccount || description != "MCP product" || unit != "h" {
+		t.Fatalf("copied MCP line: %d %q %q, %v", lineAccount, description, unit, scanErr)
+	}
+	if body = productCall("product_update", fmt.Sprintf(`{"product_id":%d,"name":"MCP product","sale_account_id":%d,"unit_price_cents":100,"active":false}`, productID, saleAccount)); !strings.Contains(body, `"isError":false`) {
+		t.Fatalf("MCP archive product: %s", body)
+	}
+	if body = productCall("product_list", `{}`); strings.Contains(body, `"MCP product"`) || !strings.Contains(body, `"isError":false`) {
+		t.Fatalf("MCP listed archived product by default: %s", body)
+	}
 	if body = call(writeToken, session, "eu_sales_list_get", `{"period":"2026-01","worksheet":true}`); !strings.Contains(body, `"isError":false`) ||
 		!strings.Contains(body, `"vat_return_period":"2026-Q1"`) || !strings.Contains(body, `"eu-sales-list-manual-entry-worksheet-2026-01.csv"`) {
 		t.Fatalf("MCP EU list did not use the monthly engine/worksheet: %s", body)

@@ -30,6 +30,8 @@ type salesListView struct {
 
 type salesLineForm struct {
 	Description   string
+	AccountID     int64
+	Unit          string
 	Qty           string
 	UnitPrice     string
 	VATRateBP     int
@@ -42,6 +44,8 @@ type salesFormView struct {
 	InvoiceID     int64
 	IsEdit        bool
 	Customers     []invoicing.Contact
+	SalesAccounts []ledger.AccountWithBalance
+	Products      []invoicing.Product
 	Calendar      tax.Calendar
 	ContactID     int64
 	CustomerName  string
@@ -488,12 +492,13 @@ func (s *Server) renderSalesDetailWith(w http.ResponseWriter, r *http.Request, s
 	draftLines := make([]salesLineForm, 0, len(inv.Lines))
 	for _, l := range inv.Lines {
 		lineCode := l.VATCode
-		if string(lineCode) == inv.VATScenario || lineCode == tax.CodeNotVATLiable ||
-			(lineCode.IsDomesticRated() && (inv.VATScenario == tax.TreatmentDomestic || inv.VATScenario == "")) {
+		if lineCode == tax.CodeNotVATLiable {
 			lineCode = ""
 		}
 		draftLines = append(draftLines, salesLineForm{
 			Description:   l.Description,
+			AccountID:     l.AccountID,
+			Unit:          l.Unit,
 			Qty:           invoicing.FormatQtyMilli(l.QtyMilli, lang),
 			UnitPrice:     money.FormatAmount(l.UnitPriceCents, lang),
 			VATRateBP:     l.VATRateBP,
@@ -540,6 +545,10 @@ func (s *Server) renderSalesDetailWith(w http.ResponseWriter, r *http.Request, s
 		},
 	}
 	view.IssueErrors = issueErrors
+	if !inv.Issued() {
+		view.DraftForm.SalesAccounts = s.salesAccounts(r, draftLines)
+		view.DraftForm.Products = s.invoiceProducts(r, false)
+	}
 	view.DeliveryMethods = invoicing.DeliveryMethods
 	if inv.Issued() {
 		if err := s.loadIssuance(r, &view); err != nil {
@@ -588,15 +597,17 @@ func (s *Server) buildSalesFormView(r *http.Request, id int64, isEdit bool) sale
 		defaultRate = 0
 	}
 	return salesFormView{
-		baseView:     s.newBaseView(r, "sales.new", "sales"),
-		InvoiceID:    id,
-		IsEdit:       isEdit,
-		Customers:    customers,
-		Calendar:     comp.Calendar(),
-		Date:         todayISO(),
-		DueDate:      defaultDueDateISO(),
-		VATTreatment: tax.TreatmentDomestic,
-		PriceBasis:   invoicing.PriceBasisNet,
+		baseView:      s.newBaseView(r, "sales.new", "sales"),
+		InvoiceID:     id,
+		IsEdit:        isEdit,
+		Customers:     customers,
+		SalesAccounts: s.salesAccounts(r, nil),
+		Products:      s.invoiceProducts(r, false),
+		Calendar:      comp.Calendar(),
+		Date:          todayISO(),
+		DueDate:       defaultDueDateISO(),
+		VATTreatment:  tax.TreatmentDomestic,
+		PriceBasis:    invoicing.PriceBasisNet,
 		Lines: []salesLineForm{
 			{Qty: "1", VATRateBP: defaultRate},
 		},
@@ -624,11 +635,31 @@ func (s *Server) buildSalesFormViewFromInput(r *http.Request, id int64, isEdit b
 	v.Notes = in.Notes
 	if len(lines) > 0 {
 		v.Lines = lines
+		v.SalesAccounts = s.salesAccounts(r, lines)
 	}
 	if errKey != "" {
 		v.ErrorMsg = i18n.T(i18n.DetectLang(r), errKey)
 	}
 	return v
+}
+
+func (s *Server) salesAccounts(r *http.Request, lines []salesLineForm) []ledger.AccountWithBalance {
+	all, err := ledger.ListAccounts(r.Context(), s.db, true)
+	if err != nil {
+		slog.Error("load sales accounts", "error", err)
+		return nil
+	}
+	selected := make(map[int64]bool, len(lines))
+	for _, l := range lines {
+		selected[l.AccountID] = true
+	}
+	var out []ledger.AccountWithBalance
+	for _, a := range all {
+		if selected[a.ID] || ledger.CheckSalesAccount(a.Account) == nil {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineForm, error) {
@@ -653,6 +684,8 @@ func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineFo
 	}
 
 	descs := r.Form["line_description"]
+	accounts := r.Form["line_account_id"]
+	units := r.Form["line_unit"]
 	qtys := r.Form["line_qty"]
 	prices := r.Form["line_unit_price"]
 	rates := r.Form["line_vat_rate_bp"]
@@ -671,6 +704,17 @@ func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineFo
 	}
 	for i := 0; i < n; i++ {
 		desc := strings.TrimSpace(descs[i])
+		var id int64
+		if i < len(accounts) && accounts[i] != "" {
+			id, err = strconv.ParseInt(accounts[i], 10, 64)
+			if err != nil || id <= 0 {
+				parseErr = invoicing.ErrInvalidSalesInvoice
+			}
+		}
+		var unit string
+		if i < len(units) {
+			unit = strings.TrimSpace(units[i])
+		}
 		qtyStr := ""
 		if i < len(qtys) {
 			qtyStr = strings.TrimSpace(qtys[i])
@@ -700,6 +744,8 @@ func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineFo
 		}
 		lineForms = append(lineForms, salesLineForm{
 			Description:   desc,
+			AccountID:     id,
+			Unit:          unit,
 			Qty:           qtyStr,
 			UnitPrice:     priceStr,
 			VATRateBP:     bp,
@@ -716,6 +762,8 @@ func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineFo
 		}
 		in.Lines = append(in.Lines, invoicing.SalesLineInput{
 			Description:    desc,
+			AccountID:      id,
+			Unit:           unit,
 			QtyMilli:       qtyMilli,
 			UnitPriceCents: unitCents,
 			VATRateBP:      bp,

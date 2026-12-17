@@ -1,0 +1,55 @@
+{{define "sales_lines"}}
+<div class="table-wrap">
+  <table class="data-table">
+    <thead>
+      <tr>
+        <th>{{T .Lang "common.description"}}</th>
+        <th>{{T .Lang "common.account"}}</th>
+        <th>{{T .Lang "common.qty"}}</th>
+        <th>{{T .Lang "common.unit_price"}}</th>
+        <th>
+          {{T .Lang "common.vat_rate"}}
+          <a class="help-q" href="/help/vat-basics" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+        </th>
+        <th>{{T .Lang "vatform.line_code"}}</th>
+        <th class="num">{{T .Lang "common.net"}}</th>
+        <th class="num">{{T .Lang "common.vat"}}</th>
+        <th class="num">{{T .Lang "common.gross"}}</th>
+        <th>{{T .Lang "common.actions"}}</th>
+      </tr>
+    </thead>
+    <tbody data-lines-body>
+      {{range .Lines}}
+      <tr data-line-row>
+        <td>{{template "invoice_product_picker" $}}<input type="text" name="line_description" value="{{.Description}}" required></td>
+        <td>
+          <select name="line_account_id" aria-label="{{T $.Lang "common.account"}}">
+            <option value="">{{T $.Lang "accounts.auto"}}</option>
+            {{$accID := .AccountID}}
+            {{range $.SalesAccounts}}
+            <option value="{{.ID}}" {{template "account_default_data" .}}{{if eq $accID .ID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>
+            {{end}}
+          </select>
+        </td>
+        <td><input type="text" name="line_qty" value="{{.Qty}}" data-line-qty required>
+          <input type="text" name="line_unit" value="{{.Unit}}" placeholder="{{T $.Lang "products.unit"}}" aria-label="{{T $.Lang "products.unit"}}" maxlength="32"></td>
+        <td><input type="text" name="line_unit_price" value="{{.UnitPrice}}" data-line-price required></td>
+        <td>
+          <select name="line_vat_rate_bp" data-line-rate>{{template "rate_options" ($.RateSelect .VATRateBP)}}</select>
+        </td>
+        <td>{{template "line_vat_fields" ($.LineCodeSelect .VATCode .ExemptGrounds)}}</td>
+        <td class="num" data-line-net>{{FormatEUR 0 $.Lang}}</td>
+        <td class="num" data-line-vat>{{FormatEUR 0 $.Lang}}</td>
+        <td class="num" data-line-gross>{{FormatEUR 0 $.Lang}}</td>
+        <td><button type="button" class="btn btn-ghost btn-sm" data-remove-line>{{T $.Lang "common.remove"}}</button></td>
+      </tr>
+      {{end}}
+    </tbody>
+  </table>
+</div>
+<p class="field-hint">{{T .Lang "defaults.line_help"}}</p>
+<p class="alert alert-error" role="alert" data-product-error hidden>{{T .Lang "products.pick_error"}}</p>
+<div class="btn-group">
+  <button type="button" class="btn btn-ghost btn-sm" data-add-line>{{T .Lang "common.add_line"}}</button>
+</div>
+{{end}}

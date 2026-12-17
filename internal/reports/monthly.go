@@ -33,6 +33,9 @@ type MonthlyPLReport struct {
 // MonthlyPL computes a 12-column monthly P&L table for the financial year starting in fyYear / fyStartMonth.
 // Year-closing entries are excluded so closed financial years retain their monthly operational figures.
 func MonthlyPL(ctx context.Context, q ledger.Querier, fyYear, fyStartMonth int) (MonthlyPLReport, error) {
+	if err := ledger.ValidateChart(ctx, q); err != nil {
+		return MonthlyPLReport{}, err
+	}
 	fyStart, fyEnd := tax.FinancialYearBounds(fyYear, fyStartMonth)
 	startStr := fyStart.Format("2006-01-02")
 	endStr := fyEnd.Format("2006-01-02")
@@ -51,7 +54,7 @@ func MonthlyPL(ctx context.Context, q ledger.Querier, fyYear, fyStartMonth int) 
 
 	rows, err := q.QueryContext(
 		ctx,
-		`SELECT j.period, a.code, a.type, a.pma_group,
+		`SELECT j.period, a.pma_group,
 		        COALESCE(SUM(p.debit_cents), 0), COALESCE(SUM(p.credit_cents), 0)
 		 FROM postings p
 		 JOIN accounts a ON a.id = p.account_id
@@ -72,17 +75,16 @@ func MonthlyPL(ctx context.Context, q ledger.Querier, fyYear, fyStartMonth int) 
 	)
 
 	for rows.Next() {
-		var period, code, accType, pmaGroup string
+		var period, pmaGroup string
 		var debit, credit int64
-		if scanErr := rows.Scan(&period, &code, &accType, &pmaGroup, &debit, &credit); scanErr != nil {
+		if scanErr := rows.Scan(&period, &pmaGroup, &debit, &credit); scanErr != nil {
 			return MonthlyPLReport{}, fmt.Errorf("scan monthly pl: %w", scanErr)
 		}
 		idx, ok := monthIdx[period]
 		if !ok {
 			continue
 		}
-		g := normalizePLGroup(code, accType, pmaGroup)
-		switch g {
+		switch pmaGroup {
 		case "turnover":
 			turnover[idx] += credit - debit
 		case "other_income":

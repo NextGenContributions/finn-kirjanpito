@@ -36,7 +36,7 @@ func TestInvoiceTools(t *testing.T) {
 	}
 	cc := CallContext{DB: database, DataDir: dir, FileStore: files.NewStore(dir), Scope: "write", User: auth.User{ID: userID, Role: "admin"}, Actor: ledger.AuditActor{Source: "mcp", ConversationID: "invoice-test"}, Confirmed: true}
 	r := NewRegistry()
-	if n := len(r.List(cc)); n != 88 {
+	if n := len(r.List(cc)); n != 92 {
 		t.Fatalf("registered tools: %d", n)
 	}
 	call := func(name, args string) ToolResult {

@@ -115,16 +115,18 @@
           <tbody data-lines-body>
             {{range .Lines}}
             <tr data-line-row>
-              <td><input type="text" name="line_description" value="{{.Description}}" required></td>
+              <td>{{template "invoice_product_picker" $}}<input type="text" name="line_description" value="{{.Description}}" required></td>
               <td>
-                <select name="line_account_id">
+                <select name="line_account_id" aria-label="{{T $.Lang "common.account"}}" required>
+                  <option value="">—</option>
                   {{$accID := .AccountID}}
                   {{range $.ExpenseAccounts}}
-                  <option value="{{.ID}}"{{if eq $accID .ID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>
+                  <option value="{{.ID}}" {{template "account_default_data" .}}{{if eq $accID .ID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>
                   {{end}}
                 </select>
               </td>
-              <td><input type="text" name="line_qty" value="{{.Qty}}" data-line-qty required></td>
+              <td><input type="text" name="line_qty" value="{{.Qty}}" data-line-qty required>
+                <input type="text" name="line_unit" value="{{.Unit}}" placeholder="{{T $.Lang "products.unit"}}" aria-label="{{T $.Lang "products.unit"}}" maxlength="32"></td>
               <td><input type="text" name="line_unit_price" value="{{.UnitPrice}}" data-line-price required></td>
               <td>
                 <select name="line_vat_rate_bp" data-line-rate>{{template "rate_options" ($.RateSelect .VATRateBP)}}</select>
@@ -139,6 +141,8 @@
           </tbody>
         </table>
       </div>
+      <p class="field-hint">{{T .Lang "defaults.line_help"}}</p>
+      <p class="alert alert-error" role="alert" data-product-error hidden>{{T .Lang "products.pick_error"}}</p>
 
       <div class="btn-group">
         <button type="button" class="btn btn-ghost btn-sm" data-add-line>{{T .Lang "common.add_line"}}</button>

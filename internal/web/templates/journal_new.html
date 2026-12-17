@@ -51,9 +51,12 @@
             <tr data-jline-row>
               <td>
                 <select name="line_account_id">
+                  <option value="">—</option>
                   {{$accID := .AccountID}}
                   {{range $.Accounts}}
-                  <option value="{{.ID}}"{{if .IsVATAccount}} data-vat-account="1"{{end}}{{if eq $accID .ID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>
+                  {{if not .JournalControl}}
+                  <option value="{{.ID}}" {{template "account_default_data" .}}{{if eq .Role "vat_input"}} data-vat-class="input_deductible"{{else if eq .Role "vat_output"}} data-vat-class="output_domestic"{{end}}{{if eq $accID .ID}} selected{{end}}>{{.Code}} {{.Name $.Lang}}</option>
+                  {{end}}
                   {{end}}
                 </select>
               </td>
@@ -77,6 +80,7 @@
           </tbody>
         </table>
       </div>
+      <p class="field-hint">{{T .Lang "defaults.journal_help"}}</p>
 
       <div class="btn-group">
         <button type="button" class="btn btn-ghost btn-sm" data-add-jline>{{T .Lang "common.add_line"}}</button>

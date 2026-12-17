@@ -30,6 +30,9 @@ var (
 type SalesLineInput struct {
 	Description string
 	QtyMilli    int64
+	AccountID   int64
+	ProductID   int64 // optional shorthand for a new line; never persisted
+	Unit        string
 	// UnitPriceCents is net or VAT-inclusive according to the invoice PriceBasis.
 	UnitPriceCents int64
 	VATRateBP      int
@@ -68,6 +71,8 @@ type SalesLine struct {
 	ID             int64
 	InvoiceID      int64
 	Description    string
+	AccountID      int64 // zero only for legacy lines
+	Unit           string
 	QtyMilli       int64
 	UnitPriceCents int64
 	VATRateBP      int
@@ -725,7 +730,7 @@ func getSalesInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Sales
 	rows, err := q.QueryContext(
 		ctx,
 		`SELECT id, invoice_id, description, qty_milli, unit_price_cents, vat_rate_bp, vat_code, exempt_grounds,
-		        net_cents, vat_cents, gross_cents
+		        net_cents, vat_cents, gross_cents, COALESCE(account_id, 0), unit
 		 FROM sales_invoice_lines WHERE invoice_id = ? ORDER BY id ASC`,
 		id,
 	)
@@ -739,7 +744,7 @@ func getSalesInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Sales
 		var l SalesLine
 		if scanErr := rows.Scan(
 			&l.ID, &l.InvoiceID, &l.Description, &l.QtyMilli, &l.UnitPriceCents,
-			&l.VATRateBP, &l.VATCode, &l.ExemptGrounds, &l.NetCents, &l.VATCents, &l.GrossCents,
+			&l.VATRateBP, &l.VATCode, &l.ExemptGrounds, &l.NetCents, &l.VATCents, &l.GrossCents, &l.AccountID, &l.Unit,
 		); scanErr != nil {
 			return SalesInvoiceDetail{}, fmt.Errorf("scan sales line: %w", scanErr)
 		}
@@ -774,10 +779,10 @@ func insertSalesLines(ctx context.Context, tx *sql.Tx, invID int64, lines []Sale
 			ctx,
 			`INSERT INTO sales_invoice_lines (
 				invoice_id, description, qty_milli, unit_price_cents, vat_rate_bp, vat_code, exempt_grounds,
-				net_cents, vat_cents, gross_cents
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				net_cents, vat_cents, gross_cents, account_id, unit
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			invID, l.Description, l.QtyMilli, l.UnitPriceCents, l.VATRateBP, l.VATCode, l.ExemptGrounds,
-			l.NetCents, l.VATCents, l.GrossCents,
+			l.NetCents, l.VATCents, l.GrossCents, l.AccountID, l.Unit,
 		); err != nil {
 			return fmt.Errorf("insert sales line: %w", err)
 		}
@@ -799,7 +804,7 @@ func validateSalesDraft(ctx context.Context, tx *sql.Tx, d SalesInvoiceDetail) e
 			code = tax.TreatmentDomestic
 		}
 		in.Lines = append(in.Lines, SalesLineInput{
-			Description: l.Description, QtyMilli: l.QtyMilli, UnitPriceCents: l.UnitPriceCents,
+			Description: l.Description, AccountID: l.AccountID, Unit: l.Unit, QtyMilli: l.QtyMilli, UnitPriceCents: l.UnitPriceCents,
 			VATRateBP: l.VATRateBP, VATCode: string(code), ExemptGrounds: l.ExemptGrounds,
 		})
 	}
@@ -812,6 +817,9 @@ func validateSalesDraft(ctx context.Context, tx *sql.Tx, d SalesInvoiceDetail) e
 	}
 	for i, l := range lines {
 		l.ID, l.InvoiceID = d.Lines[i].ID, d.ID
+		if d.Lines[i].AccountID == 0 {
+			l.AccountID = 0 // Draft saved before explicit line account mappings existed.
+		}
 		if l != d.Lines[i] {
 			return fmt.Errorf("%w: stored sales line %d", ErrGrossNetMismatch, l.ID)
 		}
@@ -826,12 +834,15 @@ func salesPostings(ctx context.Context, tx *sql.Tx, detail SalesInvoiceDetail, i
 	if err != nil {
 		return nil, nil, err
 	}
-	credits := map[string]int64{}
-	order := []string{"4000", "4010", "4020"}
+	credits := map[int64]int64{}
 	var vatTotal int64
 	events := make([]ledger.TaxEventInput, 0, len(detail.Lines))
 	for _, l := range detail.Lines {
-		credits[salesAccountCode(l.VATCode)] += l.NetCents
+		acc, accErr := salesLineAccount(ctx, tx, l.AccountID, l.VATCode)
+		if accErr != nil {
+			return nil, nil, accErr
+		}
+		credits[acc.ID] += l.NetCents
 		vatTotal += l.VATCents
 		events = append(events, ledger.TaxEventInput{
 			SourceType: ledger.TaxSourceSalesInvoice, SourceID: detail.ID, LineID: l.ID,
@@ -845,15 +856,11 @@ func salesPostings(ctx context.Context, tx *sql.Tx, detail SalesInvoiceDetail, i
 		DebitCents:  detail.TotalGrossCents,
 		Description: invNumber + " " + detail.CustomerName,
 	}}
-	for _, code := range order {
-		if credits[code] <= 0 {
+	for _, id := range sortedAccountIDs(credits) {
+		if credits[id] <= 0 {
 			continue
 		}
-		acc, accErr := ledger.RequirePostingAccount(ctx, tx, code)
-		if accErr != nil {
-			return nil, nil, accErr
-		}
-		postings = append(postings, ledger.PostingInput{AccountID: acc.ID, CreditCents: credits[code], Description: invNumber})
+		postings = append(postings, ledger.PostingInput{AccountID: id, CreditCents: credits[id], Description: invNumber})
 	}
 	if vatTotal > 0 {
 		acc2960, accErr := ledger.RequirePostingAccount(ctx, tx, "2960")
@@ -863,6 +870,29 @@ func salesPostings(ctx context.Context, tx *sql.Tx, detail SalesInvoiceDetail, i
 		postings = append(postings, ledger.PostingInput{AccountID: acc2960.ID, CreditCents: vatTotal, Description: invNumber})
 	}
 	return postings, events, nil
+}
+
+func sortedAccountIDs(amounts map[int64]int64) []int64 {
+	ids := make([]int64, 0, len(amounts))
+	for id := range amounts {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+func salesLineAccount(ctx context.Context, q ledger.Querier, id int64, code tax.VATCode) (ledger.Account, error) {
+	var acc ledger.Account
+	var err error
+	if id == 0 {
+		acc, err = ledger.GetAccountByCode(ctx, q, salesAccountCode(code))
+	} else {
+		acc, err = ledger.GetAccountByID(ctx, q, id)
+	}
+	if err != nil {
+		return ledger.Account{}, err
+	}
+	return acc, ledger.CheckSalesAccount(acc)
 }
 
 func prepareSalesInvoice(ctx context.Context, tx *sql.Tx, in SalesInvoiceInput) (SalesInvoiceInput, []SalesLine, int64, int64, int64, error) {
@@ -934,6 +964,20 @@ func prepareSalesInvoice(ctx context.Context, tx *sql.Tx, in SalesInvoiceInput) 
 	var codes []tax.VATCode
 	var netSum, vatSum, grossSum int64
 	for _, li := range in.Lines {
+		if li.ProductID != 0 {
+			d, dErr := ProductLineDefaults(ctx, tx, li.ProductID, false, taxDate)
+			if dErr != nil {
+				return fail(dErr)
+			}
+			li.Description, li.Unit, li.AccountID = d.Description, d.Unit, d.AccountID
+			li.VATCode, li.VATRateBP, li.UnitPriceCents = d.VATCode, d.VATRateBP, d.UnitPriceCents
+			if in.PriceBasis == PriceBasisGross && in.vatScopeReason == "" {
+				_, _, li.UnitPriceCents, err = CalcLine(1000, d.UnitPriceCents, d.VATRateBP)
+				if err != nil {
+					return fail(err)
+				}
+			}
+		}
 		desc := strings.TrimSpace(li.Description)
 		if desc == "" || li.QtyMilli <= 0 || li.UnitPriceCents < 0 {
 			return fail(fmt.Errorf("%w: invalid line item", ErrInvalidSalesInvoice))
@@ -973,8 +1017,14 @@ func prepareSalesInvoice(ctx context.Context, tx *sql.Tx, in SalesInvoiceInput) 
 		if calcErr != nil {
 			return fail(calcErr)
 		}
+		acc, accErr := salesLineAccount(ctx, tx, li.AccountID, resolved.Code)
+		if accErr != nil {
+			return fail(accErr)
+		}
 		lines = append(lines, SalesLine{
 			Description:    desc,
+			AccountID:      acc.ID,
+			Unit:           strings.TrimSpace(li.Unit),
 			QtyMilli:       li.QtyMilli,
 			UnitPriceCents: li.UnitPriceCents,
 			VATRateBP:      resolved.RateBP,
@@ -999,9 +1049,6 @@ func prepareSalesInvoice(ctx context.Context, tx *sql.Tx, in SalesInvoiceInput) 
 		return fail(err)
 	}
 	required := map[string]bool{"1700": true, "2960": vatSum > 0}
-	for _, code := range codes {
-		required[salesAccountCode(code)] = true
-	}
 	for code, used := range required {
 		if used {
 			if _, accErr := ledger.RequirePostingAccount(ctx, tx, code); accErr != nil {

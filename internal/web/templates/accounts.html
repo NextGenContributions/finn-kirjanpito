@@ -5,6 +5,8 @@
       <h1 class="page-title">{{T .Lang "accounts.title"}}</h1>
       <p class="page-subtitle">{{T .Lang "accounts.subtitle"}}</p>
     </div>
+    {{if .ChartError}}<div class="alert alert-error" role="alert">{{T .Lang "accounts.chart_invalid"}} {{.ChartError}}</div>{{end}}
+    {{if .ChartOK}}<div class="alert alert-success" role="status">{{T .Lang "accounts.chart_ok"}}</div>{{end}}
     <div class="btn-group">
       <a class="btn btn-primary btn-sm" href="/opening" title="{{T .Lang "opening.link_hint"}}">{{T .Lang "opening.link"}}</a>
       {{if .ShowAll}}
@@ -24,6 +26,7 @@
               <th>{{T .Lang "accounts.code"}}</th>
               <th>{{T .Lang "accounts.name_fi"}} / {{T .Lang "accounts.name_en"}}</th>
               <th>{{T .Lang "accounts.type"}}</th>
+              <th>{{T .Lang "accounts.role"}}</th>
               <th class="num">{{T .Lang "accounts.balance"}}</th>
               <th>{{T .Lang "common.actions"}}</th>
             </tr>
@@ -43,8 +46,10 @@
                 {{else if eq .Type "income"}}{{T $.Lang "accounts.type_income"}}
                 {{else}}{{T $.Lang "accounts.type_expense"}}{{end}}
               </td>
+              <td>{{if .Role}}{{T $.Lang (printf "accounts.role_%s" .Role)}}{{end}}<div class="field-hint">{{.PMAGroup}}</div></td>
               <td class="num"><a href="/journal?account={{.ID}}">{{FormatEUR .BalanceCents $.Lang}}</a></td>
               <td>
+                <a class="btn btn-ghost btn-sm" href="/accounts/{{.ID}}/edit">{{T $.Lang "common.edit"}}</a>
                 {{if .IsSystem}}
                 <span class="badge">{{T $.Lang "accounts.system"}}</span>
                 {{else if .Archived}}
@@ -95,9 +100,20 @@
             <option value="equity"{{if eq .FormType "equity"}} selected{{end}}>{{T .Lang "accounts.type_equity"}}</option>
           </select>
         </div>
+        {{template "account_mapping_fields" .Fields}}
         <div class="form-actions">
           <button type="submit" class="btn btn-primary">{{T .Lang "common.create"}}</button>
         </div>
+        <section class="card stack-md">
+          <h2 class="section-title">{{T .Lang "accounts.chart_check"}}</h2>
+          <p class="field-hint">{{T .Lang "accounts.chart_help"}}</p>
+          <form method="post" action="/accounts/validate-chart" enctype="multipart/form-data" class="form-inline">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <label for="chart-file">{{T .Lang "accounts.chart_file"}}</label>
+            <input id="chart-file" type="file" name="chart" accept=".json,application/json" required>
+            <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "accounts.chart_check"}}</button>
+          </form>
+        </section>
       </form>
     </section>
   </div>

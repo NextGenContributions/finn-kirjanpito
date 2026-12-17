@@ -116,7 +116,7 @@ func WriteBooksExport(ctx context.Context, db *sql.DB, dst io.Writer, request Bo
 			func(c *booksCSV) error { return writeBooksLedger(ctx, tx, c, filter, balances) }},
 		{"trial_balance.csv", "account_code,account_name_fi,account_name_en,account_type,opening_cents,period_debit_cents,period_credit_cents,closing_cents",
 			func(c *booksCSV) error { return writeBooksTrialBalance(c, balances) }},
-		{"chart_of_accounts.csv", "account_id,account_code,account_name_fi,account_name_en,account_type,pma_group,is_vat_account,is_bank,is_system,archived",
+		{"chart_of_accounts.csv", "account_id,account_code,account_name_fi,account_name_en,account_type,pma_group,is_vat_account,is_bank,is_system,archived,role,default_description,vat_treatment,vat_rate_family",
 			func(c *booksCSV) error { return writeBooksChart(ctx, tx, c) }},
 		{"voucher_index.csv", "voucher_id,voucher_number,voucher_series,date,source_type,source_id,source_document_number,issued_document_sha256,support_reference,attachment_id,attachment_filename,attachment_mime,attachment_size_bytes,attachment_sha256",
 			func(c *booksCSV) error { return writeBooksVouchers(ctx, tx, c, period) }},
@@ -239,14 +239,17 @@ func writeBooksQuery(ctx context.Context, q ledger.Querier, query string, args [
 
 func writeBooksChart(ctx context.Context, q ledger.Querier, c *booksCSV) error {
 	return writeBooksQuery(ctx, q, `
-		SELECT a.id, a.code, a.name_fi, a.name_en, a.type, a.pma_group, `+ledger.VATAccountsSQL+`, a.is_bank, a.is_system, a.archived
+		SELECT a.id, a.code, a.name_fi, a.name_en, a.type, a.pma_group, `+ledger.VATAccountsSQL+`, (a.role = 'bank'), a.is_system, a.archived,
+		       a.role, a.default_description, a.default_vat_treatment, a.default_vat_rate_family
 		FROM accounts a ORDER BY a.code`, nil, func(rows *sql.Rows) error {
 		var a ledger.Account
-		if err := rows.Scan(&a.ID, &a.Code, &a.NameFI, &a.NameEN, &a.Type, &a.PMAGroup, &a.IsVATAccount, &a.IsBank, &a.IsSystem, &a.Archived); err != nil {
+		if err := rows.Scan(&a.ID, &a.Code, &a.NameFI, &a.NameEN, &a.Type, &a.PMAGroup, &a.IsVATAccount, &a.IsBank, &a.IsSystem, &a.Archived,
+			&a.Role, &a.DefaultDescription, &a.Treatment, &a.RateFamily); err != nil {
 			return err
 		}
 		return c.row(decimal(a.ID), booksText(a.Code), booksText(a.NameFI), booksText(a.NameEN), a.Type, booksText(a.PMAGroup),
-			strconv.FormatBool(a.IsVATAccount), strconv.FormatBool(a.IsBank), strconv.FormatBool(a.IsSystem), strconv.FormatBool(a.Archived))
+			strconv.FormatBool(a.IsVATAccount), strconv.FormatBool(a.IsBank), strconv.FormatBool(a.IsSystem), strconv.FormatBool(a.Archived),
+			string(a.Role), booksText(a.DefaultDescription), a.Treatment, a.RateFamily)
 	})
 }
 

@@ -144,6 +144,8 @@ func taxErrKey(err error) string {
 		return "accounts.err_archived_use"
 	case errors.Is(err, ledger.ErrAccountRole):
 		return "accounts.err_role"
+	case errors.Is(err, ledger.ErrChartMapping):
+		return "accounts.chart_invalid"
 	case errors.Is(err, ledger.ErrVATClassification), errors.Is(err, ledger.ErrAlreadyClassified), errors.Is(err, ledger.ErrManagedVATPosting):
 		return "vat.err_classification"
 	}

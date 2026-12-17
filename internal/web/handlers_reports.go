@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
@@ -133,6 +135,9 @@ func (s *Server) handleReportIncomeStatement(w http.ResponseWriter, r *http.Requ
 
 	rep, err := reports.PMAIncomeStatement(r.Context(), s.db, fromDate, toDate)
 	if err != nil {
+		if writeChartReportError(w, lang, err) {
+			return
+		}
 		slog.Error("build pma income statement", "error", err)
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
 		return
@@ -178,6 +183,9 @@ func (s *Server) handleReportBalanceSheet(w http.ResponseWriter, r *http.Request
 
 	rep, err := reports.PMABalanceSheet(r.Context(), s.db, asOf)
 	if err != nil {
+		if writeChartReportError(w, lang, err) {
+			return
+		}
 		slog.Error("build pma balance sheet", "error", err)
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
 		return
@@ -214,6 +222,9 @@ func (s *Server) handleReportMonthlyPL(w http.ResponseWriter, r *http.Request) {
 	year := resolveFYYear(r.URL.Query().Get("year"), comp.FYStartMonth)
 	rep, err := reports.MonthlyPL(r.Context(), s.db, year, comp.FYStartMonth)
 	if err != nil {
+		if writeChartReportError(w, lang, err) {
+			return
+		}
 		slog.Error("build monthly pl", "error", err)
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
 		return
@@ -237,6 +248,14 @@ func (s *Server) handleReportMonthlyPL(w http.ResponseWriter, r *http.Request) {
 		Years:    selectableYears(year),
 		Report:   rep,
 	})
+}
+
+func writeChartReportError(w http.ResponseWriter, lang string, err error) bool {
+	if !errors.Is(err, ledger.ErrChartMapping) {
+		return false
+	}
+	http.Error(w, i18n.T(lang, "accounts.chart_invalid")+" "+err.Error(), http.StatusUnprocessableEntity)
+	return true
 }
 
 func currentFYYear(fyStartMonth int) int {

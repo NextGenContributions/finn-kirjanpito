@@ -236,13 +236,16 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 		if acc.Archived && input.Reverses == nil {
 			return 0, fmt.Errorf("%w: %s", ErrArchivedAccount, acc.Code)
 		}
+		if sourceType == SourceManual && input.Reverses == nil && acc.JournalControl() {
+			return 0, fmt.Errorf("%w: %s requires its source workflow", ErrAccountRole, acc.Code)
+		}
 		if line.VAT != nil {
 			if _, vatErr := vatClassEvent(acc, line.DebitCents, line.CreditCents, *line.VAT); vatErr != nil {
 				return 0, vatErr
 			}
 		}
 		impact.VAT = impact.VAT || acc.IsVATAccount || line.VAT != nil
-		impact.Result = impact.Result || acc.Type == "income" || acc.Type == "expense" || acc.Code == CurrentYearResultAccount
+		impact.Result = impact.Result || acc.Type == "income" || acc.Type == "expense" || acc.Role == RoleResult
 		accounts[i] = acc
 		if line.DebitCents > math.MaxInt64-sumDebit || line.CreditCents > math.MaxInt64-sumCredit {
 			return 0, ErrAmountOverflow

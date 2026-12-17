@@ -67,6 +67,7 @@ type LineSnapshot struct {
 	// InvoiceLineID is the credited original line on a credit note.
 	InvoiceLineID  int64  `json:"invoice_line_id,omitempty"`
 	Description    string `json:"description"`
+	Unit           string `json:"unit,omitempty"`
 	QtyMilli       int64  `json:"qty_milli"`
 	UnitPriceCents int64  `json:"unit_price_cents"`
 	VATRateBP      int    `json:"vat_rate_bp"`
@@ -236,7 +237,7 @@ func buildInvoiceSnapshot(d SalesInvoiceDetail, comp CompanyProfile, contact *Co
 	s.Buyer, s.BuyerSource = buyerSnapshot(d.CustomerName, contact)
 	for _, l := range d.Lines {
 		s.Lines = append(s.Lines, LineSnapshot{
-			LineID: l.ID, Description: l.Description, QtyMilli: l.QtyMilli, UnitPriceCents: l.UnitPriceCents,
+			LineID: l.ID, Description: l.Description, Unit: l.Unit, QtyMilli: l.QtyMilli, UnitPriceCents: l.UnitPriceCents,
 			VATRateBP: l.VATRateBP, VATCode: string(l.VATCode), ExemptGrounds: l.ExemptGrounds,
 			NetCents: l.NetCents, VATCents: l.VATCents, GrossCents: l.GrossCents,
 		})

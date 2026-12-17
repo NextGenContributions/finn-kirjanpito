@@ -136,9 +136,9 @@ func entryImpact(ctx context.Context, q Querier, entryID int64, ownerSource stri
 	err := q.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM postings p JOIN accounts a ON a.id = p.account_id WHERE p.entry_id = ? AND `+VATAccountsSQL+`),
 		EXISTS(SELECT 1 FROM postings p JOIN accounts a ON a.id = p.account_id
-		       WHERE p.entry_id = ? AND (a.type IN ('income', 'expense') OR a.code = ?)),
+		       WHERE p.entry_id = ? AND (a.type IN ('income', 'expense') OR a.role = 'result')),
 		EXISTS(SELECT 1 FROM tax_events WHERE journal_entry_id = ?)`,
-		entryID, entryID, CurrentYearResultAccount, entryID).Scan(&vatAccount, &result, &events)
+		entryID, entryID, entryID).Scan(&vatAccount, &result, &events)
 	if err != nil {
 		return Impact{}, fmt.Errorf("load entry impact %d: %w", entryID, err)
 	}

@@ -186,13 +186,23 @@ func TestTaxFactFormsRefuseUnsafeInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	loc := post("/journal", url.Values{
+	post("/journal", url.Values{
 		"support_reference": {"Taxi receipt #1"},
 		"date":              {"2026-02-12"}, "description": {"Taxi"},
 		"line_account_id": {strconv.FormatInt(expense.ID, 10), strconv.FormatInt(input.ID, 10), strconv.FormatInt(bank.ID, 10)},
 		"line_debit":      {"20.00", "5.10", ""}, "line_credit": {"", "", "25.10"},
 		"line_vat_class": {"", "", ""}, "line_vat_rate_bp": {"", "", ""}, "line_vat_base": {"", "", ""},
-	}, http.StatusSeeOther, "")
+	}, http.StatusUnprocessableEntity, i18n.T("en", "vat.err_classification"))
+	// Older books can still contain unclassified VAT postings that need review.
+	entryID, err := ledger.CreateEntry(t.Context(), sqlDB, ledger.EntryInput{
+		SupportReference: "Taxi receipt #1", Date: "2026-02-12", Description: "Legacy taxi",
+		Lines: []ledger.PostingInput{{AccountID: expense.ID, DebitCents: 2000},
+			{AccountID: input.ID, DebitCents: 510}, {AccountID: bank.ID, CreditCents: 2510}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc := "/journal/" + strconv.FormatInt(entryID, 10)
 	resp, err = client.Get(ts.URL + "/vat/2026-Q1")
 	if err != nil {
 		t.Fatal(err)

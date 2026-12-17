@@ -16,7 +16,8 @@ import (
 )
 
 func TestAppendixARegistry(t *testing.T) {
-	names := strings.Fields(`context_get company_get company_update accounts_list account_create account_archive
+	names := strings.Fields(`context_get company_get company_update accounts_list account_create account_archive account_update_settings
+	product_list product_create product_update
 	contacts_list contact_get contact_create contact_update sales_invoices_list sales_invoice_get
 	sales_invoice_create_draft sales_invoice_update_draft sales_invoice_finalise sales_invoice_mark_paid
 	sales_invoice_credit sales_credit_notes_list sales_credit_note_get sales_document_record_delivery purchase_invoices_list purchase_invoice_get purchase_invoice_create

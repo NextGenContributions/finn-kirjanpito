@@ -57,7 +57,7 @@ func (s *Server) renderBankList(w http.ResponseWriter, r *http.Request, status i
 	accs, _ := ledger.ListAccounts(r.Context(), s.db, false)
 	var nonBankAccs []ledger.AccountWithBalance
 	for _, a := range accs {
-		if a.Code != "1910" {
+		if a.Code != "1910" && !a.JournalControl() && !a.IsVATAccount {
 			nonBankAccs = append(nonBankAccs, a)
 		}
 	}

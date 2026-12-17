@@ -86,14 +86,26 @@ func TestTaxFactTools(t *testing.T) {
 		t.Fatalf("tax events: %+v", data["tax_events"])
 	}
 
-	entry := call("journal_entry_create", `{"support_reference":"Archive #1","date":"2026-02-03","description":"Manual VAT","lines":[{"account_code":"6100","debit_cents":10000,"credit_cents":0},{"account_code":"1918","debit_cents":2550,"credit_cents":0},{"account_code":"1910","debit_cents":0,"credit_cents":12550}]}`)
-	if entry.IsError {
-		t.Fatalf("journal_entry_create: %+v", entry)
+	wantCode("journal_entry_create", `{"support_reference":"Archive #1","date":"2026-02-03","description":"Manual VAT","lines":[{"account_code":"6100","debit_cents":10000,"credit_cents":0},{"account_code":"1918","debit_cents":2550,"credit_cents":0},{"account_code":"1910","debit_cents":0,"credit_cents":12550}]}`, "invalid_vat_classification")
+	account := func(code string) int64 {
+		t.Helper()
+		a, loadErr := ledger.GetAccountByCode(ctx, database, code)
+		if loadErr != nil {
+			t.Fatal(loadErr)
+		}
+		return a.ID
 	}
-	entryData := entry.Data.(map[string]any)
-	postings := entryData["vat_postings"].([]ledger.VATPosting)
-	if entryData["warning"] == nil || len(postings) != 1 || postings[0].Classification != "" {
-		t.Fatalf("unclassified manual VAT not surfaced: %+v", entryData)
+	entryID, err := ledger.CreateEntry(ctx, database, ledger.EntryInput{
+		SupportReference: "Archive #1", Date: "2026-02-03", Description: "Legacy manual VAT",
+		Lines: []ledger.PostingInput{{AccountID: account("6100"), DebitCents: 10000},
+			{AccountID: account("1918"), DebitCents: 2550}, {AccountID: account("1910"), CreditCents: 12550}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	postings, err := ledger.ListEntryVATPostings(ctx, database, entryID)
+	if err != nil || len(postings) != 1 || postings[0].Classification != "" {
+		t.Fatalf("legacy VAT posting: %+v, %v", postings, err)
 	}
 	vatReturn := call("vat_return_get", `{"period":"2026-Q1"}`)
 	if summary, _ := vatReturn.Data.(map[string]any)["summary"].(map[string]any); vatReturn.IsError || summary["can_mark_filed"] != false || summary["has_unclassified_vat"] != true {

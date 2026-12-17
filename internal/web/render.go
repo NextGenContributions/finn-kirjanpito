@@ -79,6 +79,8 @@ func loadTemplates() (*pageTemplates, error) {
 		"setup.html",
 		"dashboard.html",
 		"accounts.html",
+		"account_edit.html",
+		"products.html",
 		"opening.html",
 		"contacts.html",
 		"sales_list.html",
@@ -134,6 +136,9 @@ func loadTemplates() (*pageTemplates, error) {
 		}
 		if _, err := tmpl.Parse(string(partialBytes)); err != nil {
 			return nil, fmt.Errorf("parse partials for %s: %w", name, err)
+		}
+		if _, err := tmpl.ParseFS(embeddedFS, "templates/defaults_fields.html", "templates/sales_lines.html"); err != nil {
+			return nil, fmt.Errorf("parse default fields for %s: %w", name, err)
 		}
 		if _, err := tmpl.Parse(string(pageBytes)); err != nil {
 			return nil, fmt.Errorf("parse template %s: %w", name, err)
@@ -222,6 +227,8 @@ func pageContextForRequest(r *http.Request, lang, title string) agent.PageContex
 		resource = "bank"
 	case strings.HasPrefix(path, "/accounts"):
 		resource = "accounts"
+	case strings.HasPrefix(path, "/products"):
+		resource = "products"
 	case strings.HasPrefix(path, "/contacts"):
 		resource = "contacts"
 	case strings.HasPrefix(path, "/reports"):
@@ -241,7 +248,7 @@ func pageContextForRequest(r *http.Request, lang, title string) agent.PageContex
 		titleKey := map[string]string{
 			"dashboard": "dashboard.title", "sales": "sales.title", "purchases": "purchases.title",
 			"journal": "journal.title", "vat": "vat.title", "bank": "bank.title",
-			"accounts": "accounts.title", "contacts": "contacts.title", "yearend": "yearend.title",
+			"accounts": "accounts.title", "products": "products.title", "contacts": "contacts.title", "yearend": "yearend.title",
 			"deadlines": "deadlines.title", "help": "help.title", "settings": "settings.title",
 			"assistant": "assistant.title",
 		}[resource]

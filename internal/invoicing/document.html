@@ -67,7 +67,7 @@
 <tbody>
 {{range .Lines}}<tr>
 <td>{{.Description}}</td>
-<td class="num">{{if .QtyMilli}}{{Qty .QtyMilli}}{{else}}{{T "sales.print_price_adjustment"}}{{end}}</td>
+<td class="num">{{if .QtyMilli}}{{Qty .QtyMilli}}{{if .Unit}} {{.Unit}}{{end}}{{else}}{{T "sales.print_price_adjustment"}}{{end}}</td>
 <td class="num">{{EUR .UnitPriceCents}}</td>
 <td class="num">{{Rate .VATRateBP}}</td>
 <td class="num">{{EUR .NetCents}}</td>

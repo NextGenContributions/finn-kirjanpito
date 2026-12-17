@@ -187,6 +187,8 @@
     var contactSel = form.querySelector("[data-contact-select]");
     var contactNameInput = form.querySelector("[data-contact-name]");
     var rcHint = form.querySelector("[data-rc-hint]");
+    var productError = form.querySelector("[data-product-error]");
+    var pendingProduct = new WeakMap();
 
     if (contactSel && contactNameInput) {
       contactSel.addEventListener("change", function () {
@@ -201,8 +203,65 @@
     var basisSel = form.querySelector("[data-price-basis]");
     var reverseCodes = {eu_goods: true, eu_services: true, non_eu_services: true};
 
+    function taxDate() {
+      return (vatDateInput && vatDateInput.value) || invoiceDate.value;
+    }
+
+    function applyVAT(row, code, family, rateBP) {
+      row.querySelector("[data-line-code]").value = code;
+      row.querySelector("[data-line-grounds]").value = "";
+      var rate = row.querySelector("[data-line-rate]");
+      delete rate.dataset.inScopeRate;
+      rate.value = String(rateBP || 0);
+      if (family) syncRateOptions(rate, taxDate(), family);
+    }
+
+    function applyAccount(row, account) {
+      var desc = row.querySelector('[name="line_description"]');
+      if (!desc.value && account.dataset.defaultDescription) desc.value = account.dataset.defaultDescription;
+      var treatment = account.dataset.defaultTreatment;
+      if (!treatment) return;
+      var family = account.dataset.defaultFamily;
+      applyVAT(row, treatment === "domestic" ? "domestic_" + family : treatment, family, 0);
+    }
+
+    async function applyProduct(row, picker) {
+      var id = picker.value;
+      picker.value = "";
+      productError.hidden = true;
+      if (!id) return;
+      var request = {};
+      pendingProduct.set(row, request);
+      var date = taxDate();
+      var purchase = mode === "purchase";
+      try {
+        var params = new URLSearchParams({date: date, purchase: purchase ? "1" : "0"});
+        var response = await fetch("/products/" + encodeURIComponent(id) + "/line-defaults?" + params);
+        if (!response.ok) throw new Error("product defaults unavailable");
+        var line = await response.json();
+        if (!row.isConnected || pendingProduct.get(row) !== request || date !== taxDate()) return;
+        var account = row.querySelector('[name="line_account_id"]');
+        if (!Array.from(account.options).some(function (opt) { return opt.value === String(line.account_id); })) {
+          throw new Error("product account unavailable");
+        }
+        account.value = String(line.account_id);
+        row.querySelector('[name="line_description"]').value = line.description;
+        row.querySelector('[name="line_unit"]').value = line.unit;
+        var price = line.unit_price_cents;
+        var liable = vatReg && date >= form.dataset.vatStart && (!form.dataset.vatEnd || date <= form.dataset.vatEnd);
+        if (basisSel.value === "gross" && (purchase ? !reverseCodes[line.vat_code] : liable)) {
+          price += halfUpDiv(price * line.vat_rate_bp, 10000);
+        }
+        row.querySelector("[data-line-price]").value = (price / 100).toFixed(2);
+        applyVAT(row, line.vat_code, line.rate_family, line.vat_rate_bp);
+        recalcInvoice();
+      } catch {
+        if (row.isConnected && pendingProduct.get(row) === request) productError.hidden = false;
+      }
+    }
+
     function recalcInvoice() {
-      var date = (vatDateInput && vatDateInput.value) || invoiceDate.value;
+      var date = taxDate();
       var liable = vatReg && date >= form.dataset.vatStart && (!form.dataset.vatEnd || date <= form.dataset.vatEnd);
       if (outsideHint) outsideHint.hidden = liable;
       var treat = treatSel ? treatSel.value : "domestic";
@@ -289,6 +348,9 @@
         // A new line inherits the document, not the first line's VAT overrides.
         clone.querySelector("[data-line-code]").value = "";
         clone.querySelector("[data-line-grounds]").value = "";
+        clone.querySelector('[name="line_account_id"]').value = "";
+        var picker = clone.querySelector("[data-line-product]");
+        if (picker) picker.value = "";
         var rate = clone.querySelector("[data-line-rate]");
         delete rate.dataset.inScopeRate;
         rate.value = document.documentElement.getAttribute("data-default-vat-bp");
@@ -307,8 +369,22 @@
         if (row) row.remove();
         recalcInvoice();
       });
-      body.addEventListener("input", recalcInvoice);
-      body.addEventListener("change", recalcInvoice);
+      body.addEventListener("input", function (event) {
+        pendingProduct.delete(event.target.closest("[data-line-row]"));
+        recalcInvoice();
+      });
+      body.addEventListener("change", function (event) {
+        var row = event.target.closest("[data-line-row]");
+        if (!row) return;
+        pendingProduct.delete(row);
+        if (event.target.hasAttribute("data-line-product")) {
+          applyProduct(row, event.target);
+        } else if (event.target.name === "line_account_id") {
+          var option = event.target.options[event.target.selectedIndex];
+          if (option) applyAccount(row, option);
+        }
+        recalcInvoice();
+      });
     }
     if (treatSel) {
       treatSel.addEventListener("change", recalcInvoice);
@@ -369,6 +445,9 @@
         clone.querySelectorAll("input").forEach(function (inp) {
           inp.value = "";
         });
+        clone.querySelector('[name="line_account_id"]').value = "";
+        clone.querySelector('[name="line_vat_class"]').value = "";
+        clone.querySelector('[name="line_vat_rate_bp"]').value = "0";
         body.appendChild(clone);
         recalcJournal();
       });
@@ -385,7 +464,23 @@
         recalcJournal();
       });
       body.addEventListener("input", recalcJournal);
-      body.addEventListener("change", recalcJournal);
+      body.addEventListener("change", function (e) {
+        if (e.target.name === "line_account_id") {
+          var row = e.target.closest("[data-jline-row]");
+          var option = e.target.options[e.target.selectedIndex];
+          var desc = row.querySelector('[name="line_description"]');
+          if (!desc.value && option.dataset.defaultDescription) desc.value = option.dataset.defaultDescription;
+          var vatClass = row.querySelector('[name="line_vat_class"]');
+          var rate = row.querySelector('[name="line_vat_rate_bp"]');
+          vatClass.value = "";
+          rate.value = "0";
+          if (option.dataset.defaultTreatment === "domestic" && option.dataset.vatClass) {
+            vatClass.value = option.dataset.vatClass;
+            syncRateOptions(rate, journalDate.value, option.dataset.defaultFamily);
+          }
+        }
+        recalcJournal();
+      });
     }
     if (journalDate) journalDate.addEventListener("input", recalcJournal);
     recalcJournal();
