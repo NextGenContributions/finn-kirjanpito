@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-17
+
+### Fixed
+- Chat Copy button falls back to a text-only button where SVG DOM creation is unavailable, keeping the JS test suite green.
+
 ## [1.9.0] - 2026-12-17
 
 ### Added
