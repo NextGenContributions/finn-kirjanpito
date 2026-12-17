@@ -890,7 +890,7 @@
     var rename = this.root.querySelector("[data-chat-rename-input]");
     if (rename && root.document.activeElement !== rename) rename.value = title;
     if (this.conversationID && root.document) {
-      Array.prototype.forEach.call(root.document.querySelectorAll("[data-conversation-id]"), function (node) {
+      Array.prototype.forEach.call(root.document.querySelectorAll("a[data-conversation-id], button[data-conversation-id]"), function (node) {
         if (node.getAttribute("data-conversation-id") === this.conversationID) {
           var label = node.querySelector("[data-conv-title]") || node.querySelector("strong");
           if (label) label.textContent = title;

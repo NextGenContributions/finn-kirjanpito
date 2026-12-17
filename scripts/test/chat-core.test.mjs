@@ -231,6 +231,38 @@ test("scroll manager keeps following when new content grows without a user scrol
   assert.equal(jump.hidden, true);
 });
 
+
+test("conversation title updates only touch matching list entries", () => {
+  const oldDocument = globalThis.document;
+  const labelA = {textContent: "A"};
+  const labelB = {textContent: "B"};
+  const entry = (id, label) => ({
+    getAttribute: (name) => name === "data-conversation-id" ? id : null,
+    querySelector: () => label
+  });
+  const root = {
+    document: {
+      querySelectorAll: (selector) => {
+        assert.equal(selector, "a[data-conversation-id], button[data-conversation-id]");
+        return [entry("c1", labelA), entry("c2", labelB)];
+      }
+    },
+    querySelector: () => null
+  };
+  const session = Object.create(SessionController.prototype);
+  session.root = root;
+  session.conversationID = "c1";
+  session.popover = null;
+  session.hooks = {};
+  globalThis.document = root.document;
+  try {
+    session.updateConversationTitle("Renamed");
+    assert.equal(labelA.textContent, "Renamed");
+    assert.equal(labelB.textContent, "B");
+  } finally {
+    globalThis.document = oldDocument;
+  }
+});
 test("draft send posts to the canonical messages endpoint without pre-creating a conversation", async () => {
   const requests = [];
   const oldFetch = globalThis.fetch;
