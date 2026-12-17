@@ -30,10 +30,8 @@
       <table class="data-table">
         <thead>
           <tr>
-            <th>{{T .Lang "common.date"}}</th>
-            <th>{{T .Lang "common.due_date"}}</th>
+            <th>{{T .Lang "common.date"}} / {{T .Lang "common.due_date"}}</th>
             <th>{{T .Lang "purchases.supplier"}}</th>
-            <th>{{T .Lang "purchases.vat_treatment"}}</th>
             <th>{{T .Lang "common.receipt"}}</th>
             <th>{{T .Lang "common.status"}}</th>
             <th class="num">{{T .Lang "common.net"}}</th>
@@ -46,13 +44,15 @@
           {{range .Invoices}}
           {{$overdue := and (eq .Status "unpaid") .DueDate (lt .DueDate $.Today)}}
           <tr{{if or .MissingReceipt $overdue}} class="is-flagged"{{end}}>
-            <td>{{.Date}}</td>
-            <td>{{.DueDate}}</td>
+            <td>
+              {{.Date}}
+              {{if .DueDate}}<div class="field-hint">{{T $.Lang "common.due_date"}}: {{.DueDate}}</div>{{end}}
+            </td>
             <td>
               <strong>{{.SupplierName}}</strong>
               {{if .InvoiceRef}}<div class="field-hint">{{.InvoiceRef}}</div>{{end}}
+              <div class="field-hint">{{if .Legacy}}{{.VATTreatment}}{{else}}{{T $.Lang (printf "vattreat.purchases.%s" .VATScenario)}}{{end}}</div>
             </td>
-            <td>{{if .Legacy}}{{.VATTreatment}}{{else}}{{T $.Lang (printf "vattreat.purchases.%s" .VATScenario)}}{{end}}</td>
             <td>
               {{if .MissingReceipt}}
               <span class="badge badge-warn">{{T $.Lang "purchases.missing_receipt"}}</span>

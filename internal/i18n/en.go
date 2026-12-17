@@ -997,6 +997,8 @@ var enMessages = map[string]string{
 	"settings.tab_audit":                  "Audit log",
 	"settings.lang_title":                 "Default language",
 	"settings.lang_why":                   "Why we ask: Chooses the default UI language (Finnish or English). Statutory financial statements always show Finnish legal headings.",
+	"settings.appearance_why":             "Choose light, dark or match your device. This only changes how the app looks for you.",
+	"settings.preferences_title":          "Appearance and language",
 	"settings.lang_label":                 "Language",
 	"settings.company_title":              "Company details & VAT period",
 	"settings.company_why":                "Why we ask: Appears on sales invoices and controls VAT and year-end filing deadlines.",

@@ -997,6 +997,8 @@ var fiMessages = map[string]string{
 	"settings.tab_audit":                  "Muutosloki",
 	"settings.lang_title":                 "Oletuskieli",
 	"settings.lang_why":                   "Miksi kysymme: Määrittää käyttöliittymän oletuskielen (suomi tai englanti). Virallisen tilinpäätöksen otsikot ovat aina suomeksi.",
+	"settings.appearance_why":             "Valitse vaalea, tumma tai laitteen asetus. Tämä muuttaa vain sitä, miltä sovellus näyttää sinulle.",
+	"settings.preferences_title":          "Ulkoasu ja kieli",
 	"settings.lang_label":                 "Kieli",
 	"settings.company_title":              "Yhtiön tiedot ja ALV-kausi",
 	"settings.company_why":                "Miksi kysymme: Tiedot näkyvät myyntilaskuilla ja määrittävät ALV- sekä tilinpäätösmääräpäivät.",

@@ -86,7 +86,7 @@
           <li class="checklist-item{{if .Done}} is-done{{end}}">
             <span class="check-badge" aria-hidden="true">{{if .Done}}{{template "icon" "check"}}{{else}}○{{end}}</span>
             <a class="check-label" href="{{.Href}}">{{T $.Lang .LabelKey}}</a>
-            <span class="check-status">{{if .Done}}{{T $.Lang "dashboard.status_done"}}{{else}}{{T $.Lang "dashboard.status_pending"}}{{end}}</span>
+            <span class="badge {{if .Done}}badge-success{{else}}badge-muted{{end}} check-status">{{if .Done}}{{T $.Lang "dashboard.status_done"}}{{else}}{{T $.Lang "dashboard.status_pending"}}{{end}}</span>
           </li>
           {{end}}
         </ul>

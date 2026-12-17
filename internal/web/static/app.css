@@ -508,6 +508,10 @@ body:has(.nav-drawer[open]) {
   gap: 0.75rem;
 }
 
+.form-inline .field {
+  flex: 1 1 14rem;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -524,13 +528,7 @@ label {
   font-weight: 600;
 }
 
-input[type="text"],
-input[type="email"],
-input[type="password"],
-input[type="date"],
-input[type="number"],
-input[type="url"],
-input[type="file"],
+input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]),
 textarea,
 select {
   width: 100%;
@@ -539,13 +537,72 @@ select {
   padding: .5rem .75rem;
   font: inherit;
   font-weight: 400;
+  line-height: 1.25;
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--control-border);
   border-radius: 8px;
 }
 
-fieldset { min-width: 0; }
+input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+button:focus-visible,
+input[type="submit"]:focus-visible,
+input[type="button"]:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--primary);
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+input[type="file"] {
+  padding: .35rem .5rem;
+  cursor: pointer;
+}
+
+input[type="file"]::file-selector-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  margin-right: .65rem;
+  padding: .25rem .75rem;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--surface-muted);
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 2.35rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%23606a7a' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.85rem center;
+  background-size: 12px 8px;
+}
+
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+legend {
+  padding: 0 .35rem;
+  font-weight: 600;
+}
 
 textarea {
   min-height: 4.5rem;
@@ -653,6 +710,30 @@ textarea {
 
 .btn-block {
   width: 100%;
+}
+
+button:not([class]),
+input[type="submit"]:not([class]),
+input[type="button"]:not([class]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  min-height: 2.5rem;
+  padding: .5rem 1rem;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+}
+
+button:not([class]):hover,
+input[type="submit"]:not([class]):hover,
+input[type="button"]:not([class]):hover {
+  background: var(--surface-muted);
 }
 
 .form-actions {
@@ -962,6 +1043,52 @@ textarea {
   border-spacing: 0;
   font-size: .875rem;
   overflow-wrap: normal;
+}
+
+.data-table select {
+  min-width: 11rem;
+}
+
+.line-table {
+  min-width: 64rem;
+}
+
+.line-table th:nth-child(7),
+.line-table td:nth-child(7),
+.line-table th:nth-child(8),
+.line-table td:nth-child(8) {
+  display: none;
+}
+
+.line-table td:first-child {
+  min-width: 17rem;
+}
+
+.line-table td:first-child select {
+  width: 8rem;
+  min-width: 8rem;
+  margin-bottom: .35rem;
+}
+
+.qty-unit {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+}
+
+.qty-unit input {
+  width: 4rem;
+  min-width: 0;
+  padding-left: .5rem;
+  padding-right: .5rem;
+}
+
+.qty-unit input[name="line_unit"] {
+  width: 3.2rem;
+}
+
+.data-table input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]) {
+  min-width: 5.5rem;
 }
 
 .data-table th,
@@ -1444,8 +1571,16 @@ textarea {
   left: 50%;
   z-index: 3;
   transform: translateX(-50%);
+  border: 1px solid var(--control-border);
   border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
   box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+
+.chat-jump-latest:hover {
+  background: var(--surface-muted);
 }
 
 .chat-turn-user,

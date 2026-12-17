@@ -103,7 +103,7 @@
       <p class="alert alert-warn is-hidden" data-rc-hint>{{T .Lang "purchases.rc_hint"}}</p>
 
       <div class="table-wrap" tabindex="0" role="region" aria-label="{{T $.Lang "common.scroll_table"}}">
-        <table class="data-table">
+        <table class="data-table line-table">
           <thead>
             <tr>
               <th>{{T .Lang "common.description"}}</th>
@@ -134,8 +134,8 @@
                   {{end}}
                 </select>
               </td>
-              <td><input type="text" name="line_qty" value="{{.Qty}}" data-line-qty required>
-                <input type="text" name="line_unit" value="{{.Unit}}" placeholder="{{T $.Lang "products.unit"}}" aria-label="{{T $.Lang "products.unit"}}" maxlength="32"></td>
+              <td><div class="qty-unit"><input type="text" name="line_qty" value="{{.Qty}}" data-line-qty required>
+                <input type="text" name="line_unit" value="{{.Unit}}" placeholder="{{T $.Lang "products.unit"}}" aria-label="{{T $.Lang "products.unit"}}" maxlength="32"></div></td>
               <td><input type="text" name="line_unit_price" value="{{.UnitPrice}}" data-line-price required></td>
               <td>
                 <select name="line_vat_rate_bp" data-line-rate>{{template "rate_options" ($.RateSelect .VATRateBP)}}</select>
