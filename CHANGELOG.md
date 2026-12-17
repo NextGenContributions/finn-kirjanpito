@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-17
+
+### Fixed
+- Fixed `Failed to execute 'insertBefore' on 'Node'` in live chat turns when the first tool call arrives after streamed text had already removed the status node; the tool group now inserts before the text bubble or appends safely.
+
 ## [1.15.0] - 2026-12-17
 
 ### Fixed
