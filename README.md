@@ -199,4 +199,4 @@ make bump-major     # Bump major version, update CHANGELOG.md, commit & tag
 
 ## License
 
-[MIT](LICENSE) — see [NOTICE](NOTICE) for third-party acknowledgement (design informed by Kitsas, no code copied).
+[GPL-3.0-or-later](LICENSE) — free software; you may redistribute and/or modify it under the GNU General Public License v3 or later. See [NOTICE](NOTICE) for attribution to Kitsas (formerly Kitupiikki, © Arto Hyvättinen and Kitsas Oy, GPL-3.0-or-later), the Section 7 modified-version/name terms, and the fact that this is a modified/derived work not supported or endorsed by Kitsas Oy.
