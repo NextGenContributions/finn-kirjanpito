@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/bank"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
@@ -92,6 +93,49 @@ func failing(t *testing.T, err error) []string {
 		t.Fatalf("err = %v, want *ReadinessError", err)
 	}
 	return re.Failing
+}
+
+func TestBankReadinessRequiresStatementAndIgnoredRowReview(t *testing.T) {
+	ctx, db := t.Context(), setupReportsDB(t)
+	admin := scheduleAdmin(t, db)
+	schedulePosting(t, db, admin, "2025-12-31", "1910", "2080", 10_000)
+	read := func() Readiness {
+		t.Helper()
+		r, err := GetReadiness(ctx, db, 2025, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := read(); !slices.ContainsFunc(r.Warnings, func(w ReadinessWarning) bool { return w.Key == "bank_without_statements" }) {
+		t.Fatal("bank ledger movements without a statement were not flagged")
+	}
+	archiveExec(t, db, `INSERT INTO bank_imports (id, filename, row_count, statement_closing_cents, imported_at,
+		period_start, period_end, file_path, source_difference_cents)
+		VALUES (1, 'statement.csv', 0, 9000, '2026-01-02', '2025-12-01', '2025-12-31', 'statement.csv', 100)`)
+	if g := read().Gate(GateBank); g.Status != GateFail || !g.Attestable || !strings.Contains(g.Basis, "ledger=10000/closing=9000/source_diff=100") {
+		t.Fatalf("statement discrepancy not flagged: %+v", g)
+	}
+	if err := bank.ExplainDifference(ctx, db, 1, 10_000, "Reviewed against the December statement", admin); err != nil {
+		t.Fatal(err)
+	}
+	if g := read().Gate(GateBank); g.Status != GatePass {
+		t.Fatalf("reviewed difference still blocks: %+v", g)
+	}
+	archiveExec(t, db, `INSERT INTO bank_transactions (id, import_id, date, amount_cents, description, imported_at)
+		VALUES (1, 1, '2025-12-15', -100, 'Unbooked fee', '2026-01-02')`)
+	if err := bank.IgnoreTxn(ctx, db, 1, "Exclude from matching queue", admin); err != nil {
+		t.Fatal(err)
+	}
+	if g := read().Gate(GateBank); g.Status != GateFail || !strings.Contains(g.Basis, "unmatched=0;sum=0;ignored=1") {
+		t.Fatalf("ignored row not flagged: %+v", g)
+	}
+	if err := AttestGate(ctx, db, 2025, GateBank, "Verified the ignored row against supporting evidence", admin); err != nil {
+		t.Fatal(err)
+	}
+	if g := read().Gate(GateBank); g.Status != GateAttested {
+		t.Fatalf("ignored row review not applied: %+v", g)
+	}
 }
 
 func TestPrematureCloseRefusedNamingFailingGates(t *testing.T) {

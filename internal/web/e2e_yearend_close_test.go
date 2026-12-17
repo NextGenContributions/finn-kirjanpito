@@ -1,7 +1,10 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,8 +13,101 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 )
+
+func receiptMultipart(t *testing.T, form url.Values, pdf string) (string, *bytes.Buffer) {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	for key := range form {
+		if err := writer.WriteField(key, form.Get(key)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	part, err := writer.CreateFormFile("receipt", "receipt.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte(pdf)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return writer.FormDataContentType(), &body
+}
+
+func assertFilingVoucher(t *testing.T, db *sql.DB, html string, voucherID int64) string {
+	t.Helper()
+	path := "/vouchers/" + strconv.FormatInt(voucherID, 10)
+	if !strings.Contains(html, `href="`+path+`"`) {
+		t.Fatalf("filing page is missing receipt link %s", path)
+	}
+	for _, query := range []string{`UPDATE vouchers SET filename='tampered.pdf' WHERE id=?`, `DELETE FROM vouchers WHERE id=?`} {
+		if _, err := db.ExecContext(t.Context(), query, voucherID); err == nil || !strings.Contains(err.Error(), "filing vouchers are immutable") {
+			t.Fatalf("filing voucher mutation was not explicitly rejected: %v", err)
+		}
+	}
+	return path
+}
+
+func TestEUSalesFilingReceiptDownloadAndImmutability(t *testing.T) {
+	s, db, _, _ := booksTestServer(t)
+	user := archiveSession(t, s, "eu-filing@example.com", "admin")
+	execBooksFixture(t, db, `UPDATE company SET address='Seller street 1'`)
+	ctx := t.Context()
+	buyer, err := invoicing.CreateContact(ctx, db, invoicing.ContactInput{
+		Type: "customer", Name: "EU Buyer", Address: "Buyer street 2", VATNumber: "DE123456789",
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := invoicing.CreateSalesDraft(ctx, db, invoicing.SalesInvoiceInput{
+		ContactID: &buyer, Date: "2025-11-10", DueDate: "2025-11-24",
+		Lines: []invoicing.SalesLineInput{{Description: "Consulting", QtyMilli: 1000, UnitPriceCents: 5000, VATCode: string(tax.CodeEUServices)}},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, issueErr := invoicing.FinaliseSalesInvoice(ctx, db, id, nil); issueErr != nil {
+		t.Fatal(issueErr)
+	}
+	const period = "2025-11"
+	list, err := vat.ComputeEUSalesList(ctx, db, period, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vat.ConfirmEUSalesList(ctx, db, vat.EUSalesConfirmInput{Period: period, InputDigest: list.InputDigest}); err != nil {
+		t.Fatal(err)
+	}
+	path := euSalesMonthPath + period
+	for _, tc := range []struct{ action, stage, date string }{
+		{"submit", "submitted", "2025-12-10"},
+		{"accept", "accepted", "2025-12-11"},
+	} {
+		pdf := "%PDF-1.4\nEU filing " + tc.stage
+		ct, body := receiptMultipart(t, url.Values{
+			"revision": {"1"}, "channel": {vat.ChannelOmaVero}, "date": {tc.date},
+		}, pdf)
+		if w := archiveRequest(s, user, http.MethodPost, path+"/"+tc.action, ct, body); w.Code != http.StatusSeeOther {
+			t.Fatalf("%s: %d %s", tc.action, w.Code, w.Body.String())
+		}
+		var voucherID int64
+		if err := db.QueryRow(`SELECT voucher_id FROM eu_sales_list_evidence WHERE stage=?`, tc.stage).Scan(&voucherID); err != nil {
+			t.Fatal(err)
+		}
+		w := archiveRequest(s, user, http.MethodGet, path, "", nil)
+		link := assertFilingVoucher(t, db, w.Body.String(), voucherID)
+		w = archiveRequest(s, user, http.MethodGet, link, "", nil)
+		if w.Code != http.StatusOK || w.Body.String() != pdf {
+			t.Fatalf("GET %s: %d; receipt bytes differ", link, w.Code)
+		}
+	}
+}
 
 // TestYearEndCloseGatesViaWeb walks a dormant non-VAT year through the staged
 // close: readiness attestations, a stale-pack refusal, the seal with sign-off,
@@ -157,9 +253,33 @@ func TestYearEndCloseGatesViaWeb(t *testing.T) {
 	if code, _ := post("/year-end/2025/filings/6b", url.Values{"stage_step": {"submitted"}, "channel": {"omavero"}, "date": {"2026-04-15"}}); code != http.StatusUnprocessableEntity {
 		t.Fatalf("6B submission without reference: %d", code)
 	}
-	if code, _ := post("/year-end/2025/filings/6b", url.Values{"stage_step": {"submitted"}, "channel": {"omavero"}, "date": {"2026-04-15"}, "reference": {"OMA-123"}}); code != http.StatusSeeOther {
-		t.Fatalf("6B submission: %d", code)
+	submitReceipt := func(kind, channel, date string) {
+		t.Helper()
+		pdf := "%PDF-1.4\nReceipt for " + kind
+		ct, body := receiptMultipart(t, url.Values{
+			"stage_step": {"submitted"}, "channel": {channel}, "date": {date}, "csrf_token": {csrf},
+		}, pdf)
+		resp, err := client.Post(ts.URL+"/year-end/2025/filings/"+kind, ct, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result := readBody(t, resp); resp.StatusCode != http.StatusSeeOther {
+			t.Fatalf("%s submission: %d %s", kind, resp.StatusCode, result)
+		}
+		var voucherID int64
+		if scanErr := sqlDB.QueryRow(`SELECT voucher_id FROM statutory_filing_events WHERE kind=? AND stage='submitted'`, kind).Scan(&voucherID); scanErr != nil {
+			t.Fatal(scanErr)
+		}
+		link := assertFilingVoucher(t, sqlDB, get("/year-end/2025?stage=filing"), voucherID)
+		resp, err = client.Get(ts.URL + link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readBody(t, resp); resp.StatusCode != http.StatusOK || got != pdf {
+			t.Fatalf("GET %s: %d; receipt bytes differ", link, resp.StatusCode)
+		}
 	}
+	submitReceipt("6b", "omavero", "2026-04-15")
 	deadlinesHTML := get("/deadlines")
 	if !strings.Contains(deadlinesHTML, "/year-end/2026?stage=filing") {
 		t.Fatal("deadlines page does not route 6B/PRH filings to the year-end page")
@@ -181,6 +301,10 @@ func TestYearEndCloseGatesViaWeb(t *testing.T) {
 	if code, _ := post("/year-end/2025/filings/prh", url.Values{"stage_step": {"submitted"}, "channel": {"ytj"}, "date": {"2026-04-20"}, "reference": {"PRH-1"}}); code != http.StatusUnprocessableEntity {
 		t.Fatalf("PRH before adoption: %d", code)
 	}
+	if code, body := post("/year-end/2025/adoption", url.Values{"adopted_on": {"2026-04-19"}}); code != http.StatusSeeOther {
+		t.Fatalf("adoption: %d %s", code, body)
+	}
+	submitReceipt("prh", "ytj", "2026-04-20")
 
 	if code, _ := post("/year-end/2025/reopen", url.Values{"reason": {"Auditor found a missing note"}}); code != http.StatusSeeOther {
 		t.Fatalf("reopen: %d", code)

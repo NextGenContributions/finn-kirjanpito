@@ -344,12 +344,17 @@ func (s *BalanceSpecification) tieBalances(accounts map[string]*BalanceSpecAccou
 			a.OpeningDifference = a.OpeningCents - a.PriorClosingCents
 		}
 		a.TrialDifference = a.ClosingCents - a.BalanceCents
-		a.StatementDifference = a.ClosingCents - a.StatementCents
+		presented := a.ClosingCents
+		receivable := vatSettlementReceivable(code, a.Type, a.ClosingCents)
+		if receivable {
+			presented = -presented
+		}
+		a.StatementDifference = presented - a.StatementCents
 		if a.OpeningDifference != 0 || a.TrialDifference != 0 || a.StatementDifference != 0 {
 			s.Reconciled = false
 		}
-		if a.Type == "asset" {
-			s.AssetsCents += a.ClosingCents
+		if a.Type == "asset" || receivable {
+			s.AssetsCents += presented
 		} else {
 			s.EquityLiabilitiesCents += a.ClosingCents
 		}

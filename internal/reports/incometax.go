@@ -220,6 +220,11 @@ func BuildIncomeTaxWorkpaper(ctx context.Context, q ledger.Querier, fyYear int, 
 		WHERE a.code=? AND j.date<=? AND j.id!=?`, IncomeTaxPrepaidAccount, wp.FYEndDate, ownEntry).Scan(&in.AdvancesCents); err != nil {
 		return IncomeTaxWorkpaper{}, fmt.Errorf("income tax prepayments: %w", err)
 	}
+	if err = q.QueryRowContext(ctx, `SELECT COALESCE(SUM(p.credit_cents-p.debit_cents),0) FROM postings p
+		JOIN accounts a ON a.id=p.account_id JOIN journal_entries j ON j.id=p.entry_id
+		WHERE a.code=? AND j.date<=? AND j.id!=?`, IncomeTaxPayableAccount, wp.FYEndDate, ownEntry).Scan(&in.AccruedPayableCents); err != nil {
+		return IncomeTaxWorkpaper{}, fmt.Errorf("income tax accrued payable: %w", err)
+	}
 	if wp.Adjustments, err = listIncomeTaxAdjustments(ctx, q, fyYear); err != nil {
 		return IncomeTaxWorkpaper{}, err
 	}
@@ -272,7 +277,7 @@ func PlanIncomeTaxLines(c tax.CorporateTaxResult) []IncomeTaxLine { return incom
 
 // incomeTaxLines plans the VAT-neutral entry: the tax still to expense goes
 // to 9900 against prepayments on 1765 first and 2940 for the rest; an excess
-// already expensed returns to 1765 as a receivable.
+// already expensed first reverses unpaid accruals, then becomes a receivable.
 func incomeTaxLines(c tax.CorporateTaxResult) []IncomeTaxLine {
 	add := c.AdditionalExpenseCents
 	switch {
@@ -287,7 +292,15 @@ func incomeTaxLines(c tax.CorporateTaxResult) []IncomeTaxLine {
 		}
 		return lines
 	case add < 0:
-		return []IncomeTaxLine{{AccountCode: IncomeTaxPrepaidAccount, DebitCents: -add}, {AccountCode: IncomeTaxExpenseAccount, CreditCents: -add}}
+		lines := make([]IncomeTaxLine, 0, 3)
+		fromPayable := min(-add, max(c.AccruedPayableCents, 0))
+		if fromPayable > 0 {
+			lines = append(lines, IncomeTaxLine{AccountCode: IncomeTaxPayableAccount, DebitCents: fromPayable})
+		}
+		if -add > fromPayable {
+			lines = append(lines, IncomeTaxLine{AccountCode: IncomeTaxPrepaidAccount, DebitCents: -add - fromPayable})
+		}
+		return append(lines, IncomeTaxLine{AccountCode: IncomeTaxExpenseAccount, CreditCents: -add})
 	}
 	return []IncomeTaxLine{}
 }

@@ -2,7 +2,6 @@ package reports
 
 import (
 	"archive/zip"
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/csv"
@@ -11,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -27,7 +27,17 @@ const (
 	archiveSumsName     = "SHA256SUMS"
 	archiveReadmeName   = "README.txt"
 	archiveChecksumAlgo = "sha256(SHA256SUMS)"
+
+	maxArchiveEntries        = 20_000
+	maxArchiveDirectoryRead  = 8 << 20
+	maxArchiveControlBytes   = 16 << 20
+	maxArchiveMemberBytes    = 256 << 20
+	maxArchiveExpandedBytes  = 1 << 30
+	maxArchiveExpansionRatio = 250
+	maxArchiveCSVRecord      = 1 << 20
 )
+
+var errArchiveLimit = errors.New("archive exceeds verification limits")
 
 // archiveVolatileFields differ between otherwise identical archives and are
 // not covered by archive_checksum.
@@ -173,13 +183,26 @@ func VerifyYearArchiveFile(path string) (ArchiveReport, error) {
 // failing so a damaged archive still yields a readable report.
 func VerifyYearArchive(r io.ReaderAt, size int64) ArchiveReport {
 	var report ArchiveReport
-	z, err := zip.NewReader(r, size)
+	directory := &archiveDirectoryReader{ReaderAt: r, remaining: maxArchiveDirectoryRead, bounded: true}
+	z, err := zip.NewReader(directory, size)
 	if err != nil {
 		report.add(ArchiveProblemUnreadable, "", "not a readable ZIP file: %v", err)
 		return report
 	}
+	directory.bounded = false
+	if len(z.File) > maxArchiveEntries {
+		report.add(ArchiveProblemUnreadable, "", "%v: more than %d ZIP entries", errArchiveLimit, maxArchiveEntries)
+		return report
+	}
 	members := make(map[string]*zip.File, len(z.File))
+	var expanded uint64
 	for _, f := range z.File {
+		limit := archiveMemberLimit(f)
+		if f.UncompressedSize64 > uint64(limit) || f.UncompressedSize64 > maxArchiveExpandedBytes-expanded {
+			report.add(ArchiveProblemUnreadable, f.Name, "%v: expanded size or compression ratio too large", errArchiveLimit)
+			return report
+		}
+		expanded += f.UncompressedSize64
 		if _, dup := members[f.Name]; dup {
 			report.add(ArchiveProblemDuplicate, f.Name, "member appears more than once")
 			continue
@@ -191,7 +214,8 @@ func VerifyYearArchive(r io.ReaderAt, size int64) ArchiveReport {
 		report.add(ArchiveProblemMissing, archiveManifestName, "manifest is missing; the archive cannot be verified")
 		return report
 	}
-	raw, err := readArchiveMember(manifestFile)
+	remaining := int64(maxArchiveExpandedBytes)
+	raw, err := readArchiveMember(manifestFile, &remaining)
 	if err != nil {
 		report.add(ArchiveProblemManifest, archiveManifestName, "cannot read manifest: %v", err)
 		return report
@@ -214,6 +238,10 @@ func VerifyYearArchive(r io.ReaderAt, size int64) ArchiveReport {
 			m.FormatVersion, YearArchiveFormatVersion)
 		return report
 	}
+	if len(m.Files) > maxArchiveEntries || len(m.Counts) > maxArchiveEntries {
+		report.add(ArchiveProblemUnreadable, archiveManifestName, "%v: too many manifest entries", errArchiveLimit)
+		return report
+	}
 
 	listed := make(map[string]YearArchiveFile, len(m.Files))
 	for _, f := range m.Files {
@@ -228,8 +256,10 @@ func VerifyYearArchive(r io.ReaderAt, size int64) ArchiveReport {
 			report.add(ArchiveProblemMissing, f.Path, "listed in the manifest but not in the archive")
 			continue
 		}
-		hash, n, rows, err := hashArchiveMember(member, f.Rows != nil)
+		hash, n, rows, err := hashArchiveMember(member, f.Rows != nil, &remaining)
 		switch {
+		case errors.Is(err, errArchiveLimit):
+			report.add(ArchiveProblemUnreadable, f.Path, "cannot read member: %v", err)
 		case err != nil:
 			report.add(ArchiveProblemModified, f.Path, "cannot read member: %v", err)
 		case hash != f.SHA256 || n != f.Size:
@@ -248,17 +278,17 @@ func VerifyYearArchive(r io.ReaderAt, size int64) ArchiveReport {
 			report.add(ArchiveProblemUnexpected, name, "member is not listed in the manifest")
 		}
 	}
-	verifyArchiveSums(&report, members[archiveSumsName], m)
+	verifyArchiveSums(&report, members[archiveSumsName], m, &remaining)
 	verifyArchiveCounts(&report, m, listed)
 	return report
 }
 
-func verifyArchiveSums(report *ArchiveReport, sums *zip.File, m YearArchiveManifest) {
+func verifyArchiveSums(report *ArchiveReport, sums *zip.File, m YearArchiveManifest, remaining *int64) {
 	if sums == nil {
 		report.add(ArchiveProblemMissing, archiveSumsName, "checksum list is missing")
 		return
 	}
-	raw, err := readArchiveMember(sums)
+	raw, err := readArchiveMember(sums, remaining)
 	if err != nil {
 		report.add(ArchiveProblemSums, archiveSumsName, "cannot read checksum list: %v", err)
 		return
@@ -277,6 +307,11 @@ func verifyArchiveCounts(report *ArchiveReport, m YearArchiveManifest, listed ma
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	paths := make([]string, 0, len(listed))
+	for path := range listed {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
 	for _, k := range keys {
 		c := m.Counts[k]
 		switch {
@@ -288,12 +323,10 @@ func verifyArchiveCounts(report *ArchiveReport, m YearArchiveManifest, listed ma
 				report.add(ArchiveProblemCount, c.File, "count %q is %d but the file lists %d rows", k, c.Count, *f.Rows)
 			}
 		case c.Dir != "":
-			var n int64
-			for path := range listed {
-				if strings.HasPrefix(path, c.Dir) {
-					n++
-				}
-			}
+			start := sort.SearchStrings(paths, c.Dir)
+			n := int64(sort.Search(len(paths)-start, func(i int) bool {
+				return !strings.HasPrefix(paths[start+i], c.Dir)
+			}))
 			if n != c.Count {
 				report.add(ArchiveProblemCount, c.Dir, "count %q is %d but the manifest lists %d files there", k, c.Count, n)
 			}
@@ -311,48 +344,105 @@ func archiveSumsBytes(list []YearArchiveFile) []byte {
 	return b.Bytes()
 }
 
-func readArchiveMember(f *zip.File) ([]byte, error) {
-	if f.UncompressedSize64 > 64<<20 {
-		return nil, errors.New("control file is too large")
+// Restrict directory parsing before archive/zip has counted the entries.
+type archiveDirectoryReader struct {
+	io.ReaderAt
+	remaining int
+	bounded   bool
+}
+
+func (r *archiveDirectoryReader) ReadAt(p []byte, off int64) (int, error) {
+	if r.bounded {
+		if len(p) > r.remaining {
+			return 0, fmt.Errorf("%w: ZIP directory too large", errArchiveLimit)
+		}
+		r.remaining -= len(p)
 	}
+	return r.ReaderAt.ReadAt(p, off)
+}
+
+func archiveMemberLimit(f *zip.File) int64 {
+	limit := int64(maxArchiveMemberBytes)
+	if f.Name == archiveManifestName || f.Name == archiveSumsName {
+		limit = maxArchiveControlBytes
+	}
+	if f.CompressedSize64 <= math.MaxInt64/maxArchiveExpansionRatio {
+		limit = min(limit, int64(f.CompressedSize64)*maxArchiveExpansionRatio)
+	}
+	return limit
+}
+
+// Account for actual decompression, including bytes read before an error.
+func readBoundedArchiveMember(f *zip.File, remaining *int64, read func(io.Reader) error) error {
 	rc, err := f.Open()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rc.Close()
-	return io.ReadAll(rc)
+	limit := min(archiveMemberLimit(f), max(*remaining, 0))
+	r := &io.LimitedReader{R: rc, N: limit + 1}
+	err = read(r)
+	*remaining -= limit + 1 - r.N
+	if r.N == 0 {
+		return fmt.Errorf("%w: expanded size or compression ratio too large", errArchiveLimit)
+	}
+	return err
+}
+
+func readArchiveMember(f *zip.File, remaining *int64) ([]byte, error) {
+	var data []byte
+	err := readBoundedArchiveMember(f, remaining, func(r io.Reader) error {
+		var err error
+		data, err = io.ReadAll(r)
+		return err
+	})
+	return data, err
 }
 
 // hashArchiveMember hashes a member and, for CSVs, counts data records.
-func hashArchiveMember(f *zip.File, countRows bool) (string, int64, int64, error) {
-	rc, err := f.Open()
-	if err != nil {
-		return "", 0, 0, err
-	}
-	defer rc.Close()
+func hashArchiveMember(f *zip.File, countRows bool, remaining *int64) (string, int64, int64, error) {
 	h := sha256.New()
 	counter := &byteCounter{}
-	tee := io.TeeReader(rc, io.MultiWriter(h, counter))
 	var rows int64 = -1
-	if countRows {
-		reader := csv.NewReader(bufio.NewReader(tee))
+	err := readBoundedArchiveMember(f, remaining, func(r io.Reader) error {
+		tee := io.TeeReader(r, io.MultiWriter(h, counter))
+		if !countRows {
+			_, err := io.Copy(io.Discard, tee)
+			return err
+		}
+		bounded := &csvRecordReader{LimitedReader: io.LimitedReader{R: tee, N: maxArchiveCSVRecord}}
+		reader := csv.NewReader(bounded)
 		reader.FieldsPerRecord = -1
+		reader.ReuseRecord = true
+		var offset int64
 		for {
 			_, readErr := reader.Read()
 			if errors.Is(readErr, io.EOF) {
-				break
+				rows = max(rows, 0)
+				return nil
 			}
 			if readErr != nil {
-				return "", 0, 0, fmt.Errorf("invalid CSV: %w", readErr)
+				return fmt.Errorf("invalid CSV: %w", readErr)
 			}
+			// Refill only bytes the CSV parser consumed, not its read-ahead.
+			bounded.N += reader.InputOffset() - offset
+			offset = reader.InputOffset()
 			rows++
 		}
-		rows = max(rows, 0)
-	}
-	if _, err := io.Copy(io.Discard, tee); err != nil {
+	})
+	if err != nil {
 		return "", 0, 0, err
 	}
 	return hex.EncodeToString(h.Sum(nil)), counter.n, rows, nil
+}
+
+type csvRecordReader struct{ io.LimitedReader }
+
+func (r *csvRecordReader) Read(p []byte) (int, error) {
+	if r.N <= 0 {
+		return 0, fmt.Errorf("%w: CSV record too large", errArchiveLimit)
+	}
+	return r.LimitedReader.Read(p)
 }
 
 type byteCounter struct{ n int64 }

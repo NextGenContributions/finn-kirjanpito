@@ -35,6 +35,40 @@ func accountBalance(t *testing.T, db *sql.DB, code, through string) int64 {
 	return cents
 }
 
+func TestIncomeTaxDistinguishesAccruedAndPaidTax(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		payment   int64
+		remaining int64
+		payable   int64
+		prepaid   int64
+		debitTo   string
+	}{
+		{"unpaid accrual", 0, 400_000, -400_000, 0, "2940"},
+		{"paid accrual", 500_000, -100_000, 0, 100_000, "1765"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupReportsDB(t)
+			admin := scheduleAdmin(t, db)
+			schedulePosting(t, db, admin, "2025-03-01", "1910", "9000", 2_000_000)
+			schedulePosting(t, db, admin, "2025-06-01", "9900", "2940", 500_000)
+			if tc.payment > 0 {
+				schedulePosting(t, db, admin, "2025-10-01", "2940", "1910", tc.payment)
+			}
+			wp, rec := recordIncomeTax(t, db, 2025, admin)
+			if wp.Calc.RemainingCents != tc.remaining || rec.JournalEntryID == nil {
+				t.Fatalf("remaining = %d, want %d; entry = %v", wp.Calc.RemainingCents, tc.remaining, rec.JournalEntryID)
+			}
+			wantMovement(t, db, *rec.JournalEntryID, "2025-12-31", tc.debitTo, 100_000)
+			for code, want := range map[string]int64{"9900": 400_000, "2940": tc.payable, "1765": tc.prepaid} {
+				if got := accountBalance(t, db, code, "2025-12-31"); got != want {
+					t.Errorf("%s balance = %d, want %d", code, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestP17ProfitWithNondeductibleCostAndAdvances(t *testing.T) {
 	ctx, db := t.Context(), setupReportsDB(t)
 	admin := scheduleAdmin(t, db)

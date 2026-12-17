@@ -3,6 +3,7 @@ package tax
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,12 @@ type Calendar struct {
 	VATStartDate  string
 	VATEndDate    string
 	filedMonths   map[string]string
+	history       map[string]historicalPeriod
+}
+
+type historicalPeriod struct {
+	period             Period
+	calcStart, calcEnd string
 }
 
 func (c Calendar) ValidateDates() error {
@@ -36,11 +43,19 @@ func (c Calendar) ValidateDates() error {
 }
 
 func (c Calendar) VATLiable(date string) bool {
-	return c.VATRegistered && date >= c.VATStartDate && (c.VATEndDate == "" || date <= c.VATEndDate)
+	return (c.VATRegistered || c.VATEndDate != "") && date >= c.VATStartDate && (c.VATEndDate == "" || date <= c.VATEndDate)
 }
 
 // ReturnBounds clips the calculation, not the statutory period, due date or locks.
 func (c Calendar) ReturnBounds(p Period) (start, end string) {
+	// A replacement uses the liability interval of the frozen return, not current settings.
+	if h, ok := c.history[p.Code]; ok && h.calcStart != "" {
+		return h.calcStart, h.calcEnd
+	}
+	return c.scheduleBounds(p)
+}
+
+func (c Calendar) scheduleBounds(p Period) (start, end string) {
 	start = max(p.StartDate, c.BookStartDate, c.VATStartDate)
 	end = p.EndDate
 	if c.VATEndDate != "" {
@@ -60,21 +75,35 @@ func LoadCalendar(ctx context.Context, q ledger.Querier) (Calendar, error) {
 	if dateErr := c.ValidateDates(); dateErr != nil {
 		return Calendar{}, dateErr
 	}
-	rows, err := q.QueryContext(ctx, `SELECT period FROM deadlines WHERE kind = 'vat' AND status = 'done'`)
+	rows, err := q.QueryContext(ctx, `SELECT s.period, s.period_kind, s.period_start, s.due_date, s.calc_start, s.calc_end
+		FROM vat_return_snapshots s
+		WHERE s.revision = (SELECT MAX(revision) FROM vat_return_snapshots WHERE period=s.period)
+		UNION ALL
+		SELECT d.period, '', '', d.due_date, '', '' FROM deadlines d WHERE d.kind='vat'
+		AND (d.status='done' OR EXISTS (
+			SELECT 1 FROM period_lock_reasons l WHERE l.reason='vat_filing' AND l.ref=d.period))
+		AND NOT EXISTS (SELECT 1 FROM vat_return_snapshots s WHERE s.period=d.period)
+		ORDER BY 1`)
 	if err != nil {
 		return Calendar{}, fmt.Errorf("load VAT history: %w", err)
 	}
 	defer rows.Close()
 	c.filedMonths = make(map[string]string)
+	c.history = make(map[string]historicalPeriod)
 	for rows.Next() {
-		var code string
-		if err := rows.Scan(&code); err != nil {
+		var code, kind, start, due, calcStart, calcEnd string
+		if err := rows.Scan(&code, &kind, &start, &due, &calcStart, &calcEnd); err != nil {
 			return Calendar{}, err
 		}
 		p, err := decodePeriod(code)
 		if err != nil {
 			return Calendar{}, err
 		}
+		if kind != "" && (p.Kind != kind || p.StartDate != start) {
+			return Calendar{}, fmt.Errorf("inconsistent VAT period history for %q", code)
+		}
+		p.DueDate = due
+		c.history[p.Code] = historicalPeriod{p, calcStart, calcEnd}
 		for _, month := range p.Months {
 			c.filedMonths[month] = p.Code
 		}
@@ -101,23 +130,37 @@ func (c Calendar) Periods(years []int, today time.Time) ([]Period, error) {
 			continue
 		}
 		seen[y] = true
+		prefix := fmt.Sprintf("%04d-", y)
+		var periods []Period
 		for m := time.December; m >= time.January; {
 			p, err := PeriodForDate(c.VATPeriod, time.Date(y, m, 1, 0, 0, 0, 0, time.UTC))
 			if err != nil {
 				return nil, err
 			}
-			if c.scheduled(p, today) {
-				out = append(out, p)
+			if _, historical := c.history[p.Code]; !historical && c.scheduled(p, today) {
+				periods = append(periods, p)
 			}
 			m -= time.Month(len(p.Months))
 		}
+		for _, h := range c.history {
+			if strings.HasPrefix(h.period.StartDate, prefix) {
+				periods = append(periods, h.period)
+			}
+		}
+		sort.Slice(periods, func(i, j int) bool {
+			if periods[i].EndDate != periods[j].EndDate {
+				return periods[i].EndDate > periods[j].EndDate
+			}
+			return periods[i].Code < periods[j].Code
+		})
+		out = append(out, periods...)
 	}
 	return out, nil
 }
 
 func (c Calendar) scheduled(p Period, today time.Time) bool {
-	start, end := c.ReturnBounds(p)
-	if !c.VATRegistered || p.Kind != c.VATPeriod || start > end || start > today.Format(time.DateOnly) {
+	start, end := c.scheduleBounds(p)
+	if (!c.VATRegistered && c.VATEndDate == "") || p.Kind != c.VATPeriod || start > end || start > today.Format(time.DateOnly) {
 		return false
 	}
 	// Do not generate replacement reminders for months already covered under
@@ -134,6 +177,9 @@ func (c Calendar) ParsePeriod(code string, today time.Time) (Period, error) {
 	p, err := decodePeriod(code)
 	if err != nil {
 		return Period{}, err
+	}
+	if h, ok := c.history[p.Code]; ok {
+		return h.period, nil
 	}
 	if !c.scheduled(p, today) {
 		return Period{}, fmt.Errorf("VAT period %q is outside the company schedule", code)

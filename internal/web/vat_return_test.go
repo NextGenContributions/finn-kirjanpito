@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	htmlpkg "html"
 	"mime/multipart"
 	"net/http"
@@ -14,12 +15,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing/invoicingtest"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tools"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 )
@@ -36,6 +39,100 @@ var (
 		return out
 	}
 )
+
+func TestHistoricalVATReturnSurvivesCompanyVATChanges(t *testing.T) {
+	for _, mode := range []string{"monthly", "deregistered"} {
+		t.Run(mode, func(t *testing.T) {
+			s, db, _, _ := booksTestServer(t)
+			session := archiveSession(t, s, "vat-history@example.com", "admin")
+			ctx, now := t.Context(), time.Now().UTC()
+			year := now.Year() - 1
+			code := fmt.Sprintf("%d-Q4", year)
+			path := "/vat/" + code
+			admin, err := auth.LookupSession(ctx, db, session.cookie)
+			if err != nil {
+				t.Fatal(err)
+			}
+			execBooksFixture(t, db, `UPDATE company SET vat_period='quarterly'`)
+			account := func(code string) int64 {
+				t.Helper()
+				a, accountErr := ledger.GetAccountByCode(ctx, db, code)
+				if accountErr != nil {
+					t.Fatal(accountErr)
+				}
+				return a.ID
+			}
+			bank, sales, vatControl := account("1910"), account("4000"), account("2960")
+			postSale := func(day int) {
+				t.Helper()
+				tx, beginErr := db.BeginTx(ctx, nil)
+				if beginErr != nil {
+					t.Fatal(beginErr)
+				}
+				defer tx.Rollback()
+				_, postErr := tax.PostManualEntry(ctx, tx, ledger.EntryInput{Date: fmt.Sprintf("%d-12-%02d", year, day),
+					Description: "Cash sale", SourceType: ledger.SourceManual, SupportReference: "Original receipt", Lines: []ledger.PostingInput{
+						{AccountID: bank, DebitCents: 12_550},
+						{AccountID: sales, CreditCents: 10_000},
+						{AccountID: vatControl, CreditCents: 2550, VAT: &ledger.PostingVAT{
+							Class: ledger.VATClassOutputDomestic, RateBP: 2550, BaseCents: 10_000}},
+					}})
+				if postErr != nil {
+					t.Fatal(postErr)
+				}
+				if commitErr := tx.Commit(); commitErr != nil {
+					t.Fatal(commitErr)
+				}
+			}
+			postSale(10)
+			p, err := vat.ParsePeriod(ctx, db, code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := vat.ComputeReturn(ctx, db, p, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, confirmErr := vat.ConfirmReturn(ctx, db, p, &admin.User.ID, r.InputDigest); confirmErr != nil {
+				t.Fatal(confirmErr)
+			}
+			if mode == "deregistered" {
+				execBooksFixture(t, db, `UPDATE company SET vat_registered=0, vat_end_date=?`, p.EndDate)
+			} else {
+				execBooksFixture(t, db, `UPDATE company SET vat_period='monthly'`)
+			}
+			list := archiveRequest(s, session, http.MethodGet, "/vat", "", nil)
+			if list.Code != http.StatusOK || strings.Count(list.Body.String(), `href="`+path+`">`+code+`</a>`) != 1 {
+				t.Fatalf("GET /vat: %d; want one row for %s", list.Code, code)
+			}
+			detail := archiveRequest(s, session, http.MethodGet, path, "", nil)
+			if detail.Code != http.StatusOK || !strings.Contains(detail.Body.String(), code) {
+				t.Fatalf("GET %s: %d", path, detail.Code)
+			}
+			if _, f, settleErr := vat.RecordSettlement(ctx, db, vat.SettlementInput{
+				Period: code, Date: fmt.Sprintf("%d-01-01", year+1), AmountCents: 2550, UserID: &admin.User.ID,
+			}); settleErr != nil || f.OutstandingCents != 0 {
+				t.Fatalf("historical settlement outstanding = %d (%v)", f.OutstandingCents, settleErr)
+			}
+			if reopenErr := vat.ReopenFiledPeriod(ctx, db, code, &admin.User.ID, "Missing receipt"); reopenErr != nil {
+				t.Fatal(reopenErr)
+			}
+			postSale(11)
+			p, err = vat.ParsePeriod(ctx, db, code)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err = vat.ComputeReturn(ctx, db, p, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if replacement, correctErr := vat.CorrectReturn(ctx, db, p, &admin.User.ID, "Book the missing receipt", r.InputDigest); correctErr != nil ||
+				replacement.Revision != 2 || replacement.NetPayableCents != 5100 {
+				t.Fatalf("R1 = %+v (%v)", replacement, correctErr)
+			}
+		})
+	}
+}
 
 func TestVATReturnPageMatchesToolAndConfirms(t *testing.T) {
 	srv, sqlDB := newTestServer(t)

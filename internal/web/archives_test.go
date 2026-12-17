@@ -3,14 +3,17 @@ package web
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/rand"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
@@ -51,17 +54,82 @@ func archivePost(s *Server, u archiveUser, path string, form url.Values) *httpte
 	return archiveRequest(s, u, http.MethodPost, path, "application/x-www-form-urlencoded", strings.NewReader(form.Encode()))
 }
 
-func archiveUpload(t *testing.T, s *Server, u archiveUser, path string, data []byte) *httptest.ResponseRecorder {
+func archiveUpload(t *testing.T, s *Server, u archiveUser, path string, data []byte, csrfInForm bool) *httptest.ResponseRecorder {
 	t.Helper()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
+	if csrfInForm {
+		if err := mw.WriteField("csrf_token", u.csrf); err != nil {
+			t.Fatal(err)
+		}
+		u.csrf = ""
+	}
 	part, err := mw.CreateFormFile("archive", "restored.zip")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = part.Write(data)
-	_ = mw.Close()
+	if _, err := part.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
 	return archiveRequest(s, u, http.MethodPost, path, mw.FormDataContentType(), &body)
+}
+
+func TestArchiveVerificationUploadHasDedicatedLimit(t *testing.T) {
+	s, db, _, _ := booksTestServer(t)
+	user := archiveSession(t, s, "archive-upload@example.com", "member")
+	ctx := t.Context()
+	bank, err := ledger.GetAccountByCode(ctx, db, "1910")
+	if err != nil {
+		t.Fatal(err)
+	}
+	equity, err := ledger.GetAccountByCode(ctx, db, "2080")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := ledger.CreateEntry(ctx, db, ledger.EntryInput{Date: "2026-05-01", Description: "Opening funding", SupportReference: "Board minutes",
+		Lines: []ledger.PostingInput{{AccountID: bank.ID, DebitCents: 100}, {AccountID: equity.ID, CreditCents: 100}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"scan-1.pdf", "scan-2.pdf"} {
+		data := make([]byte, 7<<20)
+		rand.Read(data)
+		copy(data, "%PDF-1.4\n")
+		if _, err := files.SaveVoucher(ctx, db, s.fileStore, &entry, nil, bytes.NewReader(data), name, 2026); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var bundle bytes.Buffer
+	if _, err := reports.WriteYearArchive(ctx, db, s.fileStore, &bundle, 2026, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Len() <= 13<<20 {
+		t.Fatalf("fixture is only %d bytes", bundle.Len())
+	}
+	const path = "/year-end/2026/archives/verify"
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	for _, csrfInForm := range []bool{true, false} {
+		if w := archiveUpload(t, s, user, path, bundle.Bytes(), csrfInForm); w.Code != http.StatusOK ||
+			!strings.Contains(w.Body.String(), "data-archive-ok") {
+			t.Fatalf("valid larger upload (CSRF in form: %t): %d %s", csrfInForm, w.Code, w.Body.String())
+		}
+		if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
+			t.Fatalf("multipart temporary files were not removed: %v (%v)", entries, err)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, path, nil)
+	req.ContentLength = maxArchiveUpload + 1
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=archive")
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: user.cookie})
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, req)
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized request: %d, want 413", w.Code)
+	}
 }
 
 func TestYearArchiveWebFlow(t *testing.T) {
@@ -134,13 +202,13 @@ func TestYearArchiveWebFlow(t *testing.T) {
 	if w = archivePost(s, member, page+"/"+int64Str(rec.ID)+"/verify", nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "data-archive-ok") {
 		t.Fatalf("verify stored: %d", w.Code)
 	}
-	if w = archiveUpload(t, s, member, page+"/verify", data); !strings.Contains(w.Body.String(), "data-archive-ok") ||
+	if w = archiveUpload(t, s, member, page+"/verify", data, true); !strings.Contains(w.Body.String(), "data-archive-ok") ||
 		!regexp.MustCompile(`archive #`+int64Str(rec.ID)).MatchString(w.Body.String()) {
 		t.Fatalf("verify upload:\n%s", w.Body.String())
 	}
 	bundle := readBooksZIP(t, data)
 	tampered := rewriteBundle(t, bundle, "ledger/journal.csv", append(bundle["ledger/journal.csv"], "x\r\n"...))
-	if w = archiveUpload(t, s, member, page+"/verify", tampered); !strings.Contains(w.Body.String(), "data-archive-failed") ||
+	if w = archiveUpload(t, s, member, page+"/verify", tampered, true); !strings.Contains(w.Body.String(), "data-archive-failed") ||
 		!strings.Contains(w.Body.String(), "ledger/journal.csv") {
 		t.Fatalf("tampered upload not reported:\n%s", w.Body.String())
 	}

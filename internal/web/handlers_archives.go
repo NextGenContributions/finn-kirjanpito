@@ -14,8 +14,10 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
 )
 
-// maxArchiveUpload bounds an archive uploaded for verification.
-const maxArchiveUpload = 1 << 30
+const (
+	maxArchiveUpload       = 256 << 20 // Includes multipart framing.
+	archiveMultipartMemory = 1 << 20
+)
 
 type yearArchivesView struct {
 	baseView
@@ -165,6 +167,15 @@ func (s *Server) handleYearArchiveVerifyUpload(w http.ResponseWriter, r *http.Re
 		return
 	}
 	lang := i18n.DetectLang(r)
+	if parseErr := r.ParseMultipartForm(archiveMultipartMemory); parseErr != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(parseErr, &tooLarge) {
+			http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+			return
+		}
+		s.renderYearArchives(w, r, http.StatusUnprocessableEntity, year, "archive.err_upload", yearArchivesView{})
+		return
+	}
 	file, header, err := r.FormFile("archive")
 	if err != nil || header.Size <= 0 || header.Size > maxArchiveUpload {
 		s.renderYearArchives(w, r, http.StatusUnprocessableEntity, year, "archive.err_upload", yearArchivesView{})

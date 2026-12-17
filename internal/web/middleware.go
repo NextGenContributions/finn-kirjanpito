@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"mime"
 	"net"
@@ -87,6 +88,12 @@ func securityHeaders(next http.Handler) http.Handler {
 
 const maxMultipartMemory = 13 << 20
 
+func isArchiveVerifyUpload(r *http.Request) bool {
+	path, ok := strings.CutPrefix(r.URL.Path, "/year-end/")
+	year, suffix, found := strings.Cut(path, "/")
+	return r.Method == http.MethodPost && ok && found && year != "" && suffix == "archives/verify"
+}
+
 // withSessionAndCSRF loads any active session and enforces CSRF on mutating HTTP methods.
 func (s *Server) withSessionAndCSRF(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -103,8 +110,17 @@ func (s *Server) withSessionAndCSRF(next http.Handler) http.Handler {
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
+		archiveUpload := isArchiveVerifyUpload(r)
 		if isMultipartForm(r) {
-			r.Body = http.MaxBytesReader(w, r.Body, maxMultipartMemory)
+			limit := int64(maxMultipartMemory)
+			if archiveUpload {
+				limit = maxArchiveUpload
+				if r.ContentLength > limit {
+					http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+					return
+				}
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			defer func() {
 				if r.MultipartForm != nil {
 					_ = r.MultipartForm.RemoveAll()
@@ -130,6 +146,10 @@ func (s *Server) withSessionAndCSRF(next http.Handler) http.Handler {
 		}
 
 		if !hasSession {
+			if archiveUpload {
+				http.Error(w, i18n.T(i18n.DetectLang(r), "err.csrf"), http.StatusForbidden)
+				return
+			}
 			if c, err := r.Cookie(csrfCookieName); err == nil && c.Value != "" {
 				expectedCSRF = c.Value
 			} else if r.Method == http.MethodGet || r.Method == http.MethodHead {
@@ -153,7 +173,12 @@ func (s *Server) withSessionAndCSRF(next http.Handler) http.Handler {
 		}
 
 		if isMutatingMethod(r.Method) {
-			provided := extractCSRFToken(r)
+			provided, err := extractCSRFToken(r, archiveUpload)
+			var tooLarge *http.MaxBytesError
+			if archiveUpload && errors.As(err, &tooLarge) {
+				http.Error(w, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
+				return
+			}
 			if !auth.VerifyCSRF(expectedCSRF, provided) {
 				lang := i18n.DetectLang(r)
 				http.Error(w, i18n.T(lang, "err.csrf"), http.StatusForbidden)
@@ -161,7 +186,8 @@ func (s *Server) withSessionAndCSRF(next http.Handler) http.Handler {
 			}
 		}
 
-		next.ServeHTTP(w, r.WithContext(ctx))
+		r = r.WithContext(ctx)
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -174,16 +200,22 @@ func isMutatingMethod(method string) bool {
 	}
 }
 
-func extractCSRFToken(r *http.Request) string {
+func extractCSRFToken(r *http.Request, archiveUpload bool) (string, error) {
 	if hdr := r.Header.Get("X-CSRF-Token"); hdr != "" {
-		return hdr
+		return hdr, nil
 	}
 	if isMultipartForm(r) {
-		_ = r.ParseMultipartForm(maxMultipartMemory)
-	} else {
-		_ = r.ParseForm()
+		memory := int64(maxMultipartMemory)
+		if archiveUpload {
+			memory = archiveMultipartMemory
+		}
+		if err := r.ParseMultipartForm(memory); err != nil {
+			return "", err
+		}
+	} else if err := r.ParseForm(); err != nil {
+		return "", err
 	}
-	return r.FormValue("csrf_token")
+	return r.FormValue("csrf_token"), nil
 }
 
 func isMultipartForm(r *http.Request) bool {

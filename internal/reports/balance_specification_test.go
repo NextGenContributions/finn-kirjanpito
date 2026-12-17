@@ -33,6 +33,46 @@ func findSpecAccount(t *testing.T, s BalanceSpecification, code string) *Balance
 	return nil
 }
 
+func TestVATRefundPresentedAsYearEndReceivable(t *testing.T) {
+	ctx, db := t.Context(), setupReportsDB(t)
+	admin := scheduleAdmin(t, db)
+	if _, err := invoicingtest.PostPurchase(t, db, invoicing.PurchaseInvoiceInput{
+		SupplierName: "Supplier Oy", Date: "2025-12-10", DueDate: "2025-12-24", VATTreatment: "domestic",
+		Lines: []invoicing.PurchaseLineInput{{Description: "Services", AccountID: accountID(t, db, "6100"),
+			QtyMilli: 1000, UnitPriceCents: 392_157, VATRateBP: 2550}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := vat.ParsePeriod(ctx, db, "2025-Q4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := vat.ComputeReturn(ctx, db, p, time.Now())
+	if err != nil || r.NetPayableCents != -100_000 {
+		t.Fatalf("refund = %d (%v)", r.NetPayableCents, err)
+	}
+	if _, confirmErr := vat.ConfirmReturn(ctx, db, p, admin, r.InputDigest); confirmErr != nil {
+		t.Fatal(confirmErr)
+	}
+	bs, err := PMABalanceSheet(ctx, db, "2025-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bs.Balanced || bs.TotalAssetsCents != 100_000 || bs.TotalLiabilitiesCents != 492_157 ||
+		!slices.ContainsFunc(bs.AssetLines, func(line PMALine) bool {
+			return line.Key == "receivables" && slices.ContainsFunc(line.Accounts, func(a PMAAccountAmount) bool {
+				return a.Code == "2960" && a.AmountCents == 100_000
+			})
+		}) {
+		t.Fatalf("unexpected PMA presentation: %+v", bs)
+	}
+	spec := loadSpec(t, db, 2025)
+	if a := findSpecAccount(t, spec, "2960"); a.StatementCents != 100_000 || a.StatementDifference != 0 ||
+		spec.AssetDifferenceCents != 0 || spec.EquityLiabDifferenceCents != 0 {
+		t.Fatalf("specification does not tie to reclassified settlement balance: %+v", a)
+	}
+}
+
 func TestBalanceSpecificationHistoricalItemsAndControls(t *testing.T) {
 	ctx, db := t.Context(), setupReportsDB(t)
 	id, err := invoicing.CreateSalesDraft(ctx, db, invoicing.SalesInvoiceInput{

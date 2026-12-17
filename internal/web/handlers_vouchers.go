@@ -36,11 +36,13 @@ func (s *Server) handleFileGet(w http.ResponseWriter, r *http.Request) {
 		var allowed bool
 		if err = s.db.QueryRowContext(r.Context(), `SELECT EXISTS(
 			SELECT 1 FROM purchase_documents p JOIN purchase_drafts d ON d.id=p.draft_id
-			WHERE p.voucher_id=? AND d.owner_id=? AND p.removed_at IS NULL AND d.status='staged')
-			OR EXISTS (SELECT 1 FROM purchase_invoices WHERE voucher_id=?)
-			OR EXISTS (SELECT 1 FROM vat_return_submissions WHERE receipt_voucher_id=? OR acceptance_voucher_id=?)`,
-			id, currentUserID(r), id, id, id).Scan(&allowed); err != nil {
-			slog.Error("check staged receipt", "error", err)
+			WHERE p.voucher_id=?1 AND d.owner_id=?2 AND p.removed_at IS NULL AND d.status='staged')
+			OR EXISTS (SELECT 1 FROM purchase_invoices WHERE voucher_id=?1)
+			OR EXISTS (SELECT 1 FROM vat_return_submissions WHERE receipt_voucher_id=?1 OR acceptance_voucher_id=?1)
+			OR EXISTS (SELECT 1 FROM eu_sales_list_evidence WHERE voucher_id=?1)
+			OR EXISTS (SELECT 1 FROM statutory_filing_events WHERE voucher_id=?1)`,
+			id, currentUserID(r)).Scan(&allowed); err != nil {
+			slog.Error("check voucher access", "error", err)
 			http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
 			return
 		}

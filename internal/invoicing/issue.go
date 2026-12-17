@@ -345,7 +345,7 @@ func abs(v int64) int64 {
 // name, a well-formed other-EU VAT ID for intra-EU supplies, buyer address
 // for cross-border supplies and full domestic invoices, dates and terms,
 // lines, the per-rate breakdown and the statutory legend of every line code.
-func validateSnapshot(s DocumentSnapshot) error {
+func validateSnapshot(s DocumentSnapshot, legacyCredit bool) error {
 	var fields []FieldError
 	add := func(field, problem string, line int) {
 		fields = append(fields, FieldError{Field: field, Problem: problem, Line: line})
@@ -394,7 +394,7 @@ func validateSnapshot(s DocumentSnapshot) error {
 			add("buyer.vat_id", problem, 0)
 		}
 	}
-	if s.Buyer.Address == "" && (crossBorder || (s.SellerVATLiable && abs(s.TotalGrossCents) > SimplifiedInvoiceLimitCents)) {
+	if !legacyCredit && s.Buyer.Address == "" && (crossBorder || (s.SellerVATLiable && abs(s.TotalGrossCents) > SimplifiedInvoiceLimitCents)) {
 		add("buyer.address", "required", 0)
 	}
 
@@ -547,8 +547,8 @@ func sha256Hex(b []byte) string {
 
 // freezeDocument validates the snapshot, renders it and stores the snapshot
 // and rendered copy with their hashes inside tx.
-func freezeDocument(ctx context.Context, tx *sql.Tx, s DocumentSnapshot, docID int64, userID *int64) (IssuedDocument, error) {
-	if err := validateSnapshot(s); err != nil {
+func freezeDocument(ctx context.Context, tx *sql.Tx, s DocumentSnapshot, docID int64, userID *int64, legacyCredit bool) (IssuedDocument, error) {
+	if err := validateSnapshot(s, legacyCredit); err != nil {
 		return IssuedDocument{}, err
 	}
 	snap, err := json.Marshal(s)
@@ -620,18 +620,18 @@ func PreviewInvoiceSnapshot(ctx context.Context, q ledger.Querier, id int64) (Do
 	s.Draft = d.Status == "draft"
 	s.Reconstructed = !s.Draft
 	if d.Legacy() {
-		s.LegalNotes = legacyLegalNotes(d, comp)
+		s.LegalNotes = legacyLegalNotes(d, comp.VATRegistered)
 	}
 	return s, nil
 }
 
 // legacyLegalNotes reproduces the pre-classification print legends.
-func legacyLegalNotes(d SalesInvoiceDetail, comp CompanyProfile) []LegalNote {
+func legacyLegalNotes(d SalesInvoiceDetail, vatRegistered bool) []LegalNote {
 	t := func(key string) LegalNote { return LegalNote{Key: key, Text: i18n.T(DocumentLang, key)} }
 	switch {
 	case d.VATScopeReason == "outside_vat_interval":
 		return []LegalNote{t("sales.outside_vat")}
-	case d.VATScopeReason == "not_registered" || (!comp.VATRegistered && d.TotalVATCents == 0):
+	case d.VATScopeReason == "not_registered" || (!vatRegistered && d.TotalVATCents == 0):
 		return []LegalNote{t("sales.print_non_vat_note")}
 	case d.VATTreatment == "eu_b2b":
 		return []LegalNote{t("sales.print_rc_note")}

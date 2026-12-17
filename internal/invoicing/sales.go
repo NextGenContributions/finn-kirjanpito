@@ -280,13 +280,13 @@ func (c CompanyProfile) Calendar() tax.Calendar {
 }
 
 func (c CompanyProfile) salesVATScopeReason(date string) string {
+	if c.Calendar().VATLiable(date) {
+		return ""
+	}
 	if !c.VATRegistered {
 		return "not_registered"
 	}
-	if !c.Calendar().VATLiable(date) {
-		return "outside_vat_interval"
-	}
-	return ""
+	return "outside_vat_interval"
 }
 
 // LoadCompanyProfile loads the singleton company record.
@@ -608,7 +608,7 @@ func FinaliseSalesInvoice(ctx context.Context, db *sql.DB, id int64, userID *int
 	}
 	issuedAt := time.Now().UTC().Format(time.RFC3339)
 	snap := buildInvoiceSnapshot(detail, comp, detail.Contact, invNumber, issuedAt)
-	if err = validateSnapshot(snap); err != nil {
+	if err = validateSnapshot(snap, false); err != nil {
 		return "", err
 	}
 	ref, err := assignPaymentReference(ctx, tx, comp.PaymentReferenceBase, detail.PaymentReferenceOverride, &id, nil)
@@ -644,7 +644,7 @@ func FinaliseSalesInvoice(ctx context.Context, db *sql.DB, id int64, userID *int
 	); err != nil {
 		return "", fmt.Errorf("update finalised sales invoice: %w", err)
 	}
-	if _, err := freezeDocument(ctx, tx, snap, id, userID); err != nil {
+	if _, err := freezeDocument(ctx, tx, snap, id, userID, false); err != nil {
 		return "", err
 	}
 	if err := ledger.WriteAudit(ctx, tx, userID, "sales_invoice_finalised", "sales_invoices", &id, invNumber); err != nil {

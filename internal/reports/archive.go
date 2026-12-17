@@ -70,17 +70,24 @@ const (
 	archiveCreditsSQL   = `SELECT id FROM sales_credit_notes WHERE date BETWEEN ?1 AND ?2`
 	archivePurchasesSQL = `SELECT id FROM purchase_invoices WHERE date BETWEEN ?1 AND ?2`
 	archiveDraftsSQL    = `SELECT id FROM purchase_drafts WHERE invoice_id IN (` + archivePurchasesSQL + `)`
-	archiveVATSQL       = `SELECT id FROM vat_return_snapshots WHERE period_start BETWEEN ?1 AND ?2`
+	archiveVATSQL       = `SELECT id FROM vat_return_snapshots WHERE period_start <= ?2 AND period_end >= ?1`
 	archiveEUSQL        = `SELECT id FROM eu_sales_list_revisions WHERE period BETWEEN substr(?1, 1, 7) AND substr(?2, 1, 7)`
 	archiveOpeningSQL   = `SELECT id FROM opening_balances WHERE status <> 'draft' AND (cutover_date BETWEEN ?1 AND ?2
 		OR journal_entry_id IN (` + archiveEntriesSQL + `))`
 	archiveBankSQL = `SELECT id FROM bank_imports WHERE (period_start <> '' AND period_start <= ?2 AND period_end >= ?1)
 		OR id IN (SELECT import_id FROM bank_transactions WHERE import_id IS NOT NULL AND date BETWEEN ?1 AND ?2)`
+	archiveLocksSQL = `SELECT id, period, reason, ref FROM period_lock_reasons WHERE period BETWEEN substr(?1, 1, 7) AND substr(?2, 1, 7)`
 	// Audit entries about archived records. Token and assistant conversation
-	// identifiers are deliberately not exported.
+	// identifiers are deliberately not exported. Lock audit rows without IDs
+	// encode the affected month or lock reference at the start of their detail.
+	archiveLockDetail = `CASE WHEN a.actor_source = 'mcp' AND instr(a.detail, ' — ') > 0 AND substr(a.detail, 1, 5) = 'MCP: '
+		THEN substr(a.detail, instr(a.detail, ' — ') + 3) ELSE a.detail END`
 	archiveAuditWhere = `(a.entity IN ('journal_entries', 'postings') AND a.entity_id IN (` + archiveEntriesSQL + `)
 		OR a.entity = 'postings' AND a.entity_id IN (SELECT id FROM postings WHERE entry_id IN (` + archiveEntriesSQL + `))
 		OR a.entity = 'sales_invoices' AND a.entity_id IN (` + archiveSalesSQL + `)
+		OR a.entity = 'sales_credit_notes' AND a.entity_id IN (` + archiveCreditsSQL + `)
+		OR a.entity = 'payment_allocations' AND a.entity_id IN (
+			SELECT id FROM payment_allocations WHERE date BETWEEN ?1 AND ?2 OR reversal_entry_id IN (` + archiveEntriesSQL + `))
 		OR a.entity = 'purchase_invoices' AND a.entity_id IN (` + archivePurchasesSQL + `)
 		OR a.entity = 'purchase_drafts' AND a.entity_id IN (` + archiveDraftsSQL + `)
 		OR a.entity = 'vat_return_snapshots' AND a.entity_id IN (` + archiveVATSQL + `)
@@ -93,6 +100,20 @@ const (
 		OR a.entity IN ('year_closings', 'year_end_notes') AND a.entity_id = ?3
 		OR a.entity = 'year_end_attestations' AND a.entity_id IN (SELECT id FROM year_end_attestations WHERE year = ?3)
 		OR a.entity = 'income_tax_postings' AND a.entity_id IN (SELECT id FROM income_tax_postings WHERE fy_year = ?3)
+		OR a.entity = 'income_tax_adjustments' AND a.entity_id IN (SELECT id FROM income_tax_adjustments WHERE fy_year = ?3)
+		OR a.entity = 'statutory_filing_events' AND a.entity_id IN (SELECT id FROM statutory_filing_events WHERE year = ?3)
+		OR a.entity = 'accrual_schedules' AND a.entity_id IN (SELECT id FROM accrual_schedules
+			WHERE (start_date <= ?2 AND end_date >= ?1) OR source_entry_id IN (` + archiveEntriesSQL + `)
+				OR initial_entry_id IN (` + archiveEntriesSQL + `) OR cancel_entry_id IN (` + archiveEntriesSQL + `))
+		OR a.entity = 'assets' AND a.entity_id IN (SELECT id FROM assets WHERE acquired_date <= ?2
+			AND (disposed_date IS NULL OR disposed_date = '' OR disposed_date >= ?1))
+		OR a.entity = 'asset_depreciations' AND a.entity_id IN (` + archiveEntriesSQL + `)
+		OR a.entity = 'period_lock_reasons' AND EXISTS (SELECT 1 FROM (` + archiveLocksSQL + `) l
+			WHERE a.entity_id = l.id OR (a.entity_id IS NULL AND (
+				(a.action IN ('period_locked', 'period_unlocked') AND substr(` + archiveLockDetail + `, 1, 7) = l.period)
+				OR (a.action = 'period_lock_released' AND instr(` + archiveLockDetail + `, l.reason ||
+					CASE WHEN l.ref = '' THEN '' ELSE ' ' || l.ref END || ': ') = 1)
+				OR (a.action = 'vat_period_reopened' AND l.reason = 'vat_filing' AND instr(` + archiveLockDetail + `, l.ref || ' — ') = 1))))
 		OR a.entity = 'opening_balances' AND a.entity_id IN (` + archiveOpeningSQL + `)
 		OR a.entity = 'bank_imports' AND a.entity_id IN (` + archiveBankSQL + `))`
 )

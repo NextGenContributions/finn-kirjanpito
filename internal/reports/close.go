@@ -264,24 +264,14 @@ func getReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Ti
 	rd.Warnings = append(rd.Warnings, warnings...)
 
 	// 5. Bank reconciliation.
-	g = newGate(GateBank)
-	g.FixURL = "/bank"
-	var unmatched, unmatchedSum int64
-	// A partly allocated row stays open for its unapplied remainder only.
-	if err = q.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(amount_cents - (CASE WHEN amount_cents < 0 THEN -1 ELSE 1 END) *
-		COALESCE((SELECT SUM(a.bank_amount_cents) FROM payment_allocations a WHERE a.bank_txn_id = t.id AND a.reversal_entry_id IS NULL), 0)), 0)
-		FROM bank_transactions t
-		WHERE deleted_at IS NULL AND matched_type = '' AND date >= ? AND date <= ?`, start, end).Scan(&unmatched, &unmatchedSum); err != nil {
-		return Readiness{}, fmt.Errorf("count unmatched bank rows: %w", err)
-	}
-	if unmatched == 0 {
-		g.set(GatePass, "yearend.gd_bank_ok")
-	} else {
-		g.Attestable = true
-		g.Basis = fmt.Sprintf("unmatched=%d;sum=%d", unmatched, unmatchedSum)
-		g.set(GateFail, "yearend.gd_bank_open", unmatched, eur(unmatchedSum))
+	g, warning, err := bankGate(ctx, q, start, end)
+	if err != nil {
+		return Readiness{}, err
 	}
 	rd.Gates = append(rd.Gates, g)
+	if warning != nil {
+		rd.Warnings = append(rd.Warnings, *warning)
+	}
 
 	// 6. Purchase and journal evidence.
 	g = newGate(GatePurchaseEvidence)
@@ -409,6 +399,85 @@ func getReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Ti
 	return rd, nil
 }
 
+func bankGate(ctx context.Context, q ledger.Querier, start, end string) (ReadinessGate, *ReadinessWarning, error) {
+	g := newGate(GateBank)
+	g.FixURL = "/bank"
+	var unmatched, unmatchedSum, ignored int64
+	// A partly allocated row stays open for its unapplied remainder only.
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE matched_type=''),
+		COALESCE(SUM(amount_cents - (CASE WHEN amount_cents < 0 THEN -1 ELSE 1 END) *
+			COALESCE((SELECT SUM(a.bank_amount_cents) FROM payment_allocations a WHERE a.bank_txn_id=t.id AND a.reversal_entry_id IS NULL), 0))
+			FILTER (WHERE matched_type=''), 0),
+		COUNT(*) FILTER (WHERE matched_type='ignored')
+		FROM bank_transactions t
+		WHERE deleted_at IS NULL AND matched_type IN ('', 'ignored') AND date BETWEEN ?1 AND ?2`,
+		start, end).Scan(&unmatched, &unmatchedSum, &ignored); err != nil {
+		return g, nil, fmt.Errorf("count unreconciled bank rows: %w", err)
+	}
+	imports, differences, err := bankStatementDifferences(ctx, q, start, end)
+	if err != nil {
+		return g, nil, err
+	}
+	switch {
+	case ignored > 0 || len(differences) > 0:
+		g.Attestable = true
+		g.Basis = fmt.Sprintf("unmatched=%d;sum=%d;ignored=%d;statements=%s", unmatched, unmatchedSum, ignored, strings.Join(differences, ","))
+		g.set(GateFail, "yearend.gd_bank_review", unmatched, eur(unmatchedSum), ignored, len(differences))
+	case unmatched > 0:
+		g.Attestable = true
+		g.Basis = fmt.Sprintf("unmatched=%d;sum=%d", unmatched, unmatchedSum)
+		g.set(GateFail, "yearend.gd_bank_open", unmatched, eur(unmatchedSum))
+	default:
+		g.set(GatePass, "yearend.gd_bank_ok")
+	}
+	if imports == 0 {
+		var movements bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM postings p
+			JOIN journal_entries j ON j.id=p.entry_id JOIN accounts a ON a.id=p.account_id
+			WHERE a.code='1910' AND j.date BETWEEN ? AND ?)`, start, end).Scan(&movements); err != nil {
+			return g, nil, fmt.Errorf("check movements without bank statements: %w", err)
+		}
+		if movements {
+			w := newWarning("bank_without_statements", g.FixURL, "yearend.gw_bank_without_statements")
+			return g, &w, nil
+		}
+	}
+	return g, nil, nil
+}
+
+func bankStatementDifferences(ctx context.Context, q ledger.Querier, start, end string) (int, []string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT i.id, COALESCE(i.source_difference_cents,0), i.statement_closing_cents,
+		i.explained_ledger_cents, (SELECT COALESCE(SUM(p.debit_cents-p.credit_cents),0)
+			FROM postings p JOIN accounts a ON a.id=p.account_id JOIN journal_entries j ON j.id=p.entry_id
+			WHERE a.code='1910' AND (i.period_end='' OR j.date<=i.period_end))
+		FROM bank_imports i WHERE i.deleted_at IS NULL AND (
+			(i.period_start<>'' AND i.period_start<=?2 AND i.period_end>=?1)
+			OR EXISTS (SELECT 1 FROM bank_transactions t WHERE t.import_id=i.id AND t.deleted_at IS NULL AND t.date BETWEEN ?1 AND ?2))
+		ORDER BY i.id`, start, end)
+	if err != nil {
+		return 0, nil, fmt.Errorf("query bank statements for close: %w", err)
+	}
+	defer rows.Close()
+	var count int
+	var differences []string
+	for rows.Next() {
+		var id, source, cutoff int64
+		var closing, explained sql.NullInt64
+		if err := rows.Scan(&id, &source, &closing, &explained, &cutoff); err != nil {
+			return 0, nil, fmt.Errorf("read bank statement for close: %w", err)
+		}
+		count++
+		if (source != 0 || (closing.Valid && closing.Int64 != cutoff)) && (!explained.Valid || explained.Int64 != cutoff) {
+			statement := "-"
+			if closing.Valid {
+				statement = fmt.Sprint(closing.Int64)
+			}
+			differences = append(differences, fmt.Sprintf("%d:ledger=%d/closing=%s/source_diff=%d", id, cutoff, statement, source))
+		}
+	}
+	return count, differences, rows.Err()
+}
+
 func incomeTaxGate(ctx context.Context, q ledger.Querier, fyYear int, is IncomeStatementReport, now time.Time) (ReadinessGate, error) {
 	g := newGate(GateTax)
 	g.FixURL = fmt.Sprintf("/year-end/%d/income-tax", fyYear)
@@ -446,7 +515,7 @@ func derefID(id *int64) int64 {
 func vatGate(ctx context.Context, q ledger.Querier, cal tax.Calendar, start, end string, now time.Time) (ReadinessGate, []ReadinessWarning, error) {
 	g := newGate(GateVAT)
 	g.FixURL = "/vat"
-	if !cal.VATRegistered {
+	if !cal.VATRegistered && cal.VATEndDate == "" {
 		g.set(GateNotApplicable, "yearend.gd_vat_na")
 		return g, nil, nil
 	}

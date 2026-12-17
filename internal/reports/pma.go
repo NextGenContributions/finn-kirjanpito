@@ -272,6 +272,9 @@ func balanceSheetFromRows(asOfDate string, balances []pmaRow, unclosedPL int64) 
 		} else {
 			amt = credit - debit
 		}
+		if vatSettlementReceivable(code, accType, amt) {
+			group, amt = "receivables", -amt
+		}
 		if amt == 0 {
 			continue
 		}
@@ -328,4 +331,8 @@ func balanceSheetFromRows(asOfDate string, balances []pmaRow, unclosedPL int64) 
 	b.TotalEquityAndLiabilities = b.TotalEquityCents + b.TotalLiabilitiesCents
 	b.Balanced = b.TotalAssetsCents == b.TotalEquityAndLiabilities
 	return b
+}
+
+func vatSettlementReceivable(code, accountType string, balance int64) bool {
+	return code == "2960" && accountType == "liability" && balance < 0
 }

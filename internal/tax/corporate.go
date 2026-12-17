@@ -153,12 +153,13 @@ type LossUse struct {
 
 // CorporateTaxInput holds every fact the computation depends on.
 type CorporateTaxInput struct {
-	TaxYear       int                   `json:"tax_year"`
-	PreTaxCents   int64                 `json:"pre_tax_cents"`
-	Adjustments   []CorporateAdjustment `json:"adjustments"`
-	Losses        []LossLayer           `json:"losses"`
-	AdvancesCents int64                 `json:"advances_cents"`
-	ExpensedCents int64                 `json:"expensed_cents"`
+	TaxYear             int                   `json:"tax_year"`
+	PreTaxCents         int64                 `json:"pre_tax_cents"`
+	Adjustments         []CorporateAdjustment `json:"adjustments"`
+	Losses              []LossLayer           `json:"losses"`
+	AdvancesCents       int64                 `json:"advances_cents"`
+	ExpensedCents       int64                 `json:"expensed_cents"`
+	AccruedPayableCents int64                 `json:"accrued_payable_cents,omitempty"`
 }
 
 // CorporateTaxResult is the step-by-step computation.
@@ -177,6 +178,7 @@ type CorporateTaxResult struct {
 	TaxCents               int64     `json:"tax_cents"`
 	AdvancesCents          int64     `json:"advances_cents"`
 	ExpensedCents          int64     `json:"expensed_cents"`
+	AccruedPayableCents    int64     `json:"accrued_payable_cents,omitempty"`
 	// RemainingCents is positive when tax remains payable, negative when refundable.
 	RemainingCents int64 `json:"remaining_cents"`
 	// AdditionalExpenseCents is the tax expense still to book (tax − already expensed).
@@ -205,8 +207,9 @@ func ComputeCorporateTax(in CorporateTaxInput) (CorporateTaxResult, error) {
 	if err != nil {
 		return CorporateTaxResult{}, err
 	}
-	r := CorporateTaxResult{RateBP: bp, RateSource: source, PreTaxCents: in.PreTaxCents, AdvancesCents: in.AdvancesCents, ExpensedCents: in.ExpensedCents, LossUses: []LossUse{}}
-	for _, v := range []int64{in.PreTaxCents, in.AdvancesCents, in.ExpensedCents} {
+	r := CorporateTaxResult{RateBP: bp, RateSource: source, PreTaxCents: in.PreTaxCents, AdvancesCents: in.AdvancesCents,
+		ExpensedCents: in.ExpensedCents, AccruedPayableCents: in.AccruedPayableCents, LossUses: []LossUse{}}
+	for _, v := range []int64{in.PreTaxCents, in.AdvancesCents, in.ExpensedCents, in.AccruedPayableCents} {
 		if v > corpAmountLimit || v < -corpAmountLimit {
 			return CorporateTaxResult{}, ErrCorporateAmount
 		}
@@ -258,7 +261,7 @@ func ComputeCorporateTax(in CorporateTaxInput) (CorporateTaxResult, error) {
 
 func finishCorporate(r CorporateTaxResult) CorporateTaxResult {
 	r.AdditionalExpenseCents = r.TaxCents - r.ExpensedCents
-	r.RemainingCents = r.TaxCents - r.AdvancesCents - r.ExpensedCents
+	r.RemainingCents = r.AdditionalExpenseCents + r.AccruedPayableCents - r.AdvancesCents
 	if r.PreTaxCents > 0 {
 		r.EffectiveRateBP = int(math.Round(float64(r.TaxCents) * 10000 / float64(r.PreTaxCents)))
 	}

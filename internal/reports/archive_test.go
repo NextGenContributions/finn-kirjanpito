@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
 )
 
 const archiveHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -359,6 +361,135 @@ func TestYearArchiveIsReproducible(t *testing.T) {
 	_, c := writeTestArchive(t, f, 2026, time.Date(2027, 7, 1, 12, 0, 0, 0, time.UTC))
 	if c.Manifest.ArchiveChecksum == a.Manifest.ArchiveChecksum {
 		t.Fatal("changed books kept the same checksum")
+	}
+}
+
+func TestArchiveVerificationBoundsExpandedMembersAndCSVRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name, data, detail string
+		method             uint16
+		rows               *int64
+	}{
+		{"data.txt", strings.Repeat("ordinary repeated export row\n", 12_000), "compression ratio", zip.Deflate, nil},
+		{"data.csv", "header\n\"" + strings.Repeat("multiline CSV field\n", 60_000) + "\"\n", "CSV record too large", zip.Store, new(int64(1))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := []YearArchiveFile{{Path: tc.name, Size: int64(len(tc.data)), SHA256: sha256Hex([]byte(tc.data)), Rows: tc.rows}}
+			sums := archiveSumsBytes(files)
+			manifest, err := json.Marshal(YearArchiveManifest{
+				Format: YearArchiveFormat, FormatVersion: YearArchiveFormatVersion, Files: files, ArchiveChecksum: sha256Hex(sums),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var data bytes.Buffer
+			z := zip.NewWriter(&data)
+			w, err := z.CreateHeader(&zip.FileHeader{Name: tc.name, Method: tc.method})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(w, tc.data); err != nil {
+				t.Fatal(err)
+			}
+			for name, content := range map[string][]byte{archiveManifestName: manifest, archiveSumsName: sums} {
+				if err := writeArchiveBytes(z, name, content, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := z.Close(); err != nil {
+				t.Fatal(err)
+			}
+			r := verifyBytes(data.Bytes())
+			wantProblem(t, r, ArchiveProblemUnreadable, tc.name)
+			if !strings.Contains(r.String(), tc.detail) {
+				t.Fatalf("expected clear limit message: %s", r)
+			}
+		})
+	}
+}
+
+func TestNonCalendarArchiveIncludesOverlappingVATAndAuditWorkflows(t *testing.T) {
+	ctx, db := t.Context(), setupReportsDB(t)
+	admin := scheduleAdmin(t, db)
+	archiveExec(t, db, `UPDATE company SET fy_start_month=5`)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	issue := func() int64 {
+		t.Helper()
+		id, err := invoicing.CreateSalesDraft(ctx, db, invoicing.SalesInvoiceInput{
+			ContactID: &testCustomerID, Date: "2025-08-01", DueDate: "2025-08-15",
+			Lines: []invoicing.SalesLineInput{{Description: "Consulting", QtyMilli: 1000, UnitPriceCents: 10_000, VATRateBP: 2550}},
+		}, admin)
+		must(err)
+		_, err = invoicing.FinaliseSalesInvoice(ctx, db, id, admin)
+		must(err)
+		return id
+	}
+	_, err := invoicing.IssueCreditNote(ctx, db, issue(), invoicing.CreditNoteInput{Date: "2025-08-02", Reason: "Cancelled order"}, admin)
+	must(err)
+	_, err = invoicing.RecordManualPayment(ctx, db, invoicing.AllocationInput{
+		Direction: "sales", Date: "2025-08-03", Invoices: []invoicing.AllocationInvoice{{InvoiceID: issue(), AmountCents: 12_550}},
+	}, admin)
+	must(err)
+	_, cost := schedulePosting(t, db, admin, "2025-07-01", "6100", "1910", 10_000)
+	accrual, err := ledger.CreateAccrual(ctx, db, ledger.AccrualInput{
+		SourceKind: ledger.SourceManual, SourceLine: cost, Template: ledger.PrepaidExpense, StartDate: "2025-07-01", EndDate: "2025-08-31",
+	}, admin)
+	must(err)
+	_, err = ledger.RunAccrual(ctx, db, accrual, "2025-08-31", admin)
+	must(err)
+	for _, dispose := range []bool{true, false} {
+		_, posting := schedulePosting(t, db, admin, "2025-09-01", "1250", "1910", 20_000)
+		id, assetErr := CreateAsset(ctx, db, AssetInput{
+			Name: "Laptop", AcquiredDate: "2025-09-01", CostCents: 20_000, UsefulLifeYears: 4, AccountID: accountID(t, db, "1250"),
+			AcquisitionPostingID: posting,
+		}, admin)
+		must(assetErr)
+		if dispose {
+			_, disposalErr := DisposeAsset(ctx, db, DisposalInput{AssetID: id, Date: "2026-01-15", Reference: "Scrapped"}, admin)
+			must(disposalErr)
+		}
+	}
+	_, err = PostYearEndDepreciation(ctx, db, 2025, admin)
+	must(err)
+	_, err = AddIncomeTaxAdjustment(ctx, db, 2025, IncomeTaxAdjustmentInput{Category: "fines_penalties", BaseCents: 100}, admin)
+	must(err)
+	for _, code := range []string{"2025-Q1", "2025-Q2", "2025-Q3", "2025-Q4", "2026-Q1"} {
+		p, parseErr := vat.ParsePeriod(ctx, db, code)
+		must(parseErr)
+		r, computeErr := vat.ComputeReturn(ctx, db, p, time.Now())
+		must(computeErr)
+		_, confirmErr := vat.ConfirmReturn(ctx, db, p, admin, r.InputDigest)
+		must(confirmErr)
+	}
+	recordIncomeTax(t, db, 2025, admin)
+	_, err = PostYearEndClosing(ctx, db, 2025, admin)
+	must(err)
+	must(LockYear(ctx, db, 2025, admin, readySeal(t, db, 2025, admin, SealInput{})))
+	must(RecordAdoption(ctx, db, AdoptionInput{Year: 2025, AdoptedOn: "2026-06-02", UserID: admin}))
+	store := files.NewStore(t.TempDir())
+	must(RecordStatutoryFiling(ctx, db, store, FilingInput{
+		Year: 2025, Kind: FilingKindPRH, Stage: FilingSubmitted, Channel: "ytj", Date: "2026-06-03", Reference: "PRH-123", UserID: admin,
+	}))
+	data, _ := writeTestArchive(t, archiveFixture{db: db, store: store}, 2025, time.Now())
+	_, members := archiveMembers(t, data)
+	returns := string(members["vat/returns.csv"])
+	if !strings.Contains(returns, "2025-Q2") || strings.Contains(returns, "2025-Q1") {
+		t.Fatalf("wrong VAT overlap:\n%s", returns)
+	}
+	audit := string(members["audit/audit_log.csv"])
+	for _, pair := range []string{
+		"credit_note_issued,sales_credit_notes", "payment_allocated,payment_allocations", "accrual_created,accrual_schedules",
+		"asset_disposed,assets", "yearend_depreciation_posted,asset_depreciations", "income_tax_adjustment_added,income_tax_adjustments",
+		"yearend_filing_submitted,statutory_filing_events", "period_locked,period_lock_reasons",
+	} {
+		if !strings.Contains(audit, pair) {
+			t.Errorf("archive lacks %s", pair)
+		}
 	}
 }
 

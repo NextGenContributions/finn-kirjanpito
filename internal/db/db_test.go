@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/vat"
@@ -33,8 +34,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 30 {
-		t.Fatalf("schema_migrations count = %d, want 30", migCount)
+	if migCount != 31 {
+		t.Fatalf("schema_migrations count = %d, want 31", migCount)
 	}
 
 	var accCount int
@@ -362,6 +363,40 @@ func TestIssuanceMigrationBackfillsWithoutInventingSnapshots(t *testing.T) {
 		if _, execErr := database.Exec(stmt); execErr != nil {
 			t.Errorf("%s: %v", stmt, execErr)
 		}
+	}
+}
+
+func TestLegacyNonVATCompanyCanIssueCreditAfterUpgrade(t *testing.T) {
+	database := databaseBeforeMigration(t, "0012_company_calendar.sql")
+	if _, err := database.Exec(`
+		INSERT INTO company (id,name,business_id,vat_registered,vat_period,fy_start_month,created_at)
+			VALUES (1,'Legacy Oy','2345678-0',0,'monthly',1,'2025-01-01');
+		INSERT INTO journal_entries (id,number,date,period,description,source_type,source_id,created_at)
+			VALUES (1,1,'2025-12-10','2025-12','Invoice 2025-0001','sales_invoice',1,'2025-12-10');
+		INSERT INTO postings (entry_id,account_id,debit_cents,credit_cents)
+			SELECT 1,id,CASE WHEN code='1700' THEN 50000 ELSE 0 END,CASE WHEN code='4020' THEN 50000 ELSE 0 END
+			FROM accounts WHERE code IN ('1700','4020');
+		INSERT INTO sales_invoices (id,number,customer_name,date,due_date,status,total_net_cents,total_gross_cents,journal_entry_id,created_at)
+			VALUES (1,'2025-0001','No address on file','2025-12-10','2025-12-24','sent',50000,50000,1,'2025-12-10');
+		INSERT INTO sales_invoice_lines (invoice_id,description,qty_milli,unit_price_cents,vat_rate_bp,net_cents,vat_cents,gross_cents)
+			VALUES (1,'Services',1000,50000,0,50000,0,50000)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	note, err := invoicing.IssueCreditNote(ctx, database, 1, invoicing.CreditNoteInput{Date: "2026-01-10", Reason: "Cancelled order"}, nil)
+	if err != nil || !note.LegacyReversal || note.TotalGrossCents != -50_000 {
+		t.Fatalf("legacy credit = %+v (%v)", note.CreditNote, err)
+	}
+	doc, err := invoicing.GetIssuedDocument(ctx, database, invoicing.DocTypeSalesCreditNote, note.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := doc.Snapshot()
+	if err != nil || snap.SellerVATLiable || snap.VATScopeReason != "not_registered" || snap.Buyer.Address != "" {
+		t.Fatalf("legacy credit snapshot has unexpected VAT/address details: %+v (%v)", snap, err)
 	}
 }
 

@@ -516,7 +516,8 @@ func issueCreditNote(ctx context.Context, tx *sql.Tx, invoiceID int64, in Credit
 	if err != nil {
 		return CreditNoteDetail{}, err
 	}
-	if err = validateSnapshot(snap); err != nil {
+	legacyCredit := inv.Legacy() && note.LegacyReversal && orig == nil
+	if err = validateSnapshot(snap, legacyCredit); err != nil {
 		return CreditNoteDetail{}, err
 	}
 
@@ -576,7 +577,7 @@ func issueCreditNote(ctx context.Context, tx *sql.Tx, invoiceID int64, in Credit
 	}
 	note.PaymentReference, note.RFReference = ref.Reference, ref.RFReference
 	snap.Payment = &ref
-	if _, err = freezeDocument(ctx, tx, snap, note.ID, userID); err != nil {
+	if _, err = freezeDocument(ctx, tx, snap, note.ID, userID, legacyCredit); err != nil {
 		return CreditNoteDetail{}, err
 	}
 
@@ -685,6 +686,12 @@ func buildCreditSnapshot(inv SalesInvoiceDetail, orig *IssuedDocument, comp Comp
 			OriginalGross: inv.TotalGrossCents, RemainingBefore: remainingBefore,
 		},
 	}
+	if inv.Legacy() && inv.VATScopeReason == "" {
+		s.SellerVATLiable = inv.TotalVATCents > 0 || comp.Calendar().VATLiable(inv.Date)
+		if !s.SellerVATLiable {
+			s.VATScopeReason = "not_registered"
+		}
+	}
 	if orig != nil {
 		o, err := orig.Snapshot()
 		if err != nil {
@@ -713,7 +720,8 @@ func buildCreditSnapshot(inv SalesInvoiceDetail, orig *IssuedDocument, comp Comp
 	}
 	s.VATBreakdown = breakdownOf(s.Lines)
 	if inv.Legacy() {
-		s.LegalNotes = legacyLegalNotes(inv, comp)
+		inv.VATScopeReason = s.VATScopeReason
+		s.LegalNotes = legacyLegalNotes(inv, s.SellerVATLiable)
 	} else {
 		s.LegalNotes = legalNotesFor(s.Lines, s.VATScopeReason)
 	}
