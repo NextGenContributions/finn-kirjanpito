@@ -16,27 +16,29 @@ import (
 
 // Settings is safe to return to callers; the saved LLM key is never exposed.
 type Settings struct {
-	Enabled          bool
-	Provider         string
-	BaseURL          string
-	APIStyle         string
-	Model            string
-	APIKeySet        bool
-	APIKeyHint       string
-	APIKeyUnreadable bool
-	MaxOutputTokens  int
+	Enabled            bool
+	Provider           string
+	BaseURL            string
+	APIStyle           string
+	Model              string
+	APIKeySet          bool
+	APIKeyHint         string
+	APIKeyUnreadable   bool
+	MaxOutputTokens    int
+	DocumentProcessing bool
 }
 
 // SettingsInput leaves the key unchanged when APIKey is empty, unless ClearAPIKey is set.
 type SettingsInput struct {
-	Enabled         bool
-	Provider        string
-	BaseURL         string
-	APIStyle        string
-	Model           string
-	APIKey          string
-	ClearAPIKey     bool
-	MaxOutputTokens int
+	Enabled            bool
+	Provider           string
+	BaseURL            string
+	APIStyle           string
+	Model              string
+	APIKey             string
+	ClearAPIKey        bool
+	MaxOutputTokens    int
+	DocumentProcessing bool
 }
 
 // SettingsStore persists LLM settings. Web search settings are managed by websearch.SettingsStore.
@@ -54,8 +56,8 @@ func (s *SettingsStore) load(ctx context.Context) (Settings, string, error) {
 	var result Settings
 	var encrypted string
 	err := s.DB.QueryRowContext(ctx, `SELECT enabled, provider_preset, base_url, api_style, model,
-		llm_api_key_enc, llm_api_key_hint, max_output_tokens FROM agent_settings WHERE id = 1`).
-		Scan(&result.Enabled, &result.Provider, &result.BaseURL, &result.APIStyle, &result.Model, &encrypted, &result.APIKeyHint, &result.MaxOutputTokens)
+		llm_api_key_enc, llm_api_key_hint, max_output_tokens, document_processing FROM agent_settings WHERE id = 1`).
+		Scan(&result.Enabled, &result.Provider, &result.BaseURL, &result.APIStyle, &result.Model, &encrypted, &result.APIKeyHint, &result.MaxOutputTokens, &result.DocumentProcessing)
 	if err != nil {
 		return Settings{}, "", fmt.Errorf("load assistant settings: %w", err)
 	}
@@ -127,8 +129,8 @@ func (s *SettingsStore) Save(ctx context.Context, input SettingsInput) error {
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE agent_settings SET enabled = ?, provider_preset = ?, base_url = ?,
 		api_style = ?, model = ?, llm_api_key_enc = ?, llm_api_key_hint = ?,
-		max_output_tokens = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1`,
-		input.Enabled, input.Provider, baseURL, input.APIStyle, strings.TrimSpace(input.Model), encrypted, keyHint, input.MaxOutputTokens)
+		max_output_tokens = ?, document_processing = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 1`,
+		input.Enabled, input.Provider, baseURL, input.APIStyle, strings.TrimSpace(input.Model), encrypted, keyHint, input.MaxOutputTokens, input.DocumentProcessing)
 	if err != nil {
 		return fmt.Errorf("save assistant settings: %w", err)
 	}

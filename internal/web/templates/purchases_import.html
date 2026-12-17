@@ -43,7 +43,8 @@
       {{if $imp.AIAssisted}}<span class="badge badge-warn">{{T .Lang "purchases.import_ai"}}</span>{{end}}
       {{if $imp.Reviewed}}<span class="badge badge-success">{{T .Lang "purchases.import_reviewed"}} #{{$imp.ReviewedBy}} · {{$imp.ReviewedAt}}</span>{{end}}
     </p>
-    {{if eq $imp.TextStatus "no_text"}}<p class="alert alert-warn" role="status">{{T .Lang "purchases.import_no_text"}}</p>
+    {{if $imp.AIExtracted}}<p class="alert alert-warn" role="status">{{T .Lang "purchases.import_ai_text"}}</p>
+    {{else if eq $imp.TextStatus "no_text"}}<p class="alert alert-warn" role="status">{{T .Lang "purchases.import_no_text"}}</p>
     {{else if eq $imp.TextStatus "encrypted"}}<p class="alert alert-warn" role="status">{{T .Lang "purchases.import_encrypted"}}</p>
     {{else if eq $imp.TextStatus "unreadable"}}<p class="alert alert-warn" role="status">{{T .Lang "purchases.import_unreadable"}}</p>
     {{end}}

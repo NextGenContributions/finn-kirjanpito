@@ -17,6 +17,9 @@ import (
 // ImportExtractorVersion identifies the deterministic rules below; stored with each import.
 const ImportExtractorVersion = 1
 
+// WarnAIExtractionFailed reports that document processing was enabled but failed.
+const WarnAIExtractionFailed = "ai_extraction_failed"
+
 // ImportLowConfidence is the threshold below which a proposed value must be
 // explicitly confirmed or corrected by the reviewer.
 const ImportLowConfidence = 70

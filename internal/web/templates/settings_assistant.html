@@ -25,6 +25,8 @@
     <form method="post" action="/settings/assistant/config" class="stack-md">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <label class="check-row"><input type="checkbox" name="enabled" value="1" {{if .LLM.Enabled}}checked{{end}}> {{T .Lang "assistant.enabled"}}</label>
+      <label class="check-row"><input type="checkbox" name="document_processing" value="1" {{if .LLM.DocumentProcessing}}checked{{end}}> {{T .Lang "assistant.document_processing"}}</label>
+      <p class="field-hint">{{T .Lang "assistant.document_processing_hint"}}</p>
       <div class="form-grid">
         <div class="field">
           <label for="assistant-provider">{{T .Lang "assistant.provider"}}</label>

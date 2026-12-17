@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/docproc"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
@@ -52,7 +54,14 @@ func (s *Server) handlePurchaseImportUpload(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer f.Close()
-	id, err := invoicing.ImportPurchaseInvoice(r.Context(), s.db, s.fileStore, *currentUserID(r), files.Upload{Reader: f, Filename: header.Filename})
+	processor := docproc.Processor{DB: s.db, DataDir: s.cfg.DataDir, HTTP: nil}
+	var extractor invoicing.DocumentFieldExtractor
+	if processor.Available(r.Context()) {
+		extractor = func(ctx context.Context, filename string, data []byte, text files.PDFText) (map[string]string, error) {
+			return processor.Propose(ctx, filename, data, text)
+		}
+	}
+	id, err := invoicing.ImportPurchaseInvoice(r.Context(), s.db, s.fileStore, *currentUserID(r), files.Upload{Reader: f, Filename: header.Filename}, extractor)
 	if err != nil {
 		if errors.As(err, &view.FileDuplicate) {
 			fail("purchases.import_file_duplicate")

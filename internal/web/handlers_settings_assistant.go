@@ -78,7 +78,8 @@ func (s *Server) handleAssistantSettingsPost(w http.ResponseWriter, r *http.Requ
 		Provider: r.FormValue("provider"), BaseURL: r.FormValue("base_url"),
 		APIStyle: r.FormValue("api_style"), Model: r.FormValue("model"),
 		APIKey: r.FormValue("api_key"), ClearAPIKey: r.FormValue("clear_api_key") == "1",
-		MaxOutputTokens: maxOutput,
+		MaxOutputTokens:    maxOutput,
+		DocumentProcessing: r.FormValue("document_processing") == "1",
 	})
 	if err != nil {
 		slog.Warn("reject assistant settings", "error", err)
@@ -107,7 +108,7 @@ func (s *Server) handleAssistantSettingsPost(w http.ResponseWriter, r *http.Requ
 		s.renderAssistantSettings(w, r, http.StatusUnprocessableEntity, content, "assistant.settings_invalid")
 		return
 	}
-	detail := "enabled provider_preset base_url api_style model max_output_tokens llm_api_key web_search_enabled web_search_provider searxng_base_url brave_api_key firecrawl_api_key (key values redacted)"
+	detail := "enabled provider_preset base_url api_style model	max_output_tokens document_processing llm_api_key web_search_enabled web_search_provider searxng_base_url brave_api_key firecrawl_api_key (key values redacted)"
 	if err := ledger.WriteAudit(r.Context(), s.db, &sess.User.ID, "assistant_settings_updated", "agent_settings", nil, detail); err != nil {
 		slog.Error("audit assistant settings", "error", err)
 		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)

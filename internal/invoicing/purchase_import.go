@@ -125,6 +125,7 @@ type PurchaseImport struct {
 	ReviewStatus    string
 	Warnings        []string
 	AIAssisted      bool
+	AIExtracted     bool
 	DuplicateReason string
 	ReviewedBy      int64
 	ReviewedAt      string
@@ -189,10 +190,14 @@ func ImportOwnCompanyProfile(ctx context.Context, q ledger.Querier) ImportOwnCom
 	return ImportOwnCompany{Name: c.Name, BusinessID: c.BusinessID, IBAN: c.IBAN}
 }
 
+// DocumentFieldExtractor optionally proposes invoice fields from an uploaded
+// original (for example with the configured LLM provider).
+type DocumentFieldExtractor func(ctx context.Context, filename string, data []byte, text files.PDFText) (map[string]string, error)
+
 // ImportPurchaseInvoice stages one original on a new purchase draft and stores
 // the deterministic text-layer proposal. Nothing is posted. Re-uploading a file
 // already on record is refused with the existing draft or purchase.
-func ImportPurchaseInvoice(ctx context.Context, db *sql.DB, store *files.Store, owner int64, upload files.Upload) (int64, error) {
+func ImportPurchaseInvoice(ctx context.Context, db *sql.DB, store *files.Store, owner int64, upload files.Upload, extractors ...DocumentFieldExtractor) (int64, error) {
 	if upload.Reader == nil {
 		return 0, files.ErrEmptyFile
 	}
@@ -215,6 +220,27 @@ func ImportPurchaseInvoice(ctx context.Context, db *sql.DB, store *files.Store, 
 		text = files.ExtractPDFText(data)
 	}
 	ext := ExtractInvoiceFields(text, ImportOwnCompanyProfile(ctx, db))
+	aiExtracted := false
+	if len(extractors) > 0 && extractors[0] != nil {
+		fields, aiErr := extractors[0](ctx, upload.Filename, data, text)
+		switch {
+		case aiErr != nil:
+			ext.Warnings = append(ext.Warnings, WarnAIExtractionFailed)
+		case len(fields) > 0:
+			aiFields := 0
+			for _, name := range ImportFieldNames {
+				value := strings.TrimSpace(fields[name])
+				if value == "" {
+					continue
+				}
+				ext.Fields[name] = ImportProposal{Value: value, Confidence: 65}
+				aiFields++
+			}
+			if aiFields > 0 {
+				aiExtracted = true
+			}
+		}
+	}
 	textSum := ""
 	if text.Status == files.PDFTextOK {
 		s := sha256.Sum256([]byte(text.Text()))
@@ -239,8 +265,8 @@ func ImportPurchaseInvoice(ctx context.Context, db *sql.DB, store *files.Store, 
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_imports(draft_id,voucher_id,text_status,extractor_version,text_sha256,warnings_json,created_by)
-		VALUES (?,?,?,?,?,?,?)`, id, saved[0].ID, ext.TextStatus, ImportExtractorVersion, textSum, string(warnings), owner); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_imports(draft_id,voucher_id,text_status,extractor_version,text_sha256,warnings_json,created_by,ai_extracted)
+		VALUES (?,?,?,?,?,?,?,?)`, id, saved[0].ID, ext.TextStatus, ImportExtractorVersion, textSum, string(warnings), owner, boolInt(aiExtracted)); err != nil {
 		return 0, err
 	}
 	proposed := 0
@@ -299,9 +325,9 @@ func loadImport(ctx context.Context, q ledger.Querier, draftID int64) (PurchaseI
 	var warnings string
 	var ai int
 	err := q.QueryRowContext(ctx, `SELECT i.voucher_id, v.filename, i.text_status, i.review_status, i.warnings_json, i.ai_assisted, i.duplicate_reason,
-		COALESCE(i.reviewed_by,0), COALESCE(i.reviewed_at,''), i.created_at
+		COALESCE(i.reviewed_by,0), COALESCE(i.reviewed_at,''), i.created_at, i.ai_extracted
 		FROM purchase_imports i JOIN vouchers v ON v.id=i.voucher_id WHERE i.draft_id=?`, draftID).
-		Scan(&p.VoucherID, &p.Filename, &p.TextStatus, &p.ReviewStatus, &warnings, &ai, &p.DuplicateReason, &p.ReviewedBy, &p.ReviewedAt, &p.CreatedAt)
+		Scan(&p.VoucherID, &p.Filename, &p.TextStatus, &p.ReviewStatus, &warnings, &ai, &p.DuplicateReason, &p.ReviewedBy, &p.ReviewedAt, &p.CreatedAt, &p.AIExtracted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrImportNotFound
 	}

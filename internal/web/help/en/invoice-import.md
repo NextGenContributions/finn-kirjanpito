@@ -4,7 +4,9 @@
 
 ## What the app reads
 
-Most invoices sent by e-mail are PDFs with a **text layer**: the words are stored as text, so you can select and copy them. The app reads that text on this server with fixed rules. The file is not sent to any external service or AI model.
+Most invoices sent by e-mail are PDFs with a **text layer**: the words are stored as text, so you can select and copy them. By default the app reads that text on this server with fixed rules and sends nothing anywhere.
+
+If an administrator has enabled **Settings → Assistant → Use this provider for document processing**, the uploaded PDF is also sent to that configured provider, which proposes the same fields (every value marked low-confidence for your review). With that option on, scanned or image-only invoices can be read too, if the chosen model supports PDF input. Turn the option off to keep all documents on the server.
 
 It looks for:
 

@@ -4,7 +4,9 @@
 
 ## Mitä sovellus lukee
 
-Useimmissa sähköpostilla tulevissa PDF-laskuissa on **tekstikerros**: sanat on tallennettu tekstinä, joten voit valita ja kopioida niitä. Sovellus lukee tekstin tällä palvelimella kiinteillä säännöillä. Tiedostoa ei lähetetä ulkoiseen palveluun tai tekoälymallille.
+Useimmissa sähköpostilla tulevissa PDF-laskuissa on **tekstikerros**: sanat on tallennettu tekstinä, joten voit valita ja kopioida niitä. Oletuksena sovellus lukee tekstin tällä palvelimella kiinteillä säännöillä eikä lähetä sitä mihinkään.
+
+Jos ylläpitäjä on ottanut käyttöön **Asetukset → Avustaja → Käytä tätä tarjoajaa asiakirjojen käsittelyyn**, ladattu PDF lähetetään myös kyseiselle tarjoajalle, joka ehdottaa samat kentät (jokainen arvo merkitään matalan varmuuden arvoksi tarkistettavaksi). Tämän asetuksen ollessa päällä myös skannatut tai pelkät kuvat voi lukea, jos valittu malli tukee PDF-syötettä. Kytke asetus pois, jos haluat pitää kaikki asiakirjat palvelimella.
 
 Se etsii:
 

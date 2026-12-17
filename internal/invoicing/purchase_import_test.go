@@ -1,6 +1,7 @@
 package invoicing
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -270,5 +271,53 @@ func TestPurchaseImportLowConfidenceAndScanned(t *testing.T) {
 		ImportSupplierName: "Paperi Oy", ImportInvoiceDate: "2026-02-01", ImportGrossTotal: "10", ImportCurrency: "eur"}})
 	if err != nil || imp.Field(ImportGrossTotal).Source != "manual" || imp.Value(ImportCurrency) != "EUR" || len(imp.Edits) != 4 {
 		t.Fatalf("manual entry: %+v %v", imp, err)
+	}
+}
+
+func TestImportDocumentProcessingOverlaysProviderFields(t *testing.T) {
+	ctx := t.Context()
+	database := setupCompanyDB(t, true)
+	store := files.NewStore(t.TempDir())
+	owner := reviewer(t, database)
+
+	propose := func(context context.Context, filename string, data []byte, text files.PDFText) (map[string]string, error) {
+		return map[string]string{
+			ImportSupplierName: "AI Supplier Oy", ImportBusinessID: "2345678-0",
+			ImportInvoiceNumber: "AI-1", ImportInvoiceDate: "2026-01-15", ImportDueDate: "2026-01-29",
+			ImportCurrency: "EUR", ImportNetTotal: "100.00", ImportVATTotal: "25.50", ImportGrossTotal: "125.50",
+			ImportVATRate: "25.5", ImportIBAN: "FI2112345600000785",
+		}, nil
+	}
+	lines := testInvoiceLines(t, "2026-301", "125,50")
+	draftID, err := ImportPurchaseInvoice(ctx, database, store, owner, importFixture(t, lines...), propose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imp, err := GetPurchaseImport(ctx, database, draftID, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !imp.AIExtracted || imp.Field(ImportSupplierName).ExtractedValue != "AI Supplier Oy" ||
+		imp.Field(ImportGrossTotal).ExtractedValue != "125.50" {
+		t.Fatalf("AI proposal not applied: %+v", imp)
+	}
+	if imp.Field(ImportSupplierName).Confidence >= ImportLowConfidence {
+		t.Fatalf("AI fields must stay low-confidence: %d", imp.Field(ImportSupplierName).Confidence)
+	}
+
+	fail := func(context context.Context, filename string, data []byte, text files.PDFText) (map[string]string, error) {
+		return nil, errors.New("provider unavailable")
+	}
+	failedID, err := ImportPurchaseInvoice(ctx, database, store, owner,
+		importFixture(t, testInvoiceLines(t, "2026-302", "125,50")...), fail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := GetPurchaseImport(ctx, database, failedID, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(failed.Warnings, WarnAIExtractionFailed) || failed.Field(ImportSupplierName).ExtractedValue != "Esimerkki Tarvike Oy" {
+		t.Fatalf("failure must fall back to local extraction: %+v", failed)
 	}
 }

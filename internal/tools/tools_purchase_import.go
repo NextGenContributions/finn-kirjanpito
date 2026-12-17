@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/docproc"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/files"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 )
 
@@ -65,7 +67,7 @@ func importData(p invoicing.PurchaseImport) map[string]any {
 	}
 	data := map[string]any{"draft_id": p.DraftID, "revision": p.Revision, "draft_status": p.DraftStatus, "invoice_id": p.InvoiceID,
 		"voucher_id": p.VoucherID, "filename": p.Filename, "text_status": p.TextStatus, "review_status": p.ReviewStatus,
-		"ai_assisted": p.AIAssisted, "warnings": append([]string{}, p.Warnings...), "fields": fields, "duplicates": dups,
+		"ai_assisted": p.AIAssisted, "ai_extracted": p.AIExtracted, "warnings": append([]string{}, p.Warnings...), "fields": fields, "duplicates": dups,
 		"duplicate_reason": p.DuplicateReason, "edits": edits, "posted": false, "link": fmt.Sprintf("/purchase-imports/%d", p.DraftID)}
 	if hint, ok := importTextHints[p.TextStatus]; ok {
 		data["text_hint"] = hint
@@ -98,7 +100,14 @@ func purchaseImportExtract(ctx context.Context, cc CallContext, raw json.RawMess
 		}
 		defer closeUpload()
 		var err error
-		if id, err = invoicing.ImportPurchaseInvoice(ctx, cc.DB, cc.FileStore, cc.User.ID, *upload); err != nil {
+		processor := docproc.Processor{DB: cc.DB, DataDir: cc.DataDir}
+		var extractor invoicing.DocumentFieldExtractor
+		if processor.Available(ctx) {
+			extractor = func(ctx context.Context, filename string, data []byte, text files.PDFText) (map[string]string, error) {
+				return processor.Propose(ctx, filename, data, text)
+			}
+		}
+		if id, err = invoicing.ImportPurchaseInvoice(ctx, cc.DB, cc.FileStore, cc.User.ID, *upload, extractor); err != nil {
 			return domainError(err)
 		}
 	}

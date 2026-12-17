@@ -30,7 +30,7 @@ func TestSettingsEncryptedAndWriteOnly(t *testing.T) {
 	store := SettingsStore{DB: database, Box: settingscrypto.SecretBox{DataDir: dir}}
 	ctx := context.Background()
 	defaults, err := store.Load(ctx)
-	if err != nil || defaults.Enabled || defaults.APIKeySet || defaults.MaxOutputTokens != 4096 {
+	if err != nil || defaults.Enabled || defaults.APIKeySet || defaults.MaxOutputTokens != 4096 || defaults.DocumentProcessing {
 		t.Fatalf("defaults: %+v %v", defaults, err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,12 +42,12 @@ func TestSettingsEncryptedAndWriteOnly(t *testing.T) {
 	defer server.Close()
 	store.HTTP = testHTTPClient(server.URL)
 	input := SettingsInput{Enabled: true, Provider: "custom", BaseURL: "https://api.example.test/v1", APIStyle: llm.ChatCompletions,
-		Model: "model", APIKey: "private-key-value", MaxOutputTokens: 4096}
+		Model: "model", APIKey: "private-key-value", MaxOutputTokens: 4096, DocumentProcessing: true}
 	if err = store.Save(ctx, input); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := store.Load(ctx)
-	if err != nil || !saved.APIKeySet || strings.Contains(fmt.Sprintf("%+v", saved), input.APIKey) {
+	if err != nil || !saved.APIKeySet || !saved.DocumentProcessing || strings.Contains(fmt.Sprintf("%+v", saved), input.APIKey) {
 		t.Fatalf("settings: %+v %v", saved, err)
 	}
 	var encrypted string
