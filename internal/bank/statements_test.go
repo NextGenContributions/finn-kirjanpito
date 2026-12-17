@@ -83,6 +83,16 @@ func TestStatementSourceReplayReplacementAndDeletion(t *testing.T) {
 	if _, commitErr := CommitStatement(ctx, database, store, updated, in, overlap.Digest, false, &user); !errors.Is(commitErr, ErrStatementOverlap) {
 		t.Fatalf("unconfirmed overlap: %v", commitErr)
 	}
+	member, err := auth.CreateUser(ctx, database, "member@example.test", "Bank member", "a long test password", "member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, commitErr := CommitStatement(ctx, database, store, updated, in, overlap.Digest, true, &member); !errors.Is(commitErr, ledger.ErrAdminRequired) {
+		t.Fatalf("member could delete via replacement: %v", commitErr)
+	}
+	if deleteErr := DeleteBatch(ctx, database, statement.ID, "Wrong export", &member); !errors.Is(deleteErr, ledger.ErrAdminRequired) {
+		t.Fatalf("member could delete a statement: %v", deleteErr)
+	}
 	partial := in
 	partial.PeriodEnd = "2026-04-15"
 	if o := preview(updated, partial); o.CanReplace {
@@ -180,10 +190,14 @@ func TestStatementCutoffAndAuditedExplanation(t *testing.T) {
 	if err != nil || len(txs) != 1 {
 		t.Fatalf("unmatched: %+v, %v", txs, err)
 	}
-	if _, err := CreateEntryForTxn(ctx, database, txs[0].ID, equity.ID, "Post bank transfer", nil); err != nil {
+	if _, postErr := CreateEntryForTxn(ctx, database, txs[0].ID, equity.ID, "Post bank transfer", nil); postErr != nil {
+		t.Fatal(postErr)
+	}
+	admin, err := auth.CreateUser(ctx, database, "bank@example.com", "Bank admin", "a long test password", "admin")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := DeleteBatch(ctx, database, i.ID, "Should refuse linked rows", nil); !errors.Is(err, ErrBatchPosted) {
+	if err := DeleteBatch(ctx, database, i.ID, "Should refuse linked rows", &admin); !errors.Is(err, ErrBatchPosted) {
 		t.Fatalf("deleting posted batch: %v", err)
 	}
 }

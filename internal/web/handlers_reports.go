@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -111,7 +112,9 @@ func (s *Server) handleReportBooksExport(w http.ResponseWriter, r *http.Request)
 	}
 	request := reports.BooksExportRequest{Year: year, FromDate: query.Get("from"), ToDate: query.Get("to")}
 	serveReportDownload(w, r, "application/zip", func(dst io.Writer) (string, error) {
-		return reports.WriteBooksExport(r.Context(), s.db, dst, request, time.Now())
+		ctx, cancel := context.WithTimeout(r.Context(), webExportBuildTimeout)
+		defer cancel()
+		return reports.WriteBooksExport(ctx, s.db, dst, request, time.Now())
 	})
 }
 

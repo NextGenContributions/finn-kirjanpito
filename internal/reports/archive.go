@@ -2,7 +2,6 @@ package reports
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -38,26 +37,14 @@ type YearArchiveResult struct {
 	Manifest YearArchiveManifest
 }
 
-type archiveEntry struct {
-	path string
-	data []byte
-	rows *int64
-	// Originals are streamed from the file store and re-hashed while written.
-	stored *archiveStored
-}
-
-type archiveStored struct {
-	relPath string
-	sha256  string
-	size    int64
-}
-
 type yearArchiveBuilder struct {
 	ctx      context.Context
 	q        ledger.Querier
 	store    *files.Store
 	args     []any
-	entries  []archiveEntry
+	zip      *zip.Writer
+	modified time.Time
+	members  []YearArchiveFile
 	counts   map[string]YearArchiveCount
 	warnings []string
 }
@@ -137,7 +124,12 @@ func WriteYearArchive(ctx context.Context, db *sql.DB, store *files.Store, dst i
 	}
 	start, end := tax.FinancialYearBounds(year, company.FYStartMonth)
 	first, last := start.Format(time.DateOnly), end.Format(time.DateOnly)
-	b := &yearArchiveBuilder{ctx: ctx, q: tx, store: store, args: []any{first, last, year}, counts: map[string]YearArchiveCount{}}
+	counter := &byteCounter{}
+	zipHash := sha256.New()
+	z := zip.NewWriter(archiveContextWriter{ctx, io.MultiWriter(dst, zipHash, counter)})
+	modified := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC)
+	b := &yearArchiveBuilder{ctx: ctx, q: tx, store: store, args: []any{first, last, year},
+		zip: z, modified: modified, counts: map[string]YearArchiveCount{}}
 	if err = b.collect(company, start, end, year); err != nil {
 		return YearArchiveResult{}, err
 	}
@@ -154,20 +146,11 @@ func WriteYearArchive(ctx context.Context, db *sql.DB, store *files.Store, dst i
 	if manifest.Warnings == nil {
 		manifest.Warnings = []string{}
 	}
-	b.add(archiveReadmeName, []byte(archiveReadme(manifest)), nil)
-	sort.Slice(b.entries, func(i, j int) bool { return b.entries[i].path < b.entries[j].path })
-
-	counter := &byteCounter{}
-	zipHash := sha256.New()
-	z := zip.NewWriter(io.MultiWriter(dst, zipHash, counter))
-	modified := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, time.UTC)
-	for _, e := range b.entries {
-		info, writeErr := b.writeEntry(z, e, modified)
-		if writeErr != nil {
-			return YearArchiveResult{}, fmt.Errorf("archive %s: %w", e.path, writeErr)
-		}
-		manifest.Files = append(manifest.Files, info)
+	if err = b.add(archiveReadmeName, []byte(archiveReadme(manifest))); err != nil {
+		return YearArchiveResult{}, err
 	}
+	sort.Slice(b.members, func(i, j int) bool { return b.members[i].Path < b.members[j].Path })
+	manifest.Files = b.members
 	sums := archiveSumsBytes(manifest.Files)
 	manifest.ArchiveChecksum = sha256Hex(sums)
 	if err = writeArchiveBytes(z, archiveSumsName, sums, modified); err != nil {
@@ -207,35 +190,57 @@ func createArchiveMember(z *zip.Writer, name string, modified time.Time) (io.Wri
 	return z.CreateHeader(h)
 }
 
-func (b *yearArchiveBuilder) writeEntry(z *zip.Writer, e archiveEntry, modified time.Time) (YearArchiveFile, error) {
-	w, err := createArchiveMember(z, e.path, modified)
-	if err != nil {
-		return YearArchiveFile{}, err
-	}
-	if e.stored == nil {
-		if _, err = w.Write(e.data); err != nil {
-			return YearArchiveFile{}, err
-		}
-		return YearArchiveFile{Path: e.path, SHA256: sha256Hex(e.data), Size: int64(len(e.data)), Rows: e.rows}, nil
-	}
-	f, err := b.store.Open(e.stored.relPath)
-	if err != nil {
-		return YearArchiveFile{}, errArchiveSourceChanged
-	}
-	defer f.Close()
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(w, h), io.LimitReader(f, e.stored.size+1))
-	if err != nil {
-		return YearArchiveFile{}, err
-	}
-	if n != e.stored.size || hex.EncodeToString(h.Sum(nil)) != e.stored.sha256 {
-		return YearArchiveFile{}, errArchiveSourceChanged
-	}
-	return YearArchiveFile{Path: e.path, SHA256: e.stored.sha256, Size: n}, nil
+type archiveContextWriter struct {
+	ctx context.Context
+	dst io.Writer
 }
 
-func (b *yearArchiveBuilder) add(p string, data []byte, rows *int64) {
-	b.entries = append(b.entries, archiveEntry{path: p, data: data, rows: rows})
+func (w archiveContextWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return w.dst.Write(p)
+}
+
+func (b *yearArchiveBuilder) writeEntry(path string, write func(io.Writer) (*int64, error)) error {
+	w, err := createArchiveMember(b.zip, path, b.modified)
+	if err != nil {
+		return fmt.Errorf("archive %s: %w", path, err)
+	}
+	h := sha256.New()
+	size := &byteCounter{}
+	rows, err := write(archiveContextWriter{b.ctx, io.MultiWriter(w, h, size)})
+	if err != nil {
+		return fmt.Errorf("archive %s: %w", path, err)
+	}
+	b.members = append(b.members, YearArchiveFile{Path: path, SHA256: hex.EncodeToString(h.Sum(nil)), Size: size.n, Rows: rows})
+	return nil
+}
+
+func (b *yearArchiveBuilder) add(p string, data []byte) error {
+	return b.writeEntry(p, func(w io.Writer) (*int64, error) {
+		_, err := w.Write(data)
+		return nil, err
+	})
+}
+
+func (b *yearArchiveBuilder) addStored(path, relPath, digest string, size int64) error {
+	if err := b.writeEntry(path, func(w io.Writer) (*int64, error) {
+		f, err := b.store.Open(relPath)
+		if err != nil {
+			return nil, errArchiveSourceChanged
+		}
+		defer f.Close()
+		_, err = io.Copy(w, io.LimitReader(f, size+1))
+		return nil, err
+	}); err != nil {
+		return err
+	}
+	written := b.members[len(b.members)-1]
+	if written.Size != size || written.SHA256 != digest {
+		return fmt.Errorf("archive %s: %w", path, errArchiveSourceChanged)
+	}
+	return nil
 }
 
 func (b *yearArchiveBuilder) warn(format string, args ...any) {
@@ -244,17 +249,30 @@ func (b *yearArchiveBuilder) warn(format string, args ...any) {
 
 // addCSV writes a CSV member, optionally recording its row count under key.
 func (b *yearArchiveBuilder) addCSV(key, p, header string, write func(*booksCSV) error) error {
-	var buf bytes.Buffer
-	info, err := writeBooksCSV(&buf, header, write)
-	if err != nil {
-		return fmt.Errorf("archive %s: %w", p, err)
-	}
-	rows := info.RowCount
-	b.add(p, buf.Bytes(), &rows)
-	if key != "" {
-		b.counts[key] = YearArchiveCount{Count: rows, File: p}
-	}
-	return nil
+	return b.writeCSV(key, p, func(c *booksCSV) error {
+		if err := c.writer.Write(strings.Split(header, ",")); err != nil {
+			return err
+		}
+		return write(c)
+	})
+}
+
+func (b *yearArchiveBuilder) writeCSV(key, p string, write func(*booksCSV) error) error {
+	return b.writeEntry(p, func(dst io.Writer) (*int64, error) {
+		c := booksCSV{writer: csv.NewWriter(dst)}
+		c.writer.UseCRLF = true
+		if err := write(&c); err != nil {
+			return nil, err
+		}
+		c.writer.Flush()
+		if err := c.writer.Error(); err != nil {
+			return nil, err
+		}
+		if key != "" {
+			b.counts[key] = YearArchiveCount{Count: c.count, File: p}
+		}
+		return &c.count, nil
+	})
 }
 
 // addQueryCSV writes every row of query with its column names as the header.
@@ -264,56 +282,42 @@ func (b *yearArchiveBuilder) addQueryCSV(key, p, query string) error {
 
 // addQueryCSVExtra appends computed columns derived from each row's values.
 func (b *yearArchiveBuilder) addQueryCSVExtra(key, p, query string, extraHeader []string, extra func([]any) []string) error {
-	rows, err := b.q.QueryContext(b.ctx, query, b.args...)
-	if err != nil {
-		return fmt.Errorf("archive %s: %w", p, err)
-	}
-	defer rows.Close()
-	cols, err := rows.Columns()
-	if err != nil {
-		return err
-	}
-	var buf bytes.Buffer
-	w := csv.NewWriter(&buf)
-	w.UseCRLF = true
-	if err := w.Write(append(append([]string(nil), cols...), extraHeader...)); err != nil {
-		return err
-	}
-	var n int64
-	values := make([]any, len(cols))
-	ptrs := make([]any, len(cols))
-	for i := range values {
-		ptrs[i] = &values[i]
-	}
-	cells := make([]string, len(cols))
-	for rows.Next() {
-		if err := rows.Scan(ptrs...); err != nil {
-			return fmt.Errorf("archive %s: %w", p, err)
-		}
-		for i, v := range values {
-			cells[i] = archiveCell(v)
-		}
-		row := cells
-		if extra != nil {
-			row = append(append([]string(nil), cells...), extra(values)...)
-		}
-		if err := w.Write(row); err != nil {
+	return b.writeCSV(key, p, func(c *booksCSV) error {
+		rows, err := b.q.QueryContext(b.ctx, query, b.args...)
+		if err != nil {
 			return err
 		}
-		n++
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("archive %s: %w", p, err)
-	}
-	w.Flush()
-	if err := w.Error(); err != nil {
-		return err
-	}
-	b.add(p, buf.Bytes(), &n)
-	if key != "" {
-		b.counts[key] = YearArchiveCount{Count: n, File: p}
-	}
-	return nil
+		defer rows.Close()
+		cols, err := rows.Columns()
+		if err != nil {
+			return err
+		}
+		if headerErr := c.writer.Write(append(cols, extraHeader...)); headerErr != nil {
+			return headerErr
+		}
+		values := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range values {
+			ptrs[i] = &values[i]
+		}
+		cells := make([]string, len(cols), len(cols)+len(extraHeader))
+		for rows.Next() {
+			if err := rows.Scan(ptrs...); err != nil {
+				return err
+			}
+			for i, v := range values {
+				cells[i] = archiveCell(v)
+			}
+			row := cells
+			if extra != nil {
+				row = append(row, extra(values)...)
+			}
+			if err := c.row(row...); err != nil {
+				return err
+			}
+		}
+		return rows.Err()
+	})
 }
 
 func archiveCell(v any) string {
@@ -359,7 +363,9 @@ func (b *yearArchiveBuilder) collect(company invoicing.CompanyProfile, start, en
 	if err != nil {
 		return err
 	}
-	b.add("company.json", append(companyJSON, '\n'), nil)
+	if err := b.add("company.json", append(companyJSON, '\n')); err != nil {
+		return err
+	}
 	for _, step := range []func() error{
 		func() error { return b.collectLedger(company, start, end, year) },
 		b.collectSales, b.collectPurchases, b.collectAttachments, b.collectVAT, b.collectYearEnd, b.collectBank, b.collectAudit,
@@ -413,8 +419,7 @@ func (b *yearArchiveBuilder) collectLedger(company invoicing.CompanyProfile, sta
 		if err := rows.Scan(&id, &payload); err != nil {
 			return err
 		}
-		b.add(fmt.Sprintf("ledger/opening_balances/%d.json", id), []byte(payload), nil)
-		return nil
+		return b.add(fmt.Sprintf("ledger/opening_balances/%d.json", id), []byte(payload))
 	})
 }
 
@@ -480,9 +485,10 @@ func (b *yearArchiveBuilder) collectSales() error {
 		if strings.HasPrefix(contentType, "text/html") {
 			ext = ".html"
 		}
-		b.add(base+".json", []byte(snapshot), nil)
-		b.add(base+ext, content, nil)
-		return nil
+		if err := b.add(base+".json", []byte(snapshot)); err != nil {
+			return err
+		}
+		return b.add(base+ext, content)
 	})
 }
 
@@ -522,7 +528,7 @@ const archiveAttachmentLinksSQL = `WITH links(voucher_id, role) AS (
 		UNION SELECT voucher_id, 'eu_sales_list_evidence' FROM eu_sales_list_evidence
 			WHERE voucher_id IS NOT NULL AND revision_id IN (` + archiveEUSQL + `)
 		UNION SELECT voucher_id, 'statutory_filing' FROM statutory_filing_events WHERE voucher_id IS NOT NULL AND year = ?3)
-	SELECT v.id, v.journal_entry_id, v.filename, v.mime, v.size, v.sha256, v.path, v.uploaded_by, v.uploaded_at,
+	SELECT v.id, v.journal_entry_id, v.filename, v.mime, v.size, v.sha256, v.path, v.uploaded_by, v.uploaded_at, v.shared_document_reason,
 	       (SELECT group_concat(role, ';') FROM (SELECT role FROM links l WHERE l.voucher_id = v.id ORDER BY role))
 	FROM vouchers v WHERE v.id IN (SELECT voucher_id FROM links) ORDER BY v.id`
 
@@ -530,12 +536,13 @@ func (b *yearArchiveBuilder) collectAttachments() error {
 	type attachment struct {
 		files.Voucher
 		roles, archivePath, status string
+		sharedReason               string
 	}
 	var list []attachment
 	if err := b.eachRow(archiveAttachmentLinksSQL, func(rows *sql.Rows) error {
 		var a attachment
 		var entry, uploader sql.NullInt64
-		if err := rows.Scan(&a.ID, &entry, &a.Filename, &a.MIME, &a.Size, &a.SHA256, &a.Path, &uploader, &a.UploadedAt, &a.roles); err != nil {
+		if err := rows.Scan(&a.ID, &entry, &a.Filename, &a.MIME, &a.Size, &a.SHA256, &a.Path, &uploader, &a.UploadedAt, &a.sharedReason, &a.roles); err != nil {
 			return err
 		}
 		if entry.Valid {
@@ -555,7 +562,9 @@ func (b *yearArchiveBuilder) collectAttachments() error {
 		if b.storedIntact(a.Path, a.SHA256, a.Size) {
 			a.archivePath = fmt.Sprintf("attachments/files/%d-%s", a.ID, archiveSafeName(a.Filename))
 			a.status = "included"
-			b.entries = append(b.entries, archiveEntry{path: a.archivePath, stored: &archiveStored{relPath: a.Path, sha256: a.SHA256, size: a.Size}})
+			if err := b.addStored(a.archivePath, a.Path, a.SHA256, a.Size); err != nil {
+				return err
+			}
 			included++
 			continue
 		}
@@ -564,11 +573,11 @@ func (b *yearArchiveBuilder) collectAttachments() error {
 	}
 	b.counts["attachment_files"] = YearArchiveCount{Count: included, Dir: "attachments/files/"}
 	return b.addCSV("attachments", "attachments/attachments.csv",
-		"attachment_id,journal_entry_id,linked_as,filename,mime,size_bytes,sha256,uploaded_by,uploaded_at,status,archive_path",
+		"attachment_id,journal_entry_id,linked_as,filename,mime,size_bytes,sha256,uploaded_by,uploaded_at,status,archive_path,shared_document_reason",
 		func(c *booksCSV) error {
 			for _, a := range list {
 				if err := c.row(decimal(a.ID), optionalInt(a.JournalEntryID), a.roles, booksText(a.Filename), booksText(a.MIME),
-					decimal(a.Size), a.SHA256, optionalInt(a.UploadedBy), a.UploadedAt, a.status, a.archivePath); err != nil {
+					decimal(a.Size), a.SHA256, optionalInt(a.UploadedBy), a.UploadedAt, a.status, a.archivePath, booksText(a.sharedReason)); err != nil {
 					return err
 				}
 			}
@@ -661,8 +670,7 @@ func (b *yearArchiveBuilder) addJSON(p string, v any) error {
 	if err != nil {
 		return fmt.Errorf("archive %s: %w", p, err)
 	}
-	b.add(p, append(data, '\n'), nil)
-	return nil
+	return b.add(p, append(data, '\n'))
 }
 
 func (b *yearArchiveBuilder) collectYearEnd() error {
@@ -706,8 +714,7 @@ func (b *yearArchiveBuilder) collectYearEnd() error {
 		if err := rows.Scan(&version, &pack); err != nil {
 			return err
 		}
-		b.add(fmt.Sprintf("year_end/statements/v%d.json", version), []byte(pack), nil)
-		return nil
+		return b.add(fmt.Sprintf("year_end/statements/v%d.json", version), []byte(pack))
 	}); err != nil {
 		return err
 	}
@@ -717,8 +724,7 @@ func (b *yearArchiveBuilder) collectYearEnd() error {
 		if err := rows.Scan(&id, &workpaper); err != nil {
 			return err
 		}
-		b.add(fmt.Sprintf("tax/income_tax/%d.json", id), []byte(workpaper), nil)
-		return nil
+		return b.add(fmt.Sprintf("tax/income_tax/%d.json", id), []byte(workpaper))
 	})
 }
 
@@ -752,7 +758,9 @@ func (b *yearArchiveBuilder) collectBank() error {
 		case b.storedIntact(s.path, s.digest, s.size):
 			s.status = "included"
 			s.archivePath = fmt.Sprintf("bank/files/%d-%s", s.id, archiveSafeName(s.filename))
-			b.entries = append(b.entries, archiveEntry{path: s.archivePath, stored: &archiveStored{relPath: s.path, sha256: s.digest, size: s.size}})
+			if err := b.addStored(s.archivePath, s.path, s.digest, s.size); err != nil {
+				return err
+			}
 			included++
 		default:
 			s.status = "missing_or_changed"

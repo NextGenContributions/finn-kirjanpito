@@ -355,6 +355,9 @@ func DeleteBatch(ctx context.Context, db *sql.DB, id int64, reason string, userI
 }
 
 func deleteBatch(ctx context.Context, tx *sql.Tx, id int64, now, reason string, userID *int64) error {
+	if err := ledger.RequireAdmin(ctx, tx, userID); err != nil {
+		return err
+	}
 	var posted bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bank_transactions
 		WHERE import_id = ? AND journal_entry_id IS NOT NULL)`, id).Scan(&posted); err != nil {

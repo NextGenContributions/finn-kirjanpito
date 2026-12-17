@@ -29,6 +29,8 @@
       <div class="field">
         <label for="p-receipt">{{T .Lang "purchases.receipt_upload"}}</label>
         <input id="p-receipt" type="file" name="receipt" multiple accept=".pdf,.jpg,.jpeg,.png">
+        <label for="p-share-reason">{{T .Lang "voucher.shared_reason"}}</label>
+        <input id="p-share-reason" name="shared_document_reason">
         <button type="submit" class="btn btn-ghost" formnovalidate name="action" value="upload">{{T .Lang "common.upload"}}</button>
       </div>
       <p class="field-hint">{{T .Lang "purchases.review"}}</p>

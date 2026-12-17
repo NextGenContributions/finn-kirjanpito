@@ -205,7 +205,7 @@ func (r *Registry) registerInvoicing() {
 		{Name: "purchase_document_remove", Description: "Retire a draft document permanently without deleting its audit history", Mode: ModeDestructive, DirtyKeys: []string{"purchases"}, InputSchema: json.RawMessage(reviewSchema), Handler: purchaseDraftAction("remove")},
 		{Name: "purchase_draft_archive", Description: "Archive an unposted purchase draft and preserve its evidence", Mode: ModeDestructive, DirtyKeys: []string{"purchases"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["draft_id"],"properties":{` + draftIDProperty + `}}`), Handler: purchaseDraftAction("archive")},
 		{Name: "purchase_invoice_create", Description: "Post a reviewed draft with draft_id and current revision after verifying every document and VAT eligibility. Only for legally sufficient alternatives without VAT deduction, give override_type, retained override_reference and override_reason on an empty draft.", Mode: ModeDestructive, DirtyKeys: []string{"purchases", "journal", "vat", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["supplier_name","date","due_date","vat_treatment","lines"],"properties":{` + evidenceFields + `,` + purchaseFields + `}}`), Handler: createPurchase},
-		{Name: "purchase_invoice_attach_voucher", Description: "Stage a receipt on draft_id (omit for a new draft); invoice_id only for missing legacy receipts", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "dashboard", "yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` + draftIDProperty + `,` + invoiceIDProperty + `,"attachment_id":{"type":"string","minLength":1},"filename":{"type":"string","minLength":1},"content_base64":{"type":"string","minLength":1}}}`), Handler: attachPurchaseVoucher},
+		{Name: "purchase_invoice_attach_voucher", Description: "Stage a receipt on draft_id (omit for a new draft); invoice_id only for missing legacy receipts. Supply shared_document_reason only when a previously used original genuinely supports another purchase.", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "dashboard", "yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` + draftIDProperty + `,` + invoiceIDProperty + `,"attachment_id":{"type":"string","minLength":1},"filename":{"type":"string","minLength":1},"content_base64":{"type":"string","minLength":1},"shared_document_reason":{"type":"string","minLength":1}}}`), Handler: attachPurchaseVoucher},
 		{Name: "purchase_invoice_mark_paid", Description: "Record a supplier payment booked by hand (not from a bank row): the whole outstanding amount, or amount_cents for a partial payment. Status becomes paid only when nothing is outstanding. Prefer bank_transaction_match_invoice for imported bank rows.", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "bank", "dashboard"}, InputSchema: paySchema(), Handler: invoiceAction("purchases", "pay_date")},
 		{Name: "purchase_invoice_reverse", Description: "Reverse a purchase invoice", Mode: ModeDestructive, DirtyKeys: []string{"purchases", "journal", "vat", "dashboard"}, InputSchema: actionSchema("reverse_date", true), Handler: invoiceAction("purchases", "reverse_date")},
 	}
@@ -479,11 +479,12 @@ func invoiceAction(kind, action string) func(context.Context, CallContext, json.
 
 func attachPurchaseVoucher(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
 	var a struct {
-		DraftID      int64  `json:"draft_id"`
-		ID           int64  `json:"invoice_id"`
-		AttachmentID string `json:"attachment_id"`
-		Filename     string `json:"filename"`
-		Content      string `json:"content_base64"`
+		DraftID              int64  `json:"draft_id"`
+		ID                   int64  `json:"invoice_id"`
+		AttachmentID         string `json:"attachment_id"`
+		Filename             string `json:"filename"`
+		Content              string `json:"content_base64"`
+		SharedDocumentReason string `json:"shared_document_reason"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return toolError("invalid_arguments", err.Error())
@@ -497,6 +498,7 @@ func attachPurchaseVoucher(ctx context.Context, cc CallContext, raw json.RawMess
 	}
 	defer closeUpload()
 	u := *upload
+	u.SharedDocumentReason = a.SharedDocumentReason
 	if a.ID != 0 {
 		if err := invoicing.AttachLegacyReceipt(ctx, cc.DB, cc.FileStore, a.ID, u, &cc.User.ID); err != nil {
 			return domainError(err)

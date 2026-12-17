@@ -100,6 +100,8 @@ func controlErrKey(err error) string {
 		return "yearend.err_closing_required"
 	case errors.Is(err, reports.ErrClosingStale):
 		return "yearend.err_closing_stale"
+	case errors.Is(err, reports.ErrPriorPLOpen):
+		return "yearend.gd_closing_prior_open"
 	case errors.Is(err, reports.ErrDormantAttestationRequired):
 		return "yearend.err_dormant_required"
 	case errors.Is(err, reports.ErrNothingToClose):

@@ -24,7 +24,11 @@ func TestBalanceSpecificationWebMCPAndExports(t *testing.T) {
 		Receivables: []ledger.OpeningReceivable{{Customer: party, InvoiceNumber: "INTERNAL-AR-123",
 			Date: "2025-03-20", DueDate: "2025-04-15", AmountCents: 54321}},
 	}
-	if _, err := invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, nil); err != nil {
+	var admin int64
+	if err := db.QueryRow(`SELECT id FROM users WHERE role = 'admin'`).Scan(&admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, &admin); err != nil {
 		t.Fatal(err)
 	}
 	filingState := func() [5]int {

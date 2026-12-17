@@ -126,16 +126,17 @@ func TestClosingEntryMultiYearAndYearLock(t *testing.T) {
 	}
 
 	// Close 2025 -> 2090 = 70000, 2080 = 0, P&L = 0.
-	closingID, err := PostYearEndClosing(ctx, sqlDB, 2025, nil)
+	admin := scheduleAdmin(t, sqlDB)
+	closingID, err := PostYearEndClosing(ctx, sqlDB, 2025, admin)
 	if err != nil {
 		t.Fatalf("close 2025: %v", err)
 	}
-	if again, postYearEndClosingErr := PostYearEndClosing(ctx, sqlDB, 2025, nil); postYearEndClosingErr != nil || again != closingID {
+	if again, postYearEndClosingErr := PostYearEndClosing(ctx, sqlDB, 2025, admin); postYearEndClosingErr != nil || again != closingID {
 		t.Fatalf("repeated close 2025 = %d, %v; want idempotent %d", again, postYearEndClosingErr, closingID)
 	}
 
 	// Seal 2025 -> all 12 months locked; posting into 2025-08 fails with ErrPeriodLocked.
-	if lockYearErr := LockYear(ctx, sqlDB, 2025, nil, readySeal(t, sqlDB, 2025, nil, SealInput{})); lockYearErr != nil {
+	if lockYearErr := LockYear(ctx, sqlDB, 2025, admin, readySeal(t, sqlDB, 2025, admin, SealInput{})); lockYearErr != nil {
 		t.Fatalf("LockYear 2025: %v", lockYearErr)
 	}
 	if _, createEntryErr := ledger.CreateEntry(ctx, sqlDB, ledger.EntryInput{
@@ -175,7 +176,7 @@ func TestClosingEntryMultiYearAndYearLock(t *testing.T) {
 	}
 
 	// Close 2026 -> prior 2090 (€700) carried to 2080, current 2026 profit (€400) in 2090, all P&L zeroed!
-	if _, postYearEndClosingErr := PostYearEndClosing(ctx, sqlDB, 2026, nil); postYearEndClosingErr != nil {
+	if _, postYearEndClosingErr := PostYearEndClosing(ctx, sqlDB, 2026, admin); postYearEndClosingErr != nil {
 		t.Fatalf("close 2026: %v", postYearEndClosingErr)
 	}
 
@@ -236,9 +237,11 @@ func setupLockTrace(t *testing.T) (*sql.DB, *int64) {
 	if _, err := invoicing.FinaliseSalesInvoice(ctx, sqlDB, invID, admin); err != nil {
 		t.Fatal(err)
 	}
+	_, acquisition := schedulePosting(t, sqlDB, admin, "2025-01-01", "1250", "1910", 240000)
 	if _, err := CreateAsset(ctx, sqlDB, AssetInput{
 		Name: "Laptop", AcquiredDate: "2025-01-01", CostCents: 240000, UsefulLifeYears: 4,
 		AccountID: accountID(t, sqlDB, "1250"), DepreciationAccountID: accountID(t, sqlDB, "8000"),
+		AcquisitionPostingID: acquisition,
 	}, admin); err != nil {
 		t.Fatal(err)
 	}
@@ -486,13 +489,14 @@ func TestRemovingOneLockReasonNeverRemovesAnother(t *testing.T) {
 func TestDormantYearSealNeedsAttestationAndActiveYearNeedsClosing(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := setupReportsDB(t)
-	if err := LockYear(ctx, sqlDB, 2024, nil, SealInput{}); !errors.Is(err, ErrDormantAttestationRequired) {
+	admin := scheduleAdmin(t, sqlDB)
+	if err := LockYear(ctx, sqlDB, 2024, admin, SealInput{}); !errors.Is(err, ErrDormantAttestationRequired) {
 		t.Fatalf("dormant seal without attestation: %v", err)
 	}
 	if st, err := GetYearEndStatus(ctx, sqlDB, 2024); err != nil || !st.NothingToClose || st.YearLocked {
 		t.Fatalf("dormant status before seal: %+v, %v", st, err)
 	}
-	if err := LockYear(ctx, sqlDB, 2024, nil, readySeal(t, sqlDB, 2024, nil, SealInput{DormantAttestation: "No business activity in 2024"})); err != nil {
+	if err := LockYear(ctx, sqlDB, 2024, admin, readySeal(t, sqlDB, 2024, admin, SealInput{DormantAttestation: "No business activity in 2024"})); err != nil {
 		t.Fatalf("dormant seal: %v", err)
 	}
 	st, err := GetYearEndStatus(ctx, sqlDB, 2024)
@@ -505,7 +509,7 @@ func TestDormantYearSealNeedsAttestationAndActiveYearNeedsClosing(t *testing.T) 
 	if err := postLines(sqlDB, "2025-03-01", accountID(t, sqlDB, "6100"), accountID(t, sqlDB, "1910")); err != nil {
 		t.Fatal(err)
 	}
-	if err := LockYear(ctx, sqlDB, 2025, nil, SealInput{DormantAttestation: "dormant"}); !errors.Is(err, ErrClosingRequired) {
+	if err := LockYear(ctx, sqlDB, 2025, admin, SealInput{DormantAttestation: "dormant"}); !errors.Is(err, ErrClosingRequired) {
 		t.Fatalf("seal without closing: %v", err)
 	}
 }

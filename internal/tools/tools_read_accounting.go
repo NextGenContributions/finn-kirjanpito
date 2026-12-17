@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
@@ -22,7 +24,7 @@ func (r *Registry) registerReadOnlyAccounting() {
 		{Name: "company_get", Description: "Read singleton company profile", InputSchema: empty, Handler: companyGet},
 		{Name: "period_locks_list", Description: "List active period lock reasons (vat_filing, year_close, manual); a month locked for two reasons is listed twice", InputSchema: empty, Handler: periodLocksList},
 		{Name: "audit_log_list", Description: "Read paginated audit log", AdminOnly: true, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"offset":{"type":"integer","minimum":0}}}`), Handler: auditLogList},
-		{Name: "reports_books_export", Description: "Export complete books as a ZIP (base64). Specify the financial-year start year or both inclusive dates. Includes journal, ledger, trial balance, chart, document index, accrual and fixed asset workpapers, and manifest, not original attachments.",
+		{Name: "reports_books_export", Description: "Export complete books as a ZIP (base64, up to 4 MiB before encoding; call outside JSON-RPC batches). Specify the financial-year start year or both inclusive dates. Includes journal, ledger, trial balance, chart, document index, accrual and fixed asset workpapers, and manifest, not original attachments.",
 			Exposure: ExposureMCPOnly, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"fy_year":{"type":"integer","minimum":1990,"maximum":2200},"from_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"to_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"format":{"type":"string","enum":["zip"]}}}`),
 			Handler: booksExport},
 		{Name: "vat_periods_list", Description: "List VAT periods for configured schedule", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"years":{"type":"array","items":{"type":"integer","minimum":1990,"maximum":2200}}}}`), Handler: vatPeriodsList},
@@ -51,15 +53,44 @@ func (r *Registry) registerReadOnlyAccounting() {
 	}
 }
 
+const maxInlineBooksZIP = 4 << 20
+
+// BooksExportTimeout caps inline export generation, before MCP serializes it.
+const BooksExportTimeout = time.Minute
+
+var errInlineBooksZIPLimit = errors.New("ZIP exceeds the 4 MiB inline export limit")
+
+type inlineBooksZIP struct{ bytes.Buffer }
+
+func (b *inlineBooksZIP) Write(p []byte) (int, error) {
+	if len(p) > maxInlineBooksZIP-b.Len() {
+		return 0, errInlineBooksZIPLimit
+	}
+	return b.Buffer.Write(p)
+}
+
 func booksExport(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
 	var request reports.BooksExportRequest
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return toolError("invalid_arguments", err.Error())
 	}
-	var bundle bytes.Buffer
+	var bundle inlineBooksZIP
 	filename, err := reports.WriteBooksExport(ctx, cc.DB, &bundle, request, time.Now())
 	if errors.Is(err, reports.ErrBooksExportPeriod) {
 		return toolError("invalid_arguments", err.Error())
+	}
+	if errors.Is(err, errInlineBooksZIPLimit) {
+		params := url.Values{}
+		if request.Year != 0 {
+			params.Set("year", strconv.Itoa(request.Year))
+		} else {
+			params.Set("from", request.FromDate)
+			params.Set("to", request.ToDate)
+		}
+		return toolError("export_too_large", err.Error()+". Download the complete export in the web app: /reports/books-export?"+params.Encode())
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return toolError("export_timeout", "Books export timed out; use a shorter date range or download the export from the web app.")
 	}
 	if err != nil {
 		slog.Error("export complete books", "error", err)

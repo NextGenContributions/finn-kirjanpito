@@ -377,6 +377,66 @@ func callBooksTool(t *testing.T, s *Server, token, args string) booksToolRespons
 	return out
 }
 
+func TestLargeBooksExportStreamsOnWebAndBoundsMCPResponse(t *testing.T) {
+	s, db, cookie, token := booksTestServer(t)
+	execBooksFixture(t, db, `
+		WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<5001)
+		INSERT INTO journal_entries(id,number,date,period,description,source_type,created_at,support_reference)
+		SELECT n,n,'2026-05-01','2026-05','Register settlement','manual','2026-05-01','Register report' FROM seq;
+		INSERT INTO postings (entry_id,account_id,debit_cents,credit_cents)
+		SELECT j.id,a.id,CASE WHEN a.code='1910' THEN 100 ELSE 0 END,CASE WHEN a.code='4000' THEN 100 ELSE 0 END
+		FROM journal_entries j CROSS JOIN accounts a WHERE a.code IN ('1910','4000')`)
+	call := accountingMCPClient(t, s, token)
+	batch := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(
+		`[{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"reports_books_export","arguments":{"fy_year":2026}}}]`))
+	batch.Header.Set("Content-Type", "application/json")
+	batch.Header.Set("Authorization", "Bearer "+token)
+	rejected := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rejected, batch)
+	if !strings.Contains(rejected.Body.String(), "not in a batch") {
+		t.Fatalf("books export batch was not rejected explicitly: %d %s", rejected.Code, rejected.Body)
+	}
+	data, failure := call("reports_books_export", `{"fy_year":2026}`)
+	var small struct {
+		ZIP []byte `json:"content_base64"`
+	}
+	if err := json.Unmarshal(data, &small); err != nil || failure != nil {
+		t.Fatalf("large ledger with compact export failed in MCP: %v (%v)", failure, err)
+	}
+	z, err := zip.NewReader(bytes.NewReader(small.ZIP), int64(len(small.ZIP)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := z.Open("journal.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	postings, err := csv.NewReader(f).ReadAll()
+	_ = f.Close()
+	if err != nil || len(postings) != 10003 {
+		t.Fatalf("MCP export has %d journal records, want header and 10002 (%v)", len(postings), err)
+	}
+	execBooksFixture(t, db, `
+		WITH RECURSIVE seq(n) AS (VALUES(5002) UNION ALL SELECT n+1 FROM seq WHERE n<10002)
+		INSERT INTO journal_entries(id,number,date,period,description,memo,source_type,created_at,support_reference)
+		SELECT n,n,'2026-06-01','2026-06','Register settlement',hex(randomblob(1200)),'manual','2026-06-01','Register report' FROM seq;
+		INSERT INTO postings (entry_id,account_id,debit_cents,credit_cents)
+		SELECT j.id,a.id,CASE WHEN a.code='1910' THEN 100 ELSE 0 END,CASE WHEN a.code='4000' THEN 100 ELSE 0 END
+		FROM journal_entries j CROSS JOIN accounts a WHERE j.id > 5001 AND a.code IN ('1910','4000')`)
+	data, failure = call("reports_books_export", `{"fy_year":2026}`)
+	const download = "/reports/books-export?year=2026"
+	if data != nil || failure["error_code"] != "export_too_large" || !strings.Contains(failure["message"], download) {
+		t.Fatalf("oversized MCP response = %v", failure)
+	}
+	w := getBooks(s, cookie, download)
+	if w.Code != http.StatusOK || w.Body.Len() <= 4<<20 {
+		t.Fatalf("web download: HTTP %d, %d bytes", w.Code, w.Body.Len())
+	}
+	if _, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len())); err != nil {
+		t.Fatalf("web returned an incomplete ZIP: %v", err)
+	}
+}
+
 func callMCPReportTool(t *testing.T, s *Server, token, name, args string) (json.RawMessage, json.RawMessage) {
 	t.Helper()
 	request := func(payload, session string) *httptest.ResponseRecorder {

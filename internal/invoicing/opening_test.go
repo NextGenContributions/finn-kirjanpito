@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
@@ -41,7 +42,21 @@ func postOpening(t *testing.T, db *sql.DB, in ledger.OpeningInput, replace bool,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return PostOpening(t.Context(), db, OpeningRequest{Input: &in, ExpectedDigest: p.Digest, Replace: replace, Reason: reason}, nil)
+	return PostOpening(t.Context(), db, OpeningRequest{Input: &in, ExpectedDigest: p.Digest, Replace: replace, Reason: reason}, openingAdmin(t, db))
+}
+
+func openingAdmin(t *testing.T, db *sql.DB) *int64 {
+	t.Helper()
+	const email = "opening-admin@example.test"
+	var id int64
+	err := db.QueryRow(`SELECT id FROM users WHERE email = ?`, email).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		id, err = auth.CreateUser(t.Context(), db, email, "Administrator", "a long test password", "admin")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &id
 }
 
 func issueCodes(err error) []string {
@@ -148,17 +163,18 @@ func TestOpeningDraftCorrectionAndReplacement(t *testing.T) {
 	if err != nil || p.CanPost {
 		t.Fatalf("bad draft preview can post: %v", err)
 	}
-	if _, err = PostOpening(ctx, db, OpeningRequest{ExpectedDigest: p.Digest}, nil); !errors.Is(err, ledger.ErrOpeningInvalid) {
+	admin := openingAdmin(t, db)
+	if _, err = PostOpening(ctx, db, OpeningRequest{ExpectedDigest: p.Digest}, admin); !errors.Is(err, ledger.ErrOpeningInvalid) {
 		t.Fatalf("post bad draft: %v", err)
 	}
 	if _, err = SaveOpeningDraft(ctx, db, openingFixture(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = PostOpening(ctx, db, OpeningRequest{ExpectedDigest: p.Digest}, nil); !errors.Is(err, ledger.ErrOpeningStale) {
+	if _, err = PostOpening(ctx, db, OpeningRequest{ExpectedDigest: p.Digest}, admin); !errors.Is(err, ledger.ErrOpeningStale) {
 		t.Fatalf("post with stale digest: %v", err)
 	}
 	good := ledger.OpeningDigest(openingFixture())
-	first, err := PostOpening(ctx, db, OpeningRequest{ExpectedDigest: good}, nil)
+	first, err := PostOpening(ctx, db, OpeningRequest{ExpectedDigest: good}, admin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +182,10 @@ func TestOpeningDraftCorrectionAndReplacement(t *testing.T) {
 	changed := openingFixture()
 	changed.Balances[0].AmountCents = 5100_00
 	changed.Balances[5].AmountCents = 2600_00
+	member := reviewer(t, db)
+	if _, postErr := PostOpening(ctx, db, OpeningRequest{Input: &changed, ExpectedDigest: ledger.OpeningDigest(changed), Replace: true, Reason: "Corrected bank amount"}, &member); !errors.Is(postErr, ledger.ErrAdminRequired) {
+		t.Fatalf("member could replace opening: %v", postErr)
+	}
 	if _, err = postOpening(t, db, changed, false, ""); !errors.Is(err, ledger.ErrOpeningReplaceRequired) {
 		t.Fatalf("replace without flag: %v", err)
 	}
@@ -216,11 +236,12 @@ func TestOpeningSkipAndNotItemised(t *testing.T) {
 	if _, err := SkipOpening(ctx, db, "2026-01-01", "", nil); !errors.Is(err, ledger.ErrOpeningAttestationRequired) {
 		t.Fatalf("skip without attestation: %v", err)
 	}
-	o, err := SkipOpening(ctx, db, "2026-01-01", "Founded 2026-01-01, no prior transactions", nil)
+	admin := openingAdmin(t, db)
+	o, err := SkipOpening(ctx, db, "2026-01-01", "Founded 2026-01-01, no prior transactions", admin)
 	if err != nil || o.Status != ledger.OpeningSkipped {
 		t.Fatalf("skip = %+v, %v", o, err)
 	}
-	again, err := SkipOpening(ctx, db, "2026-01-01", "Founded 2026-01-01, no prior transactions", nil)
+	again, err := SkipOpening(ctx, db, "2026-01-01", "Founded 2026-01-01, no prior transactions", admin)
 	if err != nil || again.ID != o.ID {
 		t.Fatalf("repeat skip = %+v, %v", again, err)
 	}
@@ -240,7 +261,7 @@ func TestOpeningSkipAndNotItemised(t *testing.T) {
 	if err != nil || len(res.ReceivableIDs) != 0 {
 		t.Fatalf("not itemised post = %+v, %v", res, err)
 	}
-	if _, err := SkipOpening(ctx, db, "2026-01-01", "x", nil); !errors.Is(err, ledger.ErrOpeningActive) {
+	if _, err := SkipOpening(ctx, db, "2026-01-01", "x", openingAdmin(t, db)); !errors.Is(err, ledger.ErrOpeningActive) {
 		t.Fatalf("skip after post: %v", err)
 	}
 }

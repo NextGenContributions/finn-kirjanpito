@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 const (
 	maxArchiveUpload       = 256 << 20 // Includes multipart framing.
 	archiveMultipartMemory = 1 << 20
+	webExportBuildTimeout  = 25 * time.Second // Leave time to reply before the server's 30-second write deadline.
 )
 
 type yearArchivesView struct {
@@ -79,7 +81,9 @@ func (s *Server) handleYearArchiveCreate(w http.ResponseWriter, r *http.Request)
 		http.NotFound(w, r)
 		return
 	}
-	if _, err := reports.CreateYearArchive(r.Context(), s.db, s.fileStore, s.cfg.DataDir, year, currentUserID(r), time.Now()); err != nil {
+	ctx, cancel := context.WithTimeout(r.Context(), webExportBuildTimeout)
+	defer cancel()
+	if _, err := reports.CreateYearArchive(ctx, s.db, s.fileStore, s.cfg.DataDir, year, currentUserID(r), time.Now()); err != nil {
 		slog.Error("create year archive", "year", year, "error", err)
 		s.renderYearArchives(w, r, http.StatusInternalServerError, year, "err.internal", yearArchivesView{})
 		return

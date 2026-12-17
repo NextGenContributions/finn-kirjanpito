@@ -54,7 +54,7 @@ func TestProductDefaultsAreProspectiveAcrossVATBoundary(t *testing.T) {
 	}
 	settings := ledger.AccountSettings{Role: ledger.RoleSales, DefaultDescription: "New account text",
 		VATDefault: ledger.VATDefault{Treatment: "domestic", RateFamily: "middle"}}
-	if updateErr := ledger.UpdateAccountSettings(ctx, db, saleID, "turnover", settings, nil); updateErr != nil {
+	if updateErr := ledger.UpdateAccountSettings(ctx, db, saleID, "turnover", settings, openingAdmin(t, db)); updateErr != nil {
 		t.Fatal(updateErr)
 	}
 	in.Description, in.Unit, in.UnitPriceCents = "New line text", "day", 20_000

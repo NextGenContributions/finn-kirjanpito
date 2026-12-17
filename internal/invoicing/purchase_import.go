@@ -269,7 +269,7 @@ func importFileDuplicate(ctx context.Context, q ledger.Querier, hash string) err
 	var e ImportFileDuplicateError
 	err := q.QueryRowContext(ctx, `SELECT v.id, COALESCE(p.draft_id,0), COALESCE(d.invoice_id,(SELECT MIN(id) FROM purchase_invoices WHERE voucher_id=v.id),0)
 		FROM vouchers v LEFT JOIN purchase_documents p ON p.voucher_id=v.id LEFT JOIN purchase_drafts d ON d.id=p.draft_id
-		WHERE v.sha256=? ORDER BY v.id LIMIT 1`, hash).Scan(&e.VoucherID, &e.DraftID, &e.InvoiceID)
+		WHERE v.sha256=? AND p.removed_at IS NULL ORDER BY v.id LIMIT 1`, hash).Scan(&e.VoucherID, &e.DraftID, &e.InvoiceID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

@@ -257,6 +257,16 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
+func (s *Server) requireAdmin(next http.HandlerFunc) http.HandlerFunc {
+	return s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := requireAdminUser(r); !ok {
+			s.renderForbidden(w, r)
+			return
+		}
+		next(w, r)
+	})
+}
+
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
 	if err == nil && host != "" {

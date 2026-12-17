@@ -242,7 +242,14 @@ func getReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Ti
 	// 3. Closing entry posted and still valid, or nothing to close.
 	g = newGate(GateClosing)
 	g.FixURL = yearURL + "?stage=review#closing"
+	fyStart, _ := tax.FinancialYearBounds(fyYear, cal.FYStartMonth)
+	priorOpen, err := priorPLOpen(ctx, q, fyStart)
+	if err != nil {
+		return Readiness{}, err
+	}
 	switch {
+	case priorOpen:
+		g.set(GateFail, "yearend.gd_closing_prior_open")
 	case st.ClosingDone && st.ClosingStale:
 		g.set(GateFail, "yearend.gd_closing_stale")
 	case st.ClosingDone:
@@ -796,6 +803,9 @@ func AttestGate(ctx context.Context, db *sql.DB, fyYear int, gate, reason string
 		return fmt.Errorf("begin attest gate: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if roleErr := ledger.RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return roleErr
+	}
 	if err = ensureYearNotSealed(ctx, tx, fyYear); err != nil {
 		return err
 	}
@@ -845,6 +855,9 @@ func WithdrawAttestation(ctx context.Context, db *sql.DB, fyYear int, gate, reas
 		return fmt.Errorf("begin withdraw attestation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if roleErr := ledger.RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return roleErr
+	}
 	if err = ensureYearNotSealed(ctx, tx, fyYear); err != nil {
 		return err
 	}

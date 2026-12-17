@@ -189,8 +189,11 @@ func (r *Registry) Execute(ctx context.Context, cc CallContext, name string, arg
 		return ToolResult{Summary: summary, ConfirmRequired: &ConfirmationPrompt{Summary: summary, Details: map[string]any{"arguments": json.RawMessage(args)}}}
 	}
 	timeout := 15 * time.Second
-	if name == "bank_import_commit" || name == "web_scrape" {
+	switch name {
+	case "bank_import_commit", "web_scrape":
 		timeout = 30 * time.Second
+	case "reports_books_export":
+		timeout = BooksExportTimeout
 	}
 	ctx, cancel := context.WithTimeout(ledger.WithAuditActor(ctx, cc.Actor), timeout)
 	defer cancel()

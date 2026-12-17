@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"errors"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -263,6 +264,22 @@ func TestEUSalesListReplacementKeepsOriginalAndEvidence(t *testing.T) {
 	originalAfter, err := after.ExportRevision(1)
 	if err != nil || !reflect.DeepEqual(originalAfter, r0) {
 		t.Fatalf("original mutated: %+v, %v", originalAfter, err)
+	}
+	originalReceipt, err := files.GetVoucher(ctx, db, *originalAfter.Acceptance.VoucherID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := store.OpenVerified(originalReceipt.Path, originalReceipt.SHA256, originalReceipt.Size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, readErr := io.ReadAll(f)
+	if receiptErr := errors.Join(readErr, f.Close()); receiptErr != nil {
+		t.Fatal(receiptErr)
+	}
+	want, err := io.ReadAll(pdfReceipt("acceptance.pdf").Reader)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("replacement did not retain the original acceptance receipt (%v)", err)
 	}
 	if stored, exportErr := ExportEUSalesWorksheet(originalAfter, "en"); exportErr != nil || !bytes.Equal(stored, originalCSV) {
 		t.Fatalf("original worksheet changed: %q, %v", stored, exportErr)

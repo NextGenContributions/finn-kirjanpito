@@ -207,6 +207,7 @@ func (s *BalanceSpecification) tieSchedules(ctx context.Context, q ledger.Querie
 		}
 		if a.ScheduleKind != "" {
 			a.ScheduleDifference = a.ClosingCents - a.ScheduleCents
+			s.Reconciled = s.Reconciled && a.ScheduleDifference == 0
 		}
 	}
 	for _, register := range []struct {
@@ -224,6 +225,7 @@ func (s *BalanceSpecification) tieSchedules(ctx context.Context, q ledger.Querie
 			row := specAccount(ledger.TrialBalanceRow{AccountID: a.ID, Code: a.Code, NameFI: a.NameFI, NameEN: a.NameEN, Type: a.Type})
 			row.ScheduleKind, row.ScheduleCents, row.ScheduleDifference = register.kind, sum, -sum
 			s.Accounts = append(s.Accounts, row)
+			s.Reconciled = false
 		}
 	}
 	slices.SortFunc(s.Accounts, func(a, b *BalanceSpecAccount) int { return strings.Compare(a.Code, b.Code) })

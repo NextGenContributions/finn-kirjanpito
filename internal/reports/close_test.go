@@ -196,6 +196,64 @@ func TestPrematureCloseRefusedNamingFailingGates(t *testing.T) {
 	}
 }
 
+func TestPriorOpenProfitBlocksClosingAndSealing(t *testing.T) {
+	ctx, db := t.Context(), setupReportsDB(t)
+	admin := scheduleAdmin(t, db)
+	schedulePosting(t, db, admin, "2024-12-10", "1910", "4000", 1_000_00)
+	schedulePosting(t, db, admin, "2025-12-10", "1910", "4000", 500_00)
+	rd, err := GetReadiness(ctx, db, 2025, time.Now())
+	if g := rd.Gate(GateClosing); err != nil || g.Status != GateFail || g.Attestable || g.DetailKey != "yearend.gd_closing_prior_open" {
+		t.Fatalf("closing gate = %+v (%v)", g, err)
+	}
+	if _, closeErr := PostYearEndClosing(ctx, db, 2025, admin); !errors.Is(closeErr, ErrPriorPLOpen) {
+		t.Fatalf("post closing: %v", closeErr)
+	}
+	if _, sealErr := SealYear(ctx, db, 2025, admin, SealInput{}); !errors.Is(sealErr, ErrPriorPLOpen) {
+		t.Fatalf("seal with prior-year P&L: %v", sealErr)
+	}
+	for _, year := range []int{2024, 2025} {
+		if _, closeErr := PostYearEndClosing(ctx, db, year, admin); closeErr != nil {
+			t.Fatalf("close %d in order: %v", year, closeErr)
+		}
+	}
+	in := readySeal(t, db, 2025, admin, SealInput{})
+	if _, sealErr := SealYear(ctx, db, 2025, admin, in); sealErr != nil {
+		t.Fatal(sealErr)
+	}
+	bs, err := PMABalanceSheet(ctx, db, "2025-12-31")
+	if err != nil || bs.CurrentPeriodProfitCents != 500_00 {
+		t.Fatalf("current-year profit = %d (%v)", bs.CurrentPeriodProfitCents, err)
+	}
+
+	t.Run("later closing already posted", func(t *testing.T) {
+		ctx, db := t.Context(), setupReportsDB(t)
+		admin := scheduleAdmin(t, db)
+		schedulePosting(t, db, admin, "2025-12-10", "1910", "4000", 500_00)
+		if _, err := PostYearEndClosing(ctx, db, 2025, admin); err != nil {
+			t.Fatal(err)
+		}
+		schedulePosting(t, db, admin, "2024-12-10", "1910", "4000", 1_000_00)
+		if _, err := SealYear(ctx, db, 2025, admin, SealInput{}); !errors.Is(err, ErrPriorPLOpen) {
+			t.Fatalf("sealed with both posted closing and open historical P&L: %v", err)
+		}
+		if _, err := PostYearEndClosing(ctx, db, 2024, admin); !errors.Is(err, ErrLaterYearClosed) {
+			t.Fatalf("closing 2024 would leave 2025's retained earnings transfer stale: %v", err)
+		}
+		if _, err := ReopenYearClosing(ctx, db, 2025, admin, "Recompute after closing 2024"); err != nil {
+			t.Fatal(err)
+		}
+		for _, year := range []int{2024, 2025} {
+			if _, err := PostYearEndClosing(ctx, db, year, admin); err != nil {
+				t.Fatal(err)
+			}
+		}
+		bs, err := PMABalanceSheet(ctx, db, "2025-12-31")
+		if err != nil || bs.CurrentPeriodProfitCents != 500_00 {
+			t.Fatalf("reclosed year profit = %d (%v)", bs.CurrentPeriodProfitCents, err)
+		}
+	})
+}
+
 func TestStalePackAfterLedgerEditIsRefused(t *testing.T) {
 	ctx := context.Background()
 	sqlDB, admin := setupLockTrace(t)
@@ -255,7 +313,7 @@ func TestUnreviewedDifferencesAreRejectedUntilAttested(t *testing.T) {
 		t.Fatal(err)
 	}
 	assets := rd.Gate(GateFixedAssets)
-	if assets.Status != GateFail || !assets.Attestable || !strings.HasPrefix(assets.Basis, "assets=1;nbv=180000;gl=-59000;") {
+	if assets.Status != GateFail || !assets.Attestable || !strings.HasPrefix(assets.Basis, "assets=1;nbv=180000;gl=181000;") {
 		t.Fatalf("fixed assets gate: %+v", assets)
 	}
 	if bank := rd.Gate(GateBank); bank.Status != GateFail || !strings.Contains(bank.Detail, "1 bank rows") {
@@ -289,6 +347,15 @@ func TestUnreviewedDifferencesAreRejectedUntilAttested(t *testing.T) {
 	}
 	if err = WithdrawAttestation(ctx, sqlDB, 2025, GateBank, "", admin); !errors.Is(err, ledger.ErrReasonRequired) {
 		t.Fatalf("withdraw without reason: %v", err)
+	}
+	if attestErr := AttestGate(ctx, sqlDB, 2025, GateFixedAssets, "Investigated the unmatched equipment posting", admin); attestErr != nil {
+		t.Fatal(attestErr)
+	}
+	if got := failing(t, LockYear(ctx, sqlDB, 2025, admin, readySeal(t, sqlDB, 2025, admin, SealInput{}))); !slices.Contains(got, GateBalanceSpec) {
+		t.Fatalf("asset attestation bypassed balance specification: %v", got)
+	}
+	if postErr := postLines(sqlDB, "2025-12-30", accountID(t, sqlDB, "1910"), accountID(t, sqlDB, "1250")); postErr != nil {
+		t.Fatal(postErr)
 	}
 	if err = LockYear(ctx, sqlDB, 2025, admin, readySeal(t, sqlDB, 2025, admin, SealInput{})); err != nil {
 		t.Fatal(err)

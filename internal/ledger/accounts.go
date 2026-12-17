@@ -276,6 +276,9 @@ func UpdateAccountSettings(ctx context.Context, db *sql.DB, id int64, group stri
 		return fmt.Errorf("begin account settings: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if roleErr := RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return roleErr
+	}
 	acc, err := GetAccountByID(ctx, tx, id)
 	if err != nil {
 		return err

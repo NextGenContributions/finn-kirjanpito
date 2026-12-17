@@ -71,13 +71,64 @@ func TestCalendarTurnoverSpansTwoFinancialYears(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := PostYearEndClosing(ctx, database, 2024, nil); err != nil {
+	if _, err := PostYearEndClosing(ctx, database, 2024, scheduleAdmin(t, database)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := tax.CalendarTurnover(ctx, database, 2025)
 	if err != nil || got != 500_00 {
 		t.Fatalf("2025 net sales = %d, want 50000: %v", got, err)
 	}
+}
+
+func TestCalendarTurnoverVATThresholdWithMixedSources(t *testing.T) {
+	ctx, db := t.Context(), setupReportsDB(t)
+	sale := func(code tax.VATCode, rate int, cents int64, account int64) int64 {
+		t.Helper()
+		id, err := invoicing.CreateSalesDraft(ctx, db, invoicing.SalesInvoiceInput{
+			ContactID: &testCustomerID, Date: "2025-03-01", DueDate: "2025-03-15", ExemptGrounds: "health_care",
+			Lines: []invoicing.SalesLineInput{{Description: "Services", VATCode: string(code), VATRateBP: rate,
+				AccountID: account, QtyMilli: 1000, UnitPriceCents: cents}},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := invoicing.FinaliseSalesInvoice(ctx, db, id, nil); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	expect := func(want int64) {
+		t.Helper()
+		if got, err := tax.CalendarTurnover(ctx, db, 2025); err != nil || got != want {
+			t.Fatalf("calendar turnover = %d, want %d (%v)", got, want, err)
+		}
+	}
+	sale(tax.CodeExempt, 0, 25_000_00, accountID(t, db, "4020"))
+	sale(tax.CodeOutOfScope, 0, 7_000_00, accountID(t, db, "4000"))
+	expect(0)
+	id := sale(tax.CodeDomesticStandard, 2550, 11_000_00, 0)
+	if _, err := invoicing.IssueCreditNote(ctx, db, id, invoicing.CreditNoteInput{Date: "2025-03-20", Reason: "Cancelled order"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	sale(tax.CodeDomesticStandard, 2550, 10_000_00, 0)
+	post := func(source, account string, cents int64) {
+		t.Helper()
+		if _, err := ledger.CreateEntry(ctx, db, ledger.EntryInput{
+			Date: "2025-06-11", Description: "Counter sale", SourceType: source, SupportReference: "Daily till receipt",
+			Lines: []ledger.PostingInput{{AccountID: accountID(t, db, "1910"), DebitCents: cents},
+				{AccountID: accountID(t, db, account), CreditCents: cents}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post("manual", "4000", 8_000_00)
+	post("bank_entry", "4000", 1_999_99)
+	post("manual", "4020", 25_000_00)
+	expect(tax.VATRegistrationTurnoverCents - 1)
+	post("bank_entry", "4000", 1)
+	expect(tax.VATRegistrationTurnoverCents)
+	post("manual", "4000", 1)
+	expect(tax.VATRegistrationTurnoverCents + 1)
 }
 
 func TestTrialBalanceCSVEscapesFormulaLikeAccountNames(t *testing.T) {
@@ -199,7 +250,7 @@ func TestTrialBalancePMAReportsAndCSV(t *testing.T) {
 	}
 
 	// Post year-end closing entry and verify Income Statement, Balance Sheet, and Monthly P&L still report correctly!
-	if _, closeErr := PostYearEndClosing(ctx, sqlDB, 2026, nil); closeErr != nil {
+	if _, closeErr := PostYearEndClosing(ctx, sqlDB, 2026, scheduleAdmin(t, sqlDB)); closeErr != nil {
 		t.Fatalf("PostYearEndClosing: %v", closeErr)
 	}
 	isAfter, err := PMAIncomeStatement(ctx, sqlDB, "2026-01-01", "2026-12-31")

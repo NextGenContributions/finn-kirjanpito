@@ -29,7 +29,7 @@ var (
 	ErrUnsupportedType = errors.New("unsupported file type; allowed: pdf, jpg, jpeg, png")
 	// ErrInvalidPath indicates a path traversal or invalid relative path.
 	ErrInvalidPath = errors.New("invalid file path")
-	ErrDuplicate   = errors.New("this file is already registered, including removed receipts")
+	ErrDuplicate   = errors.New("this file is already registered; use a different file or give a reason for sharing it across entries")
 	ErrIntegrity   = errors.New("supporting file missing or changed; check the original and restore from backup")
 )
 
@@ -38,7 +38,8 @@ type Upload struct {
 	Filename string
 	Reader   io.Reader
 	// ExpectedSHA256 is supplied when copying an already registered chat attachment.
-	ExpectedSHA256 string
+	ExpectedSHA256       string
+	SharedDocumentReason string
 }
 
 // Meta describes a stored file on disk.
@@ -76,20 +77,16 @@ func NewStore(dataDir string) *Store {
 // Save validates, sniffs MIME type, hashes via SHA-256, and atomically writes the upload
 // to DATA_DIR/files/<year>/<sha256>.<ext>.
 func (s *Store) Save(r io.Reader, origFilename string, year int, maxBytes int64) (Meta, error) {
-	return s.save(r, origFilename, year, maxBytes, nil)
-}
-
-func (s *Store) save(r io.Reader, origFilename string, year int, maxBytes int64, register func(Meta) error) (Meta, error) {
-	return s.saveFile(r, origFilename, year, maxBytes, false, register)
+	return s.saveFile(r, origFilename, year, maxBytes, false, false, nil)
 }
 
 // SaveStatement stores a CSV already validated by the bank importer. The
 // caller registers its metadata in a transaction before the file is published.
 func (s *Store) SaveStatement(r io.Reader, filename string, year int, maxBytes int64, register func(Meta) error) (Meta, error) {
-	return s.saveFile(r, filename, year, maxBytes, true, register)
+	return s.saveFile(r, filename, year, maxBytes, true, false, register)
 }
 
-func (s *Store) saveFile(r io.Reader, origFilename string, year int, maxBytes int64, statement bool, register func(Meta) error) (Meta, error) {
+func (s *Store) saveFile(r io.Reader, origFilename string, year int, maxBytes int64, statement, uniquePath bool, register func(Meta) error) (Meta, error) {
 	if maxBytes <= 0 || maxBytes > MaxFileSize {
 		maxBytes = MaxFileSize
 	}
@@ -174,6 +171,10 @@ func (s *Store) saveFile(r io.Reader, origFilename string, year int, maxBytes in
 
 	sumHex := hex.EncodeToString(hasher.Sum(nil))
 	finalName := sumHex + ext
+	if uniquePath {
+		// Rolling back one voucher must never delete another voucher's original.
+		finalName = sumHex + "-" + rand.Text() + ext
+	}
 	finalPath := filepath.Join(destDir, finalName)
 	meta := Meta{
 		Filename: baseName,
@@ -282,41 +283,51 @@ func SaveVoucher(
 	filename string,
 	year int,
 ) (Voucher, error) {
+	return SaveVoucherUpload(ctx, db, store, journalEntryID, userID, Upload{Filename: filename, Reader: r}, year)
+}
+
+func SaveVoucherUpload(ctx context.Context, db *sql.DB, store *Store, journalEntryID, userID *int64, upload Upload, year int) (Voucher, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return Voucher{}, err
 	}
 	defer tx.Rollback()
-	v, err := SaveVoucherTx(ctx, tx, store, journalEntryID, userID, Upload{Filename: filename, Reader: r}, year)
+	v, err := SaveVoucherTx(ctx, tx, store, journalEntryID, userID, upload, year)
 	if err != nil {
 		return Voucher{}, err
 	}
-	return v, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return Voucher{}, errors.Join(err, store.DiscardUncommitted(v))
+	}
+	return v, nil
 }
 
-// SaveVoucherTx reserves the hash before publishing bytes, even across years and extensions.
+// SaveVoucherTx checks active uses of the hash before publishing a new original.
 func SaveVoucherTx(ctx context.Context, tx *sql.Tx, store *Store, journalEntryID, userID *int64, upload Upload, year int) (Voucher, error) {
 	if store == nil || upload.Reader == nil {
 		return Voucher{}, ErrEmptyFile
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	var id int64
-	meta, err := store.save(upload.Reader, upload.Filename, year, MaxFileSize, func(meta Meta) error {
+	reason := strings.TrimSpace(upload.SharedDocumentReason)
+	meta, err := store.saveFile(upload.Reader, upload.Filename, year, MaxFileSize, false, true, func(meta Meta) error {
 		if upload.ExpectedSHA256 != "" && meta.SHA256 != upload.ExpectedSHA256 {
 			return ErrIntegrity
 		}
-		var duplicate bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM vouchers WHERE sha256=?)`, meta.SHA256).Scan(&duplicate); err != nil {
+		var duplicate, sameEntry bool
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) > 0, COALESCE(MAX(v.journal_entry_id = ?1), 0)
+			FROM vouchers v LEFT JOIN purchase_documents p ON p.voucher_id = v.id
+			WHERE v.sha256 = ?2 AND p.removed_at IS NULL`, journalEntryID, meta.SHA256).Scan(&duplicate, &sameEntry); err != nil {
 			return err
 		}
-		if duplicate {
+		if sameEntry || (duplicate && reason == "") {
 			return ErrDuplicate
 		}
 		res, err := tx.ExecContext(
 			ctx,
-			`INSERT INTO vouchers (journal_entry_id, filename, mime, sha256, size, path, uploaded_by, uploaded_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			journalEntryID, meta.Filename, meta.MIME, meta.SHA256, meta.Size, meta.RelPath, userID, now,
+			`INSERT INTO vouchers (journal_entry_id, filename, mime, sha256, size, path, uploaded_by, uploaded_at, shared_document_reason)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			journalEntryID, meta.Filename, meta.MIME, meta.SHA256, meta.Size, meta.RelPath, userID, now, reason,
 		)
 		if err != nil {
 			return fmt.Errorf("insert voucher: %w", err)

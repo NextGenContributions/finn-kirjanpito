@@ -118,14 +118,14 @@ func CurrentFinancialYear(now time.Time, fyStartMonth int) int {
 	return fy
 }
 
-// CalendarTurnover sums issued sales invoices by invoice date, less the credit
-// notes dated in the year. Invoices credited by a legacy reversal (before
-// credit notes existed) drop out entirely, as before.
+// CalendarTurnover uses invoice/credit dates and includes directly booked sales.
+// Invoices credited by a legacy reversal drop out entirely, as before.
+// For directly booked sales, 4020 already excludes part or all of an exempt
+// tax fact's base. Deduct only the remainder against the other sales postings.
 func CalendarTurnover(ctx context.Context, q ledger.Querier, year int) (int64, error) {
 	var cents int64
 	start, end := fmt.Sprintf("%04d-01-01", year), fmt.Sprintf("%04d-01-01", year+1)
-	err := q.QueryRowContext(ctx, `SELECT COALESCE(SUM(p.credit_cents - p.debit_cents), 0)
-		FROM (
+	err := q.QueryRowContext(ctx, `WITH documents AS (
 			SELECT s.journal_entry_id AS entry_id FROM sales_invoices s
 			WHERE (s.status IN ('sent','paid')
 			       OR EXISTS (SELECT 1 FROM sales_credit_notes c WHERE c.invoice_id = s.id AND c.legacy_reversal = 0))
@@ -133,11 +133,33 @@ func CalendarTurnover(ctx context.Context, q ledger.Querier, year int) (int64, e
 			UNION ALL
 			SELECT c.journal_entry_id FROM sales_credit_notes c
 			WHERE c.legacy_reversal = 0 AND c.date >= ? AND c.date < ?
-		) d
-		JOIN journal_entries j ON j.id = d.entry_id AND j.source_type IN ('sales_invoice', 'sales_credit_note')
-		JOIN postings p ON p.entry_id = j.id
-		JOIN accounts a ON a.id = p.account_id AND a.role = 'sales'`,
-		start, end, start, end).Scan(&cents)
+		), entries AS (
+			SELECT j.id, 1 AS invoiced FROM documents d JOIN journal_entries j ON j.id = d.entry_id
+			WHERE j.source_type IN ('sales_invoice', 'sales_credit_note')
+			UNION ALL
+			SELECT id, 0 FROM journal_entries WHERE date >= ? AND date < ?
+			AND source_type NOT IN ('sales_invoice', 'sales_credit_note', 'year_closing', 'opening')
+		), facts AS (
+			SELECT t.journal_entry_id, SUM(CASE WHEN t.treatment NOT IN (?7, ?8) THEN t.base_cents ELSE 0 END) AS eligible,
+			       SUM(CASE WHEN t.treatment IN (?7, ?8) THEN t.base_cents ELSE 0 END) AS excluded
+			FROM entries e JOIN tax_events t ON t.journal_entry_id = e.id AND t.role = 'output'
+			GROUP BY t.journal_entry_id
+		), booked AS (
+			SELECT p.entry_id,
+			       SUM(CASE WHEN a.code <> '4020' THEN p.credit_cents - p.debit_cents ELSE 0 END) AS taxable,
+			       SUM(CASE WHEN a.code = '4020' THEN p.credit_cents - p.debit_cents ELSE 0 END) AS exempt
+			FROM entries e JOIN postings p ON p.entry_id = e.id
+			JOIN accounts a ON a.id = p.account_id AND a.role = 'sales'
+			GROUP BY p.entry_id
+		)
+		SELECT COALESCE(SUM(CASE WHEN e.invoiced = 1 THEN COALESCE(f.eligible, b.taxable)
+			ELSE b.taxable - CASE
+				WHEN f.excluded > 0 THEN MIN(MAX(0, b.taxable), MAX(0, f.excluded - MAX(0, b.exempt)))
+				WHEN f.excluded < 0 THEN MAX(MIN(0, b.taxable), MIN(0, f.excluded - MIN(0, b.exempt)))
+				ELSE 0 END END), 0)
+		FROM entries e LEFT JOIN facts f ON f.journal_entry_id = e.id
+		LEFT JOIN booked b ON b.entry_id = e.id`,
+		start, end, start, end, start, end, CodeExempt, CodeOutOfScope).Scan(&cents)
 	if err != nil {
 		return 0, fmt.Errorf("query calendar turnover: %w", err)
 	}

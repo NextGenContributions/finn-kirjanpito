@@ -231,7 +231,7 @@ func (s *Server) handlePurchasesCreate(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			defer f.Close()
-			uploads = append(uploads, files.Upload{Reader: f, Filename: header.Filename})
+			uploads = append(uploads, files.Upload{Reader: f, Filename: header.Filename, SharedDocumentReason: r.FormValue("shared_document_reason")})
 		}
 	}
 	action := r.FormValue("action")

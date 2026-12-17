@@ -98,10 +98,10 @@ func ExportCSV(s ReturnSummary, lang string) ([]byte, error) {
 		add("reconciliation", "", d.item, "", amount(d.cents))
 	}
 	for _, a := range r.Accounts {
-		add("reconciliation", "", "account_"+a.Code+"_tax", a.Name(lang), amount(a.Tax))
+		add("reconciliation", "", "account_"+a.Code+"_tax", csvsafe.Cell(a.Name(lang)), amount(a.Tax))
 	}
 	for _, v := range s.Variances {
-		add("variance", v.Box, v.Kind, v.Text(lang), amount(v.DiffCents))
+		add("variance", csvsafe.Cell(v.Box), csvsafe.Cell(v.Kind), csvsafe.Cell(v.Text(lang)), amount(v.DiffCents))
 	}
 	for _, wn := range s.Warnings {
 		add("warning", "", wn.Code, wn.Text(lang), "")

@@ -364,6 +364,28 @@ func TestYearArchiveIsReproducible(t *testing.T) {
 	}
 }
 
+type stopArchiveWriter struct{}
+
+func (stopArchiveWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestArchiveCSVStreamsBeforeReadingAllRows(t *testing.T) {
+	b := yearArchiveBuilder{ctx: t.Context(), zip: zip.NewWriter(stopArchiveWriter{})}
+	n := 0
+	err := b.addCSV("", "journal.csv", "description", func(c *booksCSV) error {
+		for i := range 5001 {
+			n++
+			h := sha256.Sum256([]byte(decimal(int64(i))))
+			if err := c.row(hex.EncodeToString(h[:])); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if !errors.Is(err, io.ErrClosedPipe) || n == 0 || n >= 5001 {
+		t.Fatalf("destination failure after %d rows: %v; expected failure during streaming", n, err)
+	}
+}
+
 func TestArchiveVerificationBoundsExpandedMembersAndCSVRecords(t *testing.T) {
 	for _, tc := range []struct {
 		name, data, detail string
@@ -458,7 +480,7 @@ func TestNonCalendarArchiveIncludesOverlappingVATAndAuditWorkflows(t *testing.T)
 	must(err)
 	_, err = AddIncomeTaxAdjustment(ctx, db, 2025, IncomeTaxAdjustmentInput{Category: "fines_penalties", BaseCents: 100}, admin)
 	must(err)
-	for _, code := range []string{"2025-Q1", "2025-Q2", "2025-Q3", "2025-Q4", "2026-Q1"} {
+	for _, code := range []string{"2025-Q1", "2025-Q2", "2025-Q3", "2025-Q4", "2026-Q1", "2026-Q2", "2026-Q3"} {
 		p, parseErr := vat.ParsePeriod(ctx, db, code)
 		must(parseErr)
 		r, computeErr := vat.ComputeReturn(ctx, db, p, time.Now())
@@ -475,10 +497,11 @@ func TestNonCalendarArchiveIncludesOverlappingVATAndAuditWorkflows(t *testing.T)
 	must(RecordStatutoryFiling(ctx, db, store, FilingInput{
 		Year: 2025, Kind: FilingKindPRH, Stage: FilingSubmitted, Channel: "ytj", Date: "2026-06-03", Reference: "PRH-123", UserID: admin,
 	}))
-	data, _ := writeTestArchive(t, archiveFixture{db: db, store: store}, 2025, time.Now())
+	data, res := writeTestArchive(t, archiveFixture{db: db, store: store}, 2025, time.Now())
 	_, members := archiveMembers(t, data)
 	returns := string(members["vat/returns.csv"])
-	if !strings.Contains(returns, "2025-Q2") || strings.Contains(returns, "2025-Q1") {
+	if !strings.Contains(returns, "2025-Q2") || !strings.Contains(returns, "2026-Q2") ||
+		strings.Contains(returns, "2025-Q1") || strings.Contains(returns, "2026-Q3") || res.Manifest.Counts["vat_returns"].Count != 5 {
 		t.Fatalf("wrong VAT overlap:\n%s", returns)
 	}
 	audit := string(members["audit/audit_log.csv"])

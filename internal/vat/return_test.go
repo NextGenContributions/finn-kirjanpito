@@ -3,6 +3,7 @@ package vat
 import (
 	"context"
 	"database/sql"
+	"encoding/csv"
 	"errors"
 	"slices"
 	"strings"
@@ -348,6 +349,55 @@ func TestUnclassifiedLegsDoNotCancel(t *testing.T) {
 	}
 	if _, err = ConfirmReturn(t.Context(), db, s.Period, nil, s.InputDigest); !errors.Is(err, ErrUnclassifiedVAT) {
 		t.Fatalf("confirmed unclassified VAT: %v", err)
+	}
+}
+
+func TestVATExportCSVNeutralizesFormulaCells(t *testing.T) {
+	ctx, db := t.Context(), setupVATDB(t, "monthly")
+	const description = "=1+1"
+	if _, err := db.Exec(`UPDATE accounts SET name_en = '+SUM(1,2)' WHERE code = '2960'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ledger.CreateEntry(ctx, db, ledger.EntryInput{
+		Date: "2026-01-31", Description: description, SupportReference: "Invoice",
+		Lines: []ledger.PostingInput{{AccountID: mustAccount(t, db, "1918"), DebitCents: 2550, Description: description},
+			{AccountID: mustAccount(t, db, "2960"), CreditCents: 2550, Description: description}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := mustReturn(t, db, "2026-01")
+	for _, text := range []string{"=1+1", "+1+1", "-1+1", "@SUM(1)"} {
+		// Unknown variance kinds use their text verbatim, unlike today's
+		// unclassified-message translation which starts with "Entry".
+		s.Variances = append(s.Variances, Variance{Kind: text, DiffCents: -2550})
+	}
+	payload, err := ExportCSV(s, "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(string(payload), "\ufeff"))).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var account, unclassified bool
+	protected := make(map[string]bool)
+	for _, r := range rows {
+		switch {
+		case r[3] == "reconciliation" && r[5] == "account_2960_tax":
+			account = r[6] == "'+SUM(1,2)"
+		case r[3] == "variance" && r[5] == VarianceUnclassified:
+			unclassified = unclassified || strings.HasPrefix(r[6], "Entry") && strings.Contains(r[6], description)
+		case r[3] == "variance" && strings.HasPrefix(r[6], "'"):
+			protected[r[6][1:]] = r[5] == r[6]
+		}
+	}
+	if !account || !unclassified || len(protected) != 4 {
+		t.Fatalf("formula CSV protections: account=%v unclassified=%v variance=%v", account, unclassified, protected)
+	}
+	for text, escaped := range protected {
+		if !escaped {
+			t.Fatalf("unsafe variance identifier for %q", text)
+		}
 	}
 }
 

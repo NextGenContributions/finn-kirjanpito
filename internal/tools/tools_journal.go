@@ -44,7 +44,7 @@ func (r *Registry) registerJournalBank() {
 		{Name: "journal_entry_create", Description: "Create a manual journal entry with support_reference identifying the retained voucher", Mode: ModeWrite, DirtyKeys: []string{"journal", "accounts", "reports", "dashboard", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["date","description","support_reference","lines"],"properties":{"support_reference":{"type":"string","minLength":1,"maxLength":500},"date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"description":{"type":"string","minLength":1,"maxLength":300},"memo":{"type":"string","maxLength":1000},"lines":{"type":"array","minItems":2,"maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["debit_cents","credit_cents"],"properties":{` + accountChoice + `,"debit_cents":{"type":"integer","minimum":0},"credit_cents":{"type":"integer","minimum":0},"description":{"type":"string","maxLength":300},` + vatClassProperties + `}}}}}`), Handler: journalCreate},
 		{Name: "journal_entry_reverse", Description: "Reverse a manual journal entry once; entries from invoices, payments, bank rows, depreciation or closings must use their own workflow", Mode: ModeDestructive, DirtyKeys: []string{"journal", "accounts", "reports", "dashboard", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["entry_id","reverse_date"],"properties":{` + entryID + `,"reverse_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"reason":{"type":"string","maxLength":500}}}`), Handler: journalReverse},
 		{Name: "journal_vat_classify", Description: "Classify an unclassified manual posting on a VAT account (1918/2960) so the VAT return can use it, or note it as a VAT settlement", Mode: ModeWrite, DirtyKeys: []string{"journal", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["posting_id","vat_class"],"properties":{"posting_id":{"type":"integer","minimum":1},` + vatClassProperties + `}}`), Handler: journalVATClassify},
-		{Name: "journal_entry_attach_voucher", Description: "Attach a journal voucher", Mode: ModeWrite, DirtyKeys: []string{"journal"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["entry_id"],"properties":{` + entryID + `,"attachment_id":{"type":"string","minLength":1},"filename":{"type":"string","minLength":1},"content_base64":{"type":"string","minLength":1}}}`), Handler: journalAttach},
+		{Name: "journal_entry_attach_voucher", Description: "Attach a journal voucher. Supply shared_document_reason only if a previously used original genuinely supports another entry.", Mode: ModeWrite, DirtyKeys: []string{"journal"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["entry_id"],"properties":{` + entryID + `,"attachment_id":{"type":"string","minLength":1},"filename":{"type":"string","minLength":1},"content_base64":{"type":"string","minLength":1},"shared_document_reason":{"type":"string","minLength":1}}}`), Handler: journalAttach},
 	}
 	tools = append(tools, bankTools()...)
 	for _, tool := range tools {
@@ -256,10 +256,11 @@ func journalReverse(ctx context.Context, cc CallContext, raw json.RawMessage) To
 
 func journalAttach(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResult {
 	var a struct {
-		ID           int64  `json:"entry_id"`
-		AttachmentID string `json:"attachment_id"`
-		Filename     string `json:"filename"`
-		Content      string `json:"content_base64"`
+		ID                   int64  `json:"entry_id"`
+		AttachmentID         string `json:"attachment_id"`
+		Filename             string `json:"filename"`
+		Content              string `json:"content_base64"`
+		SharedDocumentReason string `json:"shared_document_reason"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return toolError("invalid_arguments", err.Error())
@@ -310,7 +311,8 @@ func journalAttach(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 	if err != nil {
 		return domainError(err)
 	}
-	v, err := files.SaveVoucher(ctx, cc.DB, cc.FileStore, &a.ID, &cc.User.ID, reader, a.Filename, date.Year())
+	upload := files.Upload{Reader: reader, Filename: a.Filename, SharedDocumentReason: a.SharedDocumentReason}
+	v, err := files.SaveVoucherUpload(ctx, cc.DB, cc.FileStore, &a.ID, &cc.User.ID, upload, date.Year())
 	if err != nil {
 		return domainError(err)
 	}

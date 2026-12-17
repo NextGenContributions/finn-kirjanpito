@@ -24,7 +24,7 @@ func TestOpeningGivesComparatives(t *testing.T) {
 			{AccountCode: "6000", AmountCents: 500_00},
 		},
 	}
-	if _, err := invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, nil); err != nil {
+	if _, err := invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, scheduleAdmin(t, db)); err != nil {
 		t.Fatal(err)
 	}
 	cmp, o, err := openingComparatives(t.Context(), db, 2026, 1)
@@ -86,7 +86,7 @@ func TestMidYearOpeningComparatives(t *testing.T) {
 	db := setupReportsDB(t)
 	cal := tax.Calendar{FYStartMonth: 1}
 	in := midYearOpening()
-	if _, err := invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, nil); err != nil {
+	if _, err := invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, scheduleAdmin(t, db)); err != nil {
 		t.Fatal(err)
 	}
 	cmp, o, err := openingComparatives(t.Context(), db, 2026, 1)
@@ -119,7 +119,7 @@ func TestMidYearOpeningWithoutPriorBalanceSheet(t *testing.T) {
 	if _, warns := previewCodes(t, p); !slices.Contains(warns, "comparatives_mid_year") {
 		t.Fatalf("warnings = %v", warns)
 	}
-	if _, err = invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, nil); err != nil {
+	if _, err = invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, scheduleAdmin(t, db)); err != nil {
 		t.Fatal(err)
 	}
 	cmp, o, err := openingComparatives(t.Context(), db, 2026, 1)
@@ -144,7 +144,7 @@ func TestOpeningComparativeBalanceValidation(t *testing.T) {
 	if errs, _ := previewCodes(t, p); !slices.Contains(errs, "comparative_unbalanced") || !slices.Contains(errs, "comparative_balance_invalid") {
 		t.Fatalf("errors = %v", errs)
 	}
-	if _, err = invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, nil); err == nil {
+	if _, err = invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, scheduleAdmin(t, db)); err == nil {
 		t.Fatal("unbalanced prior balance sheet posted")
 	}
 

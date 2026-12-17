@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/csvsafe"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
@@ -58,11 +59,11 @@ func ExportEUSalesWorksheet(r EUSalesRevision, lang string) ([]byte, error) {
 	t := func(key string) string { return i18n.T(lang, key) }
 	rows := [][]string{
 		{t("eu_sales.worksheet_notice"), "", "", ""},
-		{t("common.period"), r.Period.Code, r.Label(), ""},
+		{t("common.period"), csvsafe.Cell(r.Period.Code), csvsafe.Cell(r.Label()), ""},
 		{t("eu_sales.vat_id"), t("eu_sales.goods"), t("eu_sales.services"), t("common.total")},
 	}
 	add := func(label string, a EUSalesAmounts) {
-		rows = append(rows, []string{label, money.FormatAmount(a.GoodsCents, lang),
+		rows = append(rows, []string{csvsafe.Cell(label), money.FormatAmount(a.GoodsCents, lang),
 			money.FormatAmount(a.ServicesCents, lang), money.FormatAmount(a.TotalCents, lang)})
 	}
 	for _, row := range r.Figures.Rows {

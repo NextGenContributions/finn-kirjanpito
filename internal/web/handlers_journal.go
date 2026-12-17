@@ -278,7 +278,7 @@ func (s *Server) handleJournalCreate(w http.ResponseWriter, r *http.Request) {
 	var upload *files.Upload
 	if hasReceipt {
 		defer receiptFile.Close()
-		upload = &files.Upload{Reader: receiptFile, Filename: receiptHeader.Filename}
+		upload = &files.Upload{Reader: receiptFile, Filename: receiptHeader.Filename, SharedDocumentReason: r.FormValue("shared_document_reason")}
 	}
 
 	userID := currentUserID(r)
@@ -493,7 +493,8 @@ func (s *Server) handleJournalVoucher(w http.ResponseWriter, r *http.Request) {
 			yr = py
 		}
 	}
-	if _, err := files.SaveVoucher(r.Context(), s.db, s.fileStore, &id, currentUserID(r), f, header.Filename, yr); err != nil {
+	upload := files.Upload{Reader: f, Filename: header.Filename, SharedDocumentReason: r.FormValue("shared_document_reason")}
+	if _, err := files.SaveVoucherUpload(r.Context(), s.db, s.fileStore, &id, currentUserID(r), upload, yr); err != nil {
 		key := "err.upload"
 		if errors.Is(err, files.ErrDuplicate) {
 			key = "purchases.duplicate"

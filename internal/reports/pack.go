@@ -488,6 +488,9 @@ func RecordAdoption(ctx context.Context, db *sql.DB, in AdoptionInput) error {
 		return fmt.Errorf("begin record adoption: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if roleErr := ledger.RequireAdmin(ctx, tx, in.UserID); roleErr != nil {
+		return roleErr
+	}
 	v, err := GetActiveStatementVersion(ctx, tx, in.Year)
 	if err != nil {
 		return err

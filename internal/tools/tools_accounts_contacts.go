@@ -71,7 +71,7 @@ func (r *Registry) registerAccountsContacts() {
 				}
 				return ToolResult{Data: map[string]any{"id": id, "account": accountData(account)}, Summary: "Created account " + a.Code, Link: "/accounts"}
 			}},
-		{Name: "account_update_settings", Description: "Replace an account's PMA mapping and prospective line defaults; omit defaults to clear them", Mode: ModeWrite, DirtyKeys: []string{"accounts"},
+		{Name: "account_update_settings", Description: "Replace an account's PMA mapping and prospective line defaults; omit defaults to clear them", Mode: ModeWrite, AdminOnly: true, DirtyKeys: []string{"accounts"},
 			InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["account_id","pma_group","role"],"properties":{"account_id":{"type":"integer","minimum":1},` + accountFields + `}}`),
 			Handler:     updateAccountSettings},
 		{Name: "account_archive", Description: "Archive or restore a custom account", Mode: ModeWrite, DirtyKeys: []string{"accounts"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["account_id","archived"],"properties":{"account_id":{"type":"integer","minimum":1},"archived":{"type":"boolean"}}}`),
@@ -311,6 +311,10 @@ func domainError(err error) ToolResult {
 		result.ErrorCode, result.ErrorHint = "closing_required", "Post the closing entry with yearend_post_closing before sealing the year."
 	case errors.Is(err, reports.ErrClosingStale):
 		result.ErrorCode, result.ErrorHint = "closing_stale", "The year's P&L changed after closing; an admin must reopen the closing on the year-end page and close again."
+	case errors.Is(err, reports.ErrPriorPLOpen):
+		result.ErrorCode, result.ErrorHint = "prior_pl_open", "Close earlier financial years first."
+	case errors.Is(err, reports.ErrLaterYearClosed):
+		result.ErrorCode, result.ErrorHint = "later_year_closed", "Reopen the later financial year's closing first so its retained-earnings transfer can be recalculated."
 	case errors.Is(err, reports.ErrDormantAttestationRequired):
 		result.ErrorCode, result.ErrorHint = "dormant_attestation_required", "The year has nothing to close; pass dormant_attestation confirming the company had no business activity, if true."
 	case errors.Is(err, reports.ErrNothingToClose):

@@ -103,13 +103,13 @@ func WriteBooksExport(ctx context.Context, db *sql.DB, dst io.Writer, request Bo
 		Company: booksCompany{Name: company.Name, Business: company.BusinessID, VATNumber: company.VATNumber},
 		Period:  period, Files: make(map[string]booksFile),
 	}
-	z := zip.NewWriter(dst)
+	z := zip.NewWriter(archiveContextWriter{ctx, dst})
 	for _, file := range members {
 		entry, createErr := z.Create(file.name)
 		if createErr != nil {
 			return "", fmt.Errorf("export %s: %w", file.name, createErr)
 		}
-		info, writeErr := writeBooksCSV(entry, file.header, file.write)
+		info, writeErr := writeBooksCSV(archiveContextWriter{ctx, entry}, file.header, file.write)
 		if writeErr != nil {
 			return "", fmt.Errorf("export %s: %w", file.name, writeErr)
 		}

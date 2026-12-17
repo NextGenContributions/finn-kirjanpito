@@ -87,6 +87,9 @@ func PostOpening(ctx context.Context, db *sql.DB, req OpeningRequest, userID *in
 		return OpeningResult{}, fmt.Errorf("begin opening: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if roleErr := ledger.RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return OpeningResult{}, roleErr
+	}
 
 	var in ledger.OpeningInput
 	if req.Input != nil {
@@ -354,6 +357,9 @@ func SkipOpening(ctx context.Context, db *sql.DB, cutover, attestation string, u
 		return ledger.Opening{}, fmt.Errorf("begin opening skip: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if roleErr := ledger.RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return ledger.Opening{}, roleErr
+	}
 	active, err := ledger.ActiveOpening(ctx, tx)
 	if err != nil {
 		return ledger.Opening{}, err

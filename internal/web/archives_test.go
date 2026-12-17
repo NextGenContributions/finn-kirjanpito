@@ -98,12 +98,13 @@ func TestArchiveVerificationUploadHasDedicatedLimit(t *testing.T) {
 		data := make([]byte, 7<<20)
 		rand.Read(data)
 		copy(data, "%PDF-1.4\n")
-		if _, err := files.SaveVoucher(ctx, db, s.fileStore, &entry, nil, bytes.NewReader(data), name, 2026); err != nil {
-			t.Fatal(err)
+		if _, saveErr := files.SaveVoucher(ctx, db, s.fileStore, &entry, nil, bytes.NewReader(data), name, 2026); saveErr != nil {
+			t.Fatal(saveErr)
 		}
 	}
 	var bundle bytes.Buffer
-	if _, err := reports.WriteYearArchive(ctx, db, s.fileStore, &bundle, 2026, time.Now()); err != nil {
+	export, err := reports.WriteYearArchive(ctx, db, s.fileStore, &bundle, 2026, time.Now())
+	if err != nil {
 		t.Fatal(err)
 	}
 	if bundle.Len() <= 13<<20 {
@@ -114,7 +115,7 @@ func TestArchiveVerificationUploadHasDedicatedLimit(t *testing.T) {
 	t.Setenv("TMPDIR", tmp)
 	for _, csrfInForm := range []bool{true, false} {
 		if w := archiveUpload(t, s, user, path, bundle.Bytes(), csrfInForm); w.Code != http.StatusOK ||
-			!strings.Contains(w.Body.String(), "data-archive-ok") {
+			!strings.Contains(w.Body.String(), "data-archive-ok") || !strings.Contains(w.Body.String(), export.Manifest.ArchiveChecksum) {
 			t.Fatalf("valid larger upload (CSRF in form: %t): %d %s", csrfInForm, w.Code, w.Body.String())
 		}
 		if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {

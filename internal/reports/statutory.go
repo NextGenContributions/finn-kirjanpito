@@ -217,6 +217,9 @@ func RecordStatutoryFiling(ctx context.Context, db *sql.DB, store *files.Store, 
 		return fmt.Errorf("begin statutory filing: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if roleErr := ledger.RequireAdmin(ctx, tx, in.UserID); roleErr != nil {
+		return roleErr
+	}
 	v, err := GetActiveStatementVersion(ctx, tx, in.Year)
 	if err != nil {
 		return err

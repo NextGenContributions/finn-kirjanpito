@@ -173,10 +173,23 @@ func stagePurchaseTx(ctx context.Context, tx *sql.Tx, store *files.Store, id, ow
 			return 0, saved, saveErr
 		}
 		saved = append(saved, v)
+		var sameDraft bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM purchase_documents p JOIN vouchers v ON v.id = p.voucher_id
+			WHERE p.draft_id = ? AND p.removed_at IS NULL AND v.sha256 = ?)`, id, v.SHA256).Scan(&sameDraft); err != nil {
+			return 0, saved, err
+		}
+		if sameDraft {
+			return 0, saved, files.ErrDuplicate
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_documents(draft_id,voucher_id) VALUES (?,?)`, id, v.ID); err != nil {
 			return 0, saved, err
 		}
-		if err := ledger.WriteAudit(ctx, tx, &owner, "purchase_document_staged", "purchase_drafts", &id, fmt.Sprintf("voucher #%d sha256=%s", v.ID, v.SHA256)); err != nil {
+		detail := fmt.Sprintf("voucher #%d sha256=%s", v.ID, v.SHA256)
+		if reason := strings.TrimSpace(u.SharedDocumentReason); reason != "" {
+			detail += " — shared document: " + reason
+		}
+		if err := ledger.WriteAudit(ctx, tx, &owner, "purchase_document_staged", "purchase_drafts", &id, detail); err != nil {
 			return 0, saved, err
 		}
 	}

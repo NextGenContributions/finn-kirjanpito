@@ -45,6 +45,7 @@ func TestIncomeTaxDistinguishesAccruedAndPaidTax(t *testing.T) {
 		debitTo   string
 	}{
 		{"unpaid accrual", 0, 400_000, -400_000, 0, "2940"},
+		{"partially paid accrual", 250_000, 150_000, -150_000, 0, "2940"},
 		{"paid accrual", 500_000, -100_000, 0, 100_000, "1765"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

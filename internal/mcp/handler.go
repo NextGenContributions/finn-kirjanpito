@@ -322,8 +322,16 @@ func (h *Handler) serveRPC(w http.ResponseWriter, r *http.Request, t auth.APITok
 		initializations := 0
 		for _, item := range batch {
 			var req request
-			if json.Unmarshal(item, &req) == nil && req.JSONRPC == "2.0" && req.Method == "initialize" && len(req.ID) > 0 && validID(req.ID) {
+			if json.Unmarshal(item, &req) != nil || req.JSONRPC != "2.0" || len(req.ID) == 0 || !validID(req.ID) {
+				continue
+			}
+			if req.Method == "initialize" {
 				initializations++
+			}
+			if toolCallName(req) == "reports_books_export" {
+				// Batch replies retain all items in memory; the inline cap is per export.
+				reply(w, nil, nil, -32600, "Call reports_books_export in a separate request, not in a batch")
+				return
 			}
 		}
 		// A single HTTP response cannot identify multiple newly created sessions.
@@ -377,16 +385,24 @@ func (h *Handler) serveRPC(w http.ResponseWriter, r *http.Request, t auth.APITok
 
 func largeCall(body []byte) bool {
 	var req request
-	if json.Unmarshal(body, &req) != nil || req.Method != "tools/call" {
+	if json.Unmarshal(body, &req) != nil {
 		return false
+	}
+	name := toolCallName(req)
+	return strings.HasSuffix(name, "_attach_voucher") || strings.HasPrefix(name, "bank_import_")
+}
+
+func toolCallName(req request) string {
+	if req.Method != "tools/call" {
+		return ""
 	}
 	var call struct {
 		Name string `json:"name"`
 	}
 	if json.Unmarshal(req.Params, &call) != nil {
-		return false
+		return ""
 	}
-	return strings.HasSuffix(call.Name, "_attach_voucher") || strings.HasPrefix(call.Name, "bank_import_")
+	return call.Name
 }
 
 func (h *Handler) serveRPCRequest(w http.ResponseWriter, r *http.Request, t auth.APIToken, body []byte) {
@@ -533,6 +549,15 @@ func (h *Handler) call(ctx context.Context, w http.ResponseWriter, req request, 
 	if !exists || tool.Exposure == tools.ExposureAgentOnly {
 		reply(w, req.ID, nil, -32602, "Invalid params: unknown tool")
 		return
+	}
+	if name == "reports_books_export" {
+		// Allow the tool's full generation budget and a short response-writing window.
+		deadline := time.Now().Add(tools.BooksExportTimeout + 5*time.Second)
+		if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			slog.Error("set books export write deadline", "error", err)
+			reply(w, req.ID, nil, -32603, "Internal error")
+			return
+		}
 	}
 	if len(args) == 0 || bytes.Equal(bytes.TrimSpace(args), []byte("null")) {
 		args = json.RawMessage(`{}`)

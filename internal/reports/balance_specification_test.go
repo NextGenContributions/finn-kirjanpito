@@ -33,6 +33,20 @@ func findSpecAccount(t *testing.T, s BalanceSpecification, code string) *Balance
 	return nil
 }
 
+func TestUnscheduledAccrualBlocksBalanceSpecificationGate(t *testing.T) {
+	ctx, db := t.Context(), setupReportsDB(t)
+	admin := scheduleAdmin(t, db)
+	schedulePosting(t, db, admin, "2025-12-10", "1980", "1910", 100_00)
+	spec := loadSpec(t, db, 2025)
+	if a := findSpecAccount(t, spec, "1980"); !spec.BooksBalanced || spec.Reconciled || a.ScheduleDifference != 100_00 {
+		t.Fatalf("unscheduled prepayment: reconciled=%v account=%+v", spec.Reconciled, a)
+	}
+	rd, err := GetReadiness(ctx, db, 2025, time.Now())
+	if g := rd.Gate(GateBalanceSpec); err != nil || g.Status != GateFail || g.Attestable {
+		t.Fatalf("balance specification gate = %+v (%v)", g, err)
+	}
+}
+
 func TestVATRefundPresentedAsYearEndReceivable(t *testing.T) {
 	ctx, db := t.Context(), setupReportsDB(t)
 	admin := scheduleAdmin(t, db)

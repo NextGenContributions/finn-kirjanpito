@@ -34,8 +34,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 31 {
-		t.Fatalf("schema_migrations count = %d, want 31", migCount)
+	if migCount != 32 {
+		t.Fatalf("schema_migrations count = %d, want 32", migCount)
 	}
 
 	var accCount int
@@ -253,6 +253,136 @@ func TestAccountDefaultsMigrationKeepsHistoricalReports(t *testing.T) {
 		if err != nil || a.Role != want {
 			t.Fatalf("account %s role = %q, want %q (%v)", code, a.Role, want, err)
 		}
+	}
+}
+
+func TestCashGroupCorrectionPreservesBankAndCashAccounts(t *testing.T) {
+	database := databaseBeforeMigration(t, "0022_account_product_defaults.sql")
+	if _, err := database.Exec(`
+		INSERT INTO accounts (code,name_fi,name_en,type,is_bank) VALUES
+			('1980','Siirtosaamiset','Custom prepayments','asset',0),
+			('1992','Talletus','Refundable deposit','asset',0),
+			('1993','Pankki','Custom bank','asset',1),
+			('1901','Kassa','Petty cash','asset',0),
+			('1919','Kassa','Bank-range cash','asset',0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		code, group string
+		role        ledger.AccountRole
+	}{
+		{"1980", "receivables", ledger.RoleAsset}, {"1992", "receivables", ledger.RoleAsset},
+		{"1993", "cash", ledger.RoleBank}, {"1901", "cash", ledger.RoleAsset}, {"1919", "cash", ledger.RoleAsset},
+	} {
+		a, err := ledger.GetAccountByCode(t.Context(), database, tc.code)
+		if err != nil || a.PMAGroup != tc.group || a.Role != tc.role {
+			t.Errorf("%s: group=%q role=%q (%v)", tc.code, a.PMAGroup, a.Role, err)
+		}
+		if tc.role == ledger.RoleAsset && tc.group == "receivables" {
+			if err := ledger.CheckCostAccount(a); err != nil {
+				t.Errorf("%s is unusable as a purchase account: %v", tc.code, err)
+			}
+		}
+	}
+}
+
+func TestPopulatedV150UpgradeAccountingWorkflows(t *testing.T) {
+	for _, registered := range []bool{false, true} {
+		name := "not registered"
+		sales, treatment, vatNumber, rate, output := "4020", "exempt", "", 0, int64(0)
+		if registered {
+			name, sales, treatment, vatNumber, rate, output = "VAT registered", "4000", "domestic", "FI23456780", 2550, 25_500
+		}
+		t.Run(name, func(t *testing.T) {
+			// This boundary includes both 0011 migrations in the v1.5.0 tag.
+			database := databaseBeforeMigration(t, "0012_company_calendar.sql")
+			ctx := t.Context()
+			const net int64 = 100_000
+			for _, step := range []struct {
+				sql  string
+				args []any
+			}{
+				{`PRAGMA foreign_keys=ON`, nil},
+				{`INSERT INTO users (id,email,name,password_hash,role,created_at)
+					VALUES (1,'legacy@example.test','Legacy administrator','fixture','admin','2025-01-01')`, nil},
+				{`INSERT INTO company (id,name,business_id,vat_number,vat_registered,vat_period,fy_start_month,address,created_at)
+					VALUES (1,'Legacy Oy','2345678-0',?,?,'monthly',1,'Company street 2','2025-01-01')`, []any{vatNumber, registered}},
+				{`INSERT INTO contacts (id,type,name,address,created_at)
+					VALUES (1,'customer','Legacy Buyer','Customer street 1','2025-03-01')`, nil},
+				{`INSERT INTO accounts (code,name_fi,name_en,type) VALUES ('1980','Siirtosaamiset','Legacy prepayments','asset')`, nil},
+				{`INSERT INTO journal_entries (id,number,date,period,description,source_type,source_id,created_by,created_at)
+					VALUES (1,1,'2025-12-10','2025-12','Invoice 2025-0001','sales_invoice',1,1,'2025-12-10'),
+					       (2,2,'2025-12-01','2025-12','Annual hosting paid upfront','manual',NULL,1,'2025-12-01')`, nil},
+				{`INSERT INTO postings (entry_id,account_id,debit_cents,credit_cents)
+					SELECT 1,id,CASE WHEN code='1700' THEN ?1 ELSE 0 END,
+						CASE WHEN code=?2 THEN ?3 WHEN code='2960' THEN ?4 ELSE 0 END
+					FROM accounts WHERE code IN ('1700',?2) OR (code='2960' AND ?4 > 0)`, []any{net + output, sales, net, output}},
+				{`INSERT INTO postings (entry_id,account_id,debit_cents,credit_cents)
+					SELECT 2,id,CASE WHEN code='6100' THEN 12000 ELSE 0 END,CASE WHEN code='1910' THEN 12000 ELSE 0 END
+					FROM accounts WHERE code IN ('6100','1910')`, nil},
+				{`INSERT INTO sales_invoices (id,number,contact_id,customer_name,date,due_date,status,vat_treatment,total_net_cents,total_vat_cents,total_gross_cents,journal_entry_id,created_at)
+					VALUES (1,'2025-0001',1,'Legacy Buyer','2025-12-10','2025-12-24','sent',?1,?2,?3,?2+?3,1,'2025-12-10')`, []any{treatment, net, output}},
+				{`INSERT INTO sales_invoice_lines (invoice_id,description,qty_milli,unit_price_cents,vat_rate_bp,net_cents,vat_cents,gross_cents)
+					VALUES (1,'Consulting',1000,?1,?2,?1,?3,?1+?3)`, []any{net, rate, output}},
+			} {
+				if _, err := database.ExecContext(ctx, step.sql, step.args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := Migrate(database); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+			if registered {
+				r, err := vat.ComputeReturn(ctx, database, vat.Period{Code: "2025-12"}, now)
+				if err != nil || r.LegacyDocuments != 1 || r.TotalOutputVATCents != output || r.NetPayableCents != output {
+					t.Fatalf("migrated VAT return: %+v (%v)", r, err)
+				}
+			}
+			admin := int64(1)
+			note, err := invoicing.IssueCreditNote(ctx, database, 1, invoicing.CreditNoteInput{Date: "2026-01-10", Reason: "Cancelled order"}, &admin)
+			if err != nil || !note.LegacyReversal || note.TotalGrossCents != -(net+output) {
+				t.Fatalf("credit after upgrade: %+v (%v)", note.CreditNote, err)
+			}
+			doc, err := invoicing.GetIssuedDocument(ctx, database, invoicing.DocTypeSalesCreditNote, note.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := doc.Snapshot()
+			if err != nil || snapshot.SellerVATLiable != registered {
+				t.Fatalf("credit document VAT state = %v (%v)", snapshot.SellerVATLiable, err)
+			}
+			var source int64
+			if scanErr := database.QueryRow(`SELECT p.id FROM postings p JOIN accounts a ON a.id=p.account_id
+				WHERE p.entry_id=2 AND a.code='6100'`).Scan(&source); scanErr != nil {
+				t.Fatal(scanErr)
+			}
+			schedule, err := ledger.CreateAccrual(ctx, database, ledger.AccrualInput{
+				SourceKind: ledger.SourceManual, SourceLine: source, Template: ledger.PrepaidExpense,
+				StartDate: "2025-12-01", EndDate: "2026-02-28",
+			}, &admin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if run, runErr := ledger.RunAccrual(ctx, database, schedule, "2025-12-31", &admin); runErr != nil || len(run.Posted) != 1 {
+				t.Fatalf("post first period: %+v (%v)", run, runErr)
+			}
+			if _, closeErr := reports.PostYearEndClosing(ctx, database, 2025, &admin); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			rd, err := reports.GetReadiness(ctx, database, 2025, now)
+			if err != nil || !rd.Gate(reports.GateClosing).Passed || !rd.Gate(reports.GateBalanceSpec).Passed {
+				t.Fatalf("closing and balance specification: %+v / %+v (%v)", rd.Gate(reports.GateClosing), rd.Gate(reports.GateBalanceSpec), err)
+			}
+			bs, err := reports.PMABalanceSheet(ctx, database, "2025-12-31")
+			pl, plErr := reports.PMAIncomeStatement(ctx, database, "2025-01-01", "2025-12-31")
+			if err != nil || plErr != nil || !bs.Balanced || pl.NetProfitCents <= 0 || bs.CurrentPeriodProfitCents != pl.NetProfitCents {
+				t.Fatalf("migrated books do not tie: BS profit=%d P&L profit=%d (%v / %v)", bs.CurrentPeriodProfitCents, pl.NetProfitCents, err, plErr)
+			}
+		})
 	}
 }
 

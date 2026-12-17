@@ -3,6 +3,7 @@ package vat
 import (
 	"testing"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 )
@@ -22,7 +23,11 @@ func TestOpeningItemsPaidCreateNoVAT(t *testing.T) {
 		Receivables: []ledger.OpeningReceivable{{Customer: "Asiakas Oy", InvoiceNumber: "OLD-1", Date: "2025-12-01", AmountCents: 1240_00}},
 		Payables:    []ledger.OpeningPayable{{Supplier: "Toimittaja Oy", Reference: "P-1", Date: "2025-12-02", AmountCents: 620_00}},
 	}
-	res, err := invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, nil)
+	admin, err := auth.CreateUser(t.Context(), db, "opening@example.test", "Opening administrator", "a long test password", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := invoicing.PostOpening(t.Context(), db, invoicing.OpeningRequest{Input: &in, ExpectedDigest: ledger.OpeningDigest(in)}, &admin)
 	if err != nil {
 		t.Fatal(err)
 	}

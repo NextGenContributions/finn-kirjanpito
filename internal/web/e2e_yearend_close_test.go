@@ -103,8 +103,8 @@ func TestEUSalesFilingReceiptDownloadAndImmutability(t *testing.T) {
 		w := archiveRequest(s, user, http.MethodGet, path, "", nil)
 		link := assertFilingVoucher(t, db, w.Body.String(), voucherID)
 		w = archiveRequest(s, user, http.MethodGet, link, "", nil)
-		if w.Code != http.StatusOK || w.Body.String() != pdf {
-			t.Fatalf("GET %s: %d; receipt bytes differ", link, w.Code)
+		if w.Code != http.StatusOK || w.Body.String() != pdf || w.Header().Get("Content-Type") != "application/pdf" {
+			t.Fatalf("GET %s: %d; expected original PDF", link, w.Code)
 		}
 	}
 }
@@ -275,8 +275,9 @@ func TestYearEndCloseGatesViaWeb(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := readBody(t, resp); resp.StatusCode != http.StatusOK || got != pdf {
-			t.Fatalf("GET %s: %d; receipt bytes differ", link, resp.StatusCode)
+		if got := readBody(t, resp); resp.StatusCode != http.StatusOK || got != pdf ||
+			resp.Header.Get("Content-Type") != "application/pdf" || resp.Header.Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("GET %s: %d; expected the private original PDF, headers=%v", link, resp.StatusCode, resp.Header)
 		}
 	}
 	submitReceipt("6b", "omavero", "2026-04-15")

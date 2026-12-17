@@ -131,6 +131,8 @@
         <div class="field">
           <label for="jv-file">{{T .Lang "purchases.receipt_upload"}}</label>
           <input id="jv-file" type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png" required>
+          <label for="jv-share-reason">{{T .Lang "voucher.shared_reason"}}</label>
+          <input id="jv-share-reason" name="shared_document_reason">
         </div>
         <div class="form-actions">
           <button type="submit" class="btn btn-primary">{{T .Lang "common.upload"}}</button>

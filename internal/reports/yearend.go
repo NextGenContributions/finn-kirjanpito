@@ -27,6 +27,7 @@ var (
 	ErrClosingRequired = errors.New("post the year-end closing entry before sealing the financial year")
 	// ErrClosingStale indicates the posted closing no longer zeroes the year's P&L and must be reopened and posted again.
 	ErrClosingStale = errors.New("the posted closing entry no longer zeroes the year's P&L; reopen the closing and close again")
+	ErrPriorPLOpen  = errors.New("prior-period profit and loss accounts are still open; close earlier years first")
 	// ErrDormantAttestationRequired indicates a year with nothing to close needs a written dormant-year attestation to be sealed.
 	ErrDormantAttestationRequired = errors.New("a dormant-year attestation is required to seal a year with nothing to close")
 	// ErrNotClosed indicates the financial year has no posted closing entry.
@@ -681,6 +682,32 @@ func pnlOpen(ctx context.Context, q ledger.Querier, start, end string) (bool, er
 	return open, nil
 }
 
+func priorPLOpen(ctx context.Context, q ledger.Querier, start time.Time) (bool, error) {
+	var open bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM postings p
+		JOIN accounts a ON a.id = p.account_id
+		JOIN journal_entries j ON j.id = p.entry_id
+		WHERE a.type IN ('income', 'expense') AND j.date < ?
+		GROUP BY a.id, CAST(substr(j.date, 1, 4) AS INTEGER) - (CAST(substr(j.date, 6, 2) AS INTEGER) < ?)
+		HAVING SUM(p.debit_cents) <> SUM(p.credit_cents))`, start.Format(time.DateOnly), int(start.Month())).Scan(&open)
+	if err != nil {
+		return false, fmt.Errorf("check prior-year P&L balances: %w", err)
+	}
+	return open, nil
+}
+
+func ensureNoLaterClosing(ctx context.Context, q ledger.Querier, fyYear int) error {
+	var later bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM year_closings WHERE year > ?)`, fyYear).Scan(&later); err != nil {
+		return fmt.Errorf("check later closings: %w", err)
+	}
+	if later {
+		return ErrLaterYearClosed
+	}
+	return nil
+}
+
 // currentClosing returns the posted closing entry of fyYear, if any.
 func currentClosing(ctx context.Context, q ledger.Querier, fyYear int) (int64, bool, error) {
 	var id int64
@@ -706,6 +733,9 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 		return 0, fmt.Errorf("begin year closing: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if roleErr := ledger.RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return 0, roleErr
+	}
 
 	comp, err := invoicing.LoadCompanyProfile(ctx, tx)
 	if err != nil {
@@ -719,6 +749,11 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 	if err != nil {
 		return 0, err
 	}
+	if open, priorErr := priorPLOpen(ctx, tx, fyStart); priorErr != nil {
+		return 0, priorErr
+	} else if open {
+		return 0, ErrPriorPLOpen
+	}
 	if closed {
 		open, openErr := pnlOpen(ctx, tx, fyStartStr, fyEndStr)
 		if openErr != nil {
@@ -731,6 +766,9 @@ func PostYearEndClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int
 	}
 	if ensureYearNotSealedErr := ensureYearNotSealed(ctx, tx, fyYear); ensureYearNotSealedErr != nil {
 		return 0, ensureYearNotSealedErr
+	}
+	if laterErr := ensureNoLaterClosing(ctx, tx, fyYear); laterErr != nil {
+		return 0, laterErr
 	}
 
 	pending, err := pendingAccruals(ctx, tx, fyEndStr)
@@ -811,12 +849,8 @@ func ReopenYearClosing(ctx context.Context, db *sql.DB, fyYear int, userID *int6
 	if !closed {
 		return 0, ErrNotClosed
 	}
-	var later bool
-	if scanErr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM year_closings WHERE year > ?)`, fyYear).Scan(&later); scanErr != nil {
-		return 0, fmt.Errorf("check later closings: %w", scanErr)
-	}
-	if later {
-		return 0, ErrLaterYearClosed
+	if laterErr := ensureNoLaterClosing(ctx, tx, fyYear); laterErr != nil {
+		return 0, laterErr
 	}
 	var date string
 	if scanErr := tx.QueryRowContext(ctx, `SELECT date FROM journal_entries WHERE id = ?`, closingID).Scan(&date); scanErr != nil {
@@ -863,6 +897,9 @@ func SealYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64, in Sea
 		return SealResult{}, fmt.Errorf("begin lock year: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if roleErr := ledger.RequireAdmin(ctx, tx, userID); roleErr != nil {
+		return SealResult{}, roleErr
+	}
 
 	sealed, err := IsYearLocked(ctx, tx, fyYear)
 	if err != nil {
@@ -886,6 +923,11 @@ func SealYear(ctx context.Context, db *sql.DB, fyYear int, userID *int64, in Sea
 	fyStartStr := fyStart.Format("2006-01-02")
 	fyEndStr := fyEnd.Format("2006-01-02")
 
+	if open, priorErr := priorPLOpen(ctx, tx, fyStart); priorErr != nil {
+		return SealResult{}, priorErr
+	} else if open {
+		return SealResult{}, ErrPriorPLOpen
+	}
 	closingID, closed, err := currentClosing(ctx, tx, fyYear)
 	if err != nil {
 		return SealResult{}, err

@@ -96,6 +96,8 @@
       <div class="field">
         <label for="j-receipt">{{T .Lang "purchases.receipt_upload"}}</label>
         <input id="j-receipt" type="file" name="receipt" accept=".pdf,.jpg,.jpeg,.png">
+        <label for="j-share-reason">{{T .Lang "voucher.shared_reason"}}</label>
+        <input id="j-share-reason" name="shared_document_reason">
         <label for="j-support">{{T .Lang "journal.support"}}</label>
         <input id="j-support" type="text" name="support_reference" value="{{.SupportReference}}" maxlength="500">
       </div>
