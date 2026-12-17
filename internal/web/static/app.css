@@ -250,7 +250,7 @@ p a:not(.btn), .field-hint a:not(.btn), .alert a:not(.btn) {
   flex-direction: column;
 }
 
-.sidebar-expand {
+.btn.sidebar-expand {
   display: none;
   align-self: flex-start;
   margin: 1rem 0 0 1rem;
