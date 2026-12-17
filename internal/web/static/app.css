@@ -268,6 +268,10 @@ p a:not(.btn), .field-hint a:not(.btn), .alert a:not(.btn) {
   .app-shell.sidebar-collapsed .sidebar-expand {
     display: inline-flex;
   }
+
+  .app-shell.sidebar-collapsed .container {
+    max-width: none;
+  }
 }
 
 .sidebar-brand {
@@ -1077,10 +1081,10 @@ input[type="button"]:not([class]):hover {
 }
 
 .line-table th:nth-child(1),
-.line-table td:nth-child(1) { width: 22%; }
+.line-table td:nth-child(1) { width: 21%; }
 
 .line-table th:nth-child(2),
-.line-table td:nth-child(2) { width: 19%; }
+.line-table td:nth-child(2) { width: 18%; }
 
 .line-table th:nth-child(3),
 .line-table td:nth-child(3) { width: 10%; }
@@ -1095,10 +1099,10 @@ input[type="button"]:not([class]):hover {
 .line-table td:nth-child(6) { width: 13%; }
 
 .line-table th:nth-child(9),
-.line-table td:nth-child(9) { width: 8%; }
+.line-table td:nth-child(9) { width: 7%; }
 
 .line-table th:nth-child(10),
-.line-table td:nth-child(10) { width: 7%; }
+.line-table td:nth-child(10) { width: 10%; }
 
 .line-table th:nth-child(7),
 .line-table td:nth-child(7),
@@ -1115,6 +1119,33 @@ input[type="button"]:not([class]):hover {
 
 .line-table td:first-child select {
   margin-bottom: .35rem;
+}
+
+.line-table th:nth-child(9) {
+  white-space: normal;
+  text-align: right;
+  line-height: 1.2;
+}
+
+.line-table td:nth-child(9) {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.line-table th {
+  font-size: .78rem;
+  font-weight: 600;
+}
+
+.line-table th:nth-child(10),
+.line-table td:nth-child(10) {
+  padding-left: .25rem;
+  padding-right: .25rem;
+}
+
+.line-table td:nth-child(10) .btn {
+  padding-left: .35rem;
+  padding-right: .35rem;
 }
 
 .qty-unit {
