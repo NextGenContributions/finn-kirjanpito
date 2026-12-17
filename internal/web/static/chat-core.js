@@ -775,6 +775,7 @@
     this.root = rootEl;
     this.hooks = hooks || {};
     this.conversationID = rootEl && rootEl.getAttribute("data-conversation-id") || "";
+    this.pendingEntityURL = "";
     this.state = "idle";
     this.attached = [];
     this.lastPrompt = "";
@@ -846,6 +847,7 @@
     this.persistWidgetState();
     var chips = this.root && this.root.querySelector("[data-chat-attached], [data-assistant-attached]");
     if (chips) chips.replaceChildren();
+    this.pendingEntityURL = "";
     this.updateConversationTitle("");
     if (this.hooks.onPageDirty) this.hooks.onPageDirty(false);
     if (this.hooks.onDraftStarted) this.hooks.onDraftStarted();
@@ -973,6 +975,8 @@
       this.updateConversationTitle(payload.title || "");
       this.upsertConversation(payload);
     } else if (name === "page_dirty" && this.hooks.onPageDirty) {
+      var entityURL = payload && typeof payload.entity_url === "string" && payload.entity_url.charAt(0) === "/" ? payload.entity_url : "";
+      if (entityURL) this.pendingEntityURL = entityURL;
       this.hooks.onPageDirty(true, payload);
     } else if (name === "done") {
       this.busy(false);
@@ -1524,8 +1528,18 @@
     var session = new SessionController(element, {
       onPageDirty: function (dirty, detail) {
         if (detail && detail.refresh) {
+          var target = session.pendingEntityURL;
+          var path = root.location ? root.location.pathname || "" : "";
+          if (target && target !== path && /\/new$/.test(path) && target.indexOf("/new") === -1) {
+            session.pendingEntityURL = "";
+            if (root.location && root.location.assign) {
+              root.location.assign(target);
+              return;
+            }
+          }
           if (root.FKApp && root.FKApp.refreshMain) {
             root.FKApp.refreshMain().then(function () {
+              session.pendingEntityURL = "";
               if (updates) updates.hidden = true;
             }).catch(function (error) {
               session.showToast(error.message);
