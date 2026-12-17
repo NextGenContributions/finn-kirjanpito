@@ -39,7 +39,7 @@
         </thead>
         <tbody>
           {{range .Invoices}}
-          <tr{{if and (eq .Status "sent") (lt .DueDate $.Today)}} class="is-flagged"{{end}}>
+          <tr{{if .Overdue $.Today}} class="is-flagged"{{end}}>
             <td><strong>{{if .Number}}{{.Number}}{{else}}{{T $.Lang "sales.draft_badge"}}{{end}}</strong></td>
             <td>{{.Date}}</td>
             <td>{{.DueDate}}</td>

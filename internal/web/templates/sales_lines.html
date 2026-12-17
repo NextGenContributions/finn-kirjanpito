@@ -53,3 +53,21 @@
   <button type="button" class="btn btn-ghost btn-sm" data-add-line>{{T .Lang "common.add_line"}}</button>
 </div>
 {{end}}
+{{define "sales_payment_fields"}}
+<div class="field">
+  <label for="sales-payment-terms">{{T .Lang "sales.payment_terms_days"}}</label>
+  <input id="sales-payment-terms" type="number" min="0" max="365" name="payment_terms_days" value="{{with .PaymentTermsDays}}{{.}}{{end}}" placeholder="{{.DefaultPaymentTermsDays}}">
+  <span class="field-hint">{{T .Lang "sales.payment_terms_hint" .DefaultPaymentTermsDays}}</span>
+</div>
+<div class="field">
+  <label for="sales-payment-due">{{T .Lang "common.due_date"}}</label>
+  <input id="sales-payment-due" type="date" name="due_date" value="{{.DueDate}}">
+</div>
+<div class="field">
+  <label for="sales-payment-reference">{{T .Lang "sales.payment_reference"}}
+    <a class="help-q" href="/help/payment-references" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+  </label>
+  <input id="sales-payment-reference" type="text" name="payment_reference" maxlength="64" value="{{.PaymentReference}}">
+  <span class="field-hint">{{T .Lang "sales.payment_reference_hint"}}</span>
+</div>
+{{end}}

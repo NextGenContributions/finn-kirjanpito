@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/payment"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
@@ -146,6 +148,9 @@ type ReturnSummary struct {
 	// Filing is the persisted lifecycle: revisions, submission and
 	// acceptance evidence, and settlement of the active revision.
 	Filing Filing
+	// PaymentInstruction is present only for a filed, outstanding payable with
+	// manually sourced Tax Administration payment details.
+	PaymentInstruction *payment.AuthorityDetails
 
 	Status          string
 	IsNil           bool
@@ -286,6 +291,16 @@ func compute(ctx context.Context, q ledger.Querier, cal tax.Calendar, period Per
 	s.previewCorrection()
 	s.IsOverdue = !today.IsZero() && todayStr > period.DueDate &&
 		(!s.IsFiled || !s.Filing.Submitted() || s.Filing.OutstandingCents > 0)
+	if s.Status == StatusConfirmed && s.Snapshot != nil && s.Snapshot.InputDigest == s.InputDigest &&
+		s.Filing.Submitted() && s.Filing.CanSettle && s.Filing.PayableCents > 0 && s.Filing.OutstandingCents > 0 {
+		comp, loadErr := invoicing.LoadCompanyProfile(ctx, q)
+		if loadErr != nil {
+			return ReturnSummary{}, loadErr
+		}
+		if details := comp.VATPayment; details.Beneficiary != "" && details.IBAN != "" && details.Reference != "" && details.Source != "" {
+			s.PaymentInstruction = &details
+		}
+	}
 	return s, nil
 }
 

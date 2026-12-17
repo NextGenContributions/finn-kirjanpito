@@ -16,6 +16,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/payment"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/reports"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
@@ -130,28 +131,58 @@ func (s *Server) handleSettingsCompanyPost(w http.ResponseWriter, r *http.Reques
 		strings.EqualFold(r.FormValue("vat_registered"), "on") ||
 		strings.EqualFold(r.FormValue("vat_registered"), "true")
 
-	prof := invoicing.CompanyProfile{
-		Name:          r.FormValue("company_name"),
-		BusinessID:    r.FormValue("business_id"),
-		VATRegistered: vatReg,
-		VATNumber:     r.FormValue("vat_number"),
-		VATPeriod:     r.FormValue("vat_period"),
-		FYStartMonth:  fyStart,
-		VATStartDate:  strings.TrimSpace(r.FormValue("vat_start_date")),
-		VATEndDate:    strings.TrimSpace(r.FormValue("vat_end_date")),
-		BookStartDate: strings.TrimSpace(r.FormValue("book_start_date")),
-		BankName:      r.FormValue("bank_name"),
-		IBAN:          r.FormValue("iban"),
-		Email:         r.FormValue("company_email"),
-		Address:       r.FormValue("address"),
+	prof, err := invoicing.LoadCompanyProfile(r.Context(), s.db)
+	if err != nil {
+		slog.Error("load company for settings update", "error", err)
+		http.Error(w, i18n.T(i18n.DetectLang(r), "err.internal"), http.StatusInternalServerError)
+		return
+	}
+	expected := prof
+	prof.Name, prof.BusinessID = r.FormValue("company_name"), r.FormValue("business_id")
+	prof.VATRegistered, prof.VATNumber, prof.VATPeriod, prof.FYStartMonth = vatReg, r.FormValue("vat_number"), r.FormValue("vat_period"), fyStart
+	prof.VATStartDate, prof.VATEndDate, prof.BookStartDate = r.FormValue("vat_start_date"), r.FormValue("vat_end_date"), r.FormValue("book_start_date")
+	prof.BankName, prof.IBAN, prof.Email, prof.Address = r.FormValue("bank_name"), r.FormValue("iban"), r.FormValue("company_email"), r.FormValue("address")
+
+	for name, field := range map[string]*string{
+		"payment_reference_base": &prof.PaymentReferenceBase, "bic": &prof.BIC,
+		"einvoice_address": &prof.EInvoiceAddress, "einvoice_operator": &prof.EInvoiceOperator,
+		"vat_payment_beneficiary": &prof.VATPayment.Beneficiary, "vat_payment_iban": &prof.VATPayment.IBAN,
+		"vat_payment_reference": &prof.VATPayment.Reference, "vat_payment_source": &prof.VATPayment.Source,
+	} {
+		if r.PostForm.Has(name) {
+			*field = r.PostForm.Get(name)
+		}
+	}
+	for name, field := range map[string]*int{
+		"default_payment_terms_days": &prof.DefaultPaymentTermsDays, "late_interest_margin_bp": &prof.LateInterestMarginBP,
+	} {
+		if r.PostForm.Has(name) {
+			if *field, err = strconv.Atoi(strings.TrimSpace(r.PostForm.Get(name))); err != nil {
+				s.renderSettings(w, r, http.StatusUnprocessableEntity, "settings.err_payment", "")
+				return
+			}
+		}
 	}
 
-	if err := prof.Calendar().ValidateDates(); err != nil {
+	if err = prof.Calendar().ValidateDates(); err != nil {
 		s.renderSettings(w, r, http.StatusUnprocessableEntity, "setup.err_calendar", "")
 		return
 	}
-	if err := invoicing.UpdateCompanyProfile(r.Context(), s.db, prof, currentUserID(r)); err != nil {
-		s.renderSettings(w, r, http.StatusUnprocessableEntity, "settings.err_company", "")
+	if err = invoicing.UpdateCompanyProfileIfUnchanged(r.Context(), s.db, prof, expected, currentUserID(r)); err != nil {
+		status, key := http.StatusUnprocessableEntity, "settings.err_company"
+		switch {
+		case errors.Is(err, payment.ErrAuthorityDetails):
+			key = "settings.err_vat_payment"
+		case errors.Is(err, payment.ErrIBAN):
+			key = "settings.err_iban"
+		case errors.Is(err, payment.ErrBIC):
+			key = "settings.err_bic"
+		case errors.Is(err, invoicing.ErrPaymentSettings):
+			key = "settings.err_payment"
+		case errors.Is(err, invoicing.ErrCompanyChanged):
+			status, key = http.StatusConflict, "settings.err_company_changed"
+		}
+		s.renderSettings(w, r, status, key, "")
 		return
 	}
 	if _, syncErr := tax.SyncDeadlines(r.Context(), s.db, time.Now().UTC()); syncErr != nil {

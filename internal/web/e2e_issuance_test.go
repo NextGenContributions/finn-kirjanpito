@@ -56,6 +56,26 @@ func TestIssuanceSnapshotDeliveryAndCreditNotesFlow(t *testing.T) {
 	_, dash := get("/")
 	csrf = extractCSRFFromHTML(t, dash)
 
+	company.Set("csrf_token", csrf)
+	company.Set("bic", "okoyfihh")
+	company.Set("einvoice_address", "003723456780")
+	company.Set("einvoice_operator", "EInvoice Operator A")
+	company.Set("default_payment_terms_days", "13")
+	company.Set("payment_reference_base", "0042")
+	company.Set("iban", "FI2012345600000785")
+	if resp, _ := post("/settings/company", company); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid IBAN update status=%d", resp.StatusCode)
+	}
+	company.Set("iban", "fi21 1234 5600 0007 85")
+	company.Set("bic", "1KOYFIHH")
+	if resp, _ := post("/settings/company", company); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("invalid BIC update status=%d", resp.StatusCode)
+	}
+	company.Set("bic", "okoyfihh")
+	if resp, body := post("/settings/company", company); resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("payment settings status=%d: %s", resp.StatusCode, body)
+	}
+
 	createInvoice := func(form url.Values) string {
 		t.Helper()
 		form.Set("csrf_token", csrf)
@@ -69,10 +89,14 @@ func TestIssuanceSnapshotDeliveryAndCreditNotesFlow(t *testing.T) {
 	// A buyer without an address above the simplified-invoice limit blocks issue
 	// with a field error, and no number is consumed.
 	nameOnly := createInvoice(url.Values{
-		"customer_name": {"Nimetön Asiakas"}, "date": {"2026-02-10"}, "due_date": {"2026-02-24"},
+		"customer_name": {"Nimetön Asiakas"}, "date": {"2026-02-10"},
 		"vat_treatment": {"domestic"}, "line_description": {"Consulting"}, "line_qty": {"1"},
 		"line_unit_price": {"1000.00"}, "line_vat_rate_bp": {"2550"},
 	})
+	var due string
+	if err := sqlDB.QueryRow(`SELECT due_date FROM sales_invoices WHERE customer_name = 'Nimetön Asiakas'`).Scan(&due); err != nil || due != "2026-02-23" {
+		t.Fatalf("company payment terms: due = %q, %v", due, err)
+	}
 	resp, body := post(nameOnly+"/finalise", url.Values{"csrf_token": {csrf}})
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "Buyer address") {
 		t.Fatalf("name-only finalise status=%d, want 422 naming the buyer address", resp.StatusCode)
@@ -93,7 +117,7 @@ func TestIssuanceSnapshotDeliveryAndCreditNotesFlow(t *testing.T) {
 	}
 	salesLoc := createInvoice(url.Values{
 		"contact_id": {strconv.FormatInt(customerID, 10)}, "customer_name": {"Asiakas Oy"},
-		"date": {"2026-02-10"}, "due_date": {"2026-02-24"}, "supply_date": {"2026-02-05"}, "vat_treatment": {"domestic"},
+		"date": {"2026-02-10"}, "payment_terms_days": {"12"}, "supply_date": {"2026-02-05"}, "vat_treatment": {"domestic"},
 		"line_description": {"Widget", "Book"}, "line_qty": {"4", "1"},
 		"line_unit_price": {"100.00", "50.00"}, "line_vat_rate_bp": {"2550", "1000"},
 	})
@@ -117,15 +141,22 @@ func TestIssuanceSnapshotDeliveryAndCreditNotesFlow(t *testing.T) {
 	if csp := hdr.Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") || !strings.Contains(csp, "default-src 'none'") {
 		t.Fatalf("issued document CSP = %q", csp)
 	}
-	for _, want := range []string{"2026-0001", "Esimerkki Oy", "2345678-0", "FI23456780", "Asiakas Oy", "Mannerheimintie 1", "2026-02-05", "FI2112345600000785"} {
+	var invoiceRef, invoiceRF string
+	if err := sqlDB.QueryRow(`SELECT reference, rf_reference FROM sales_payment_references WHERE invoice_id IS NOT NULL`).Scan(&invoiceRef, &invoiceRF); err != nil ||
+		!strings.HasPrefix(invoiceRef, "0042") || !strings.HasPrefix(invoiceRF, "RF") {
+		t.Fatalf("issued references = %q, %q, %v", invoiceRef, invoiceRF, err)
+	}
+	for _, want := range []string{"2026-0001", "Esimerkki Oy", "2345678-0", "FI23456780", "Asiakas Oy", "Mannerheimintie 1", "2026-02-05",
+		invoiceRef, invoiceRF, "2026-02-22", "12 days net", "Late interest from 2026-02-23", "FI2112345600000785", "OKOYFIHH",
+		"003723456780", "EInvoice Operator A", "Virtual barcode"} {
 		if !strings.Contains(doc, want) {
 			t.Fatalf("issued document missing %q", want)
 		}
 	}
 	_, printHTML := get(salesLoc + "/print")
 	assertCleanHTML(t, salesLoc+"/print", printHTML)
-	if !strings.Contains(printHTML, hex.EncodeToString(sum[:])) {
-		t.Fatal("print page does not show the archived copy hash")
+	if !strings.Contains(printHTML, hex.EncodeToString(sum[:])) || !strings.Contains(printHTML, invoiceRF) || !strings.Contains(printHTML, "OKOYFIHH") {
+		t.Fatal("print page does not show the frozen payment details and copy hash")
 	}
 
 	// Edit the buyer and the seller after issue: the issued copy stays identical.
@@ -136,12 +167,22 @@ func TestIssuanceSnapshotDeliveryAndCreditNotesFlow(t *testing.T) {
 	company.Set("csrf_token", csrf)
 	company.Set("company_name", "Muutettu Oy")
 	company.Set("address", "Toinenkatu 2, 20100 Turku")
+	company.Set("iban", "FI7944052020036082")
+	company.Set("bic", "NDEAFIHH")
+	company.Set("einvoice_address", "003700000000")
+	company.Set("einvoice_operator", "EInvoice Operator B")
+	company.Set("payment_reference_base", "123")
+	company.Set("default_payment_terms_days", "30")
+	company.Set("late_interest_margin_bp", "800")
 	if resp, _ = post("/settings/company", company); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("update company status=%d", resp.StatusCode)
 	}
 	docAfter, hdrAfter := fetchDocument()
 	if docAfter != doc || hdrAfter.Get("X-Content-SHA256") != hdr.Get("X-Content-SHA256") {
 		t.Fatal("issued copy changed after editing the buyer and the seller")
+	}
+	if _, printAfter := get(salesLoc + "/print"); !strings.Contains(printAfter, "OKOYFIHH") || strings.Contains(printAfter, "NDEAFIHH") {
+		t.Fatal("print changed after editing company payment details")
 	}
 	_, printAfter := get(salesLoc + "/print")
 	if strings.Contains(printAfter, "Uusi Nimi Oy") || strings.Contains(printAfter, "Muutettu Oy") || !strings.Contains(printAfter, "Asiakas Oy") {
@@ -201,9 +242,19 @@ func TestIssuanceSnapshotDeliveryAndCreditNotesFlow(t *testing.T) {
 	}
 	_, notePrint := get(notePath + "/print")
 	assertCleanHTML(t, notePath+"/print", notePrint)
-	for _, want := range []string{"CREDIT NOTE", "2026-C0001", "2026-0001", "-125,50 €", "Asiakas Oy"} {
+	var creditRef, creditRF string
+	if err := sqlDB.QueryRow(`SELECT reference, rf_reference FROM sales_payment_references WHERE credit_note_id IS NOT NULL`).Scan(&creditRef, &creditRF); err != nil ||
+		!strings.HasPrefix(creditRef, "123") || creditRef == invoiceRef || creditRF == invoiceRF {
+		t.Fatalf("credit references = %q, %q, %v", creditRef, creditRF, err)
+	}
+	for _, want := range []string{"CREDIT NOTE", "2026-C0001", "2026-0001", "-125,50 €", "Asiakas Oy", creditRef, creditRF, "do not pay"} {
 		if !strings.Contains(notePrint, want) {
 			t.Fatalf("credit note print missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"FI7944052020036082", "Virtual barcode", "Late interest from"} {
+		if strings.Contains(notePrint, unwanted) {
+			t.Fatalf("credit note prints a payment instruction: %q", unwanted)
 		}
 	}
 	if resp, _ = get(notePath + "/document"); resp.StatusCode != http.StatusOK || resp.Header.Get("X-Content-SHA256") == "" {

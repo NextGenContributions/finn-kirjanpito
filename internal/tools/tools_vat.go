@@ -46,6 +46,9 @@ func vatReturnPayload(s vat.ReturnSummary, lang string) map[string]any {
 		"event_documents": s.EventDocuments, "legacy_documents": s.LegacyDocuments,
 		"link": "/vat/" + s.Period.Code,
 	}
+	if s.PaymentInstruction != nil {
+		out["payment_instruction"] = s.PaymentInstruction
+	}
 	if s.Snapshot != nil {
 		out["snapshot"] = map[string]any{
 			"id": s.Snapshot.ID, "revision": s.Snapshot.Revision, "confirmed_at": s.Snapshot.ConfirmedAt, "input_digest": s.Snapshot.InputDigest,

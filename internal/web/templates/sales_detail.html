@@ -10,6 +10,7 @@
         <span>{{.Invoice.CustomerName}}</span>
         <span aria-hidden="true">·</span>
         <span>{{.Invoice.Date}}</span>
+        {{if .Invoice.DueDate}}<span aria-hidden="true">·</span><span>{{T .Lang "common.due_date"}}: {{.Invoice.DueDate}}</span>{{end}}
         {{if ne .Invoice.VATDate .Invoice.Date}}<span aria-hidden="true">·</span><span>{{T .Lang "vatform.vat_date"}}: {{.Invoice.VATDate}}</span>{{end}}
         <span aria-hidden="true">·</span>
         {{$st := .Invoice.DisplayStatus}}
@@ -77,10 +78,7 @@
           <input id="sd-date" type="date" name="date" value="{{.DraftForm.Date}}" required>
           <span class="field-hint" data-vat-outside hidden>{{T .Lang "sales.outside_vat"}}</span>
         </div>
-        <div class="field">
-          <label for="sd-due">{{T .Lang "common.due_date"}}</label>
-          <input id="sd-due" type="date" name="due_date" value="{{.DraftForm.DueDate}}" required>
-        </div>
+        {{template "sales_payment_fields" .DraftForm}}
         <div class="field">
           <label for="sd-supply">{{T .Lang "sales.supply_date"}}</label>
           <input id="sd-supply" type="date" name="supply_date" value="{{.DraftForm.SupplyDate}}">

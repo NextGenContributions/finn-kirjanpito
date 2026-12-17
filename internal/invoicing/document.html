@@ -38,8 +38,11 @@
 {{if .Seller.Address}}<div>{{.Seller.Address}}</div>
 {{end}}<div>{{T "sales.print_bid"}}: {{.Seller.BusinessID}}</div>
 {{if .Seller.VATNumber}}<div>{{T "sales.print_vat_no"}}: {{.Seller.VATNumber}}</div>
-{{end}}{{if .Seller.IBAN}}<div>{{T "sales.print_iban"}}: {{.Seller.IBAN}}{{if .Seller.BankName}} ({{.Seller.BankName}}){{end}}</div>
-{{end}}{{if .Seller.Email}}<div>{{.Seller.Email}}</div>
+{{end}}{{if or (not .IsCreditNote) (not .Payment)}}{{if .Seller.IBAN}}<div>{{T "sales.print_iban"}}: {{.Seller.IBAN}}{{if .Seller.BankName}} ({{.Seller.BankName}}){{end}}</div>
+{{end}}{{if .Seller.BIC}}<div>BIC: {{.Seller.BIC}}</div>
+{{end}}{{if .Seller.EInvoiceAddress}}<div>{{T "sales.print_einvoice_address"}}: {{.Seller.EInvoiceAddress}}</div>
+{{end}}{{if .Seller.EInvoiceOperator}}<div>{{T "sales.print_einvoice_operator"}}: {{.Seller.EInvoiceOperator}}</div>
+{{end}}{{end}}{{if .Seller.Email}}<div>{{.Seller.Email}}</div>
 {{end}}</div>
 <div class="stack-sm">
 <h2 class="section-title">{{T "sales.print_buyer"}}</h2>
@@ -106,7 +109,16 @@
 <div class="totals-item"><span class="totals-label">{{T "common.gross"}}</span><span class="totals-val">{{EUR .TotalGrossCents}}</span></div>
 </div>
 
-{{with .Credit}}<p class="why-box">{{T "sales.print_credit_reason"}}: {{.Reason}}</p>
+{{with .Payment}}<section aria-label="{{T "sales.print_reference"}}">
+{{if $.IsCreditNote}}<p class="why-box">{{T "sales.print_no_payment"}}</p>
+{{end}}{{if ne .Reference .RFReference}}<p><strong>{{T "sales.print_reference"}}:</strong> <code>{{.Reference}}</code></p>
+{{end}}<p><strong>{{T "sales.print_rf_reference"}}:</strong> <code>{{.RFReference}}</code></p>
+{{if not $.IsCreditNote}}<p class="field-hint">{{T "sales.print_reference_hint"}}</p>
+{{if .VirtualBarcode}}<p>{{T "sales.print_virtual_barcode"}}: <code>{{.VirtualBarcode}}</code></p>
+{{end}}<p>{{T "sales.print_late_interest" .InterestStarts (Rate .InterestMarginBP)}}</p>
+{{with .InterestRateBP}}<p class="field-hint">{{T "sales.print_interest_at_invoice" (Rate .)}}</p>
+{{end}}{{end}}</section>
+{{end}}{{with .Credit}}<p class="why-box">{{T "sales.print_credit_reason"}}: {{.Reason}}</p>
 {{end}}{{range .LegalNotes}}<p class="why-box">{{.Text}}</p>
 {{end}}{{if .Notes}}<p class="field-hint">{{.Notes}}</p>
 {{end}}<p class="field-hint">{{T "sales.print_currency"}}: {{.Currency}}{{if .FrozenAt}} · {{T "sales.print_frozen"}}: {{.FrozenAt}}{{end}} · {{.RenderVersion}} · {{.WordingVersion}}</p>

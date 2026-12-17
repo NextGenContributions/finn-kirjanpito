@@ -40,7 +40,8 @@ func creditNoteData(c invoicing.CreditNote, lang string) map[string]any {
 		"customer_name": c.CustomerName, "date": c.Date, "vat_date": c.VATDate, "purpose": c.Purpose, "scope": c.Scope, "reason": c.Reason,
 		"total_net_cents": c.TotalNetCents, "total_vat_cents": c.TotalVATCents, "total_gross_cents": c.TotalGrossCents,
 		"total_gross_eur": money.FormatEUR(c.TotalGrossCents, lang), "journal_entry_id": c.JournalEntryID, "legacy_reversal": c.LegacyReversal,
-		"delivered": c.Delivered(), "created_at": c.CreatedAt, "link": fmt.Sprintf("/credit-notes/%d", c.ID)}
+		"delivered": c.Delivered(), "created_at": c.CreatedAt, "link": fmt.Sprintf("/credit-notes/%d", c.ID),
+		"payment_reference": c.PaymentReference, "rf_reference": c.RFReference}
 }
 
 func creditableLinesData(lines []invoicing.CreditableLine) []map[string]any {

@@ -17,6 +17,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/payment"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
@@ -61,6 +62,10 @@ type salesFormView struct {
 	Notes         string
 	Lines         []salesLineForm
 	VAT           vatChoices
+
+	PaymentTermsDays        *int
+	DefaultPaymentTermsDays int
+	PaymentReference        string
 }
 
 // TaxDate is the date rate options are filtered by: the tax point, else the invoice date.
@@ -165,14 +170,20 @@ func (s *Server) handleSalesNew(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSalesCreate(w http.ResponseWriter, r *http.Request) {
 	in, lineForms, parseErr := parseSalesForm(r)
 	if parseErr != nil {
-		view := s.buildSalesFormViewFromInput(r, 0, false, in, lineForms, "sales.err_invalid")
+		errKey := "sales.err_invalid"
+		if errors.Is(parseErr, invoicing.ErrPaymentTerms) {
+			errKey = "sales.err_payment_terms"
+		}
+		view := s.buildSalesFormViewFromInput(r, 0, false, in, lineForms, errKey)
 		s.render(w, r, http.StatusUnprocessableEntity, "sales_form.html", view)
 		return
 	}
 	id, err := invoicing.CreateSalesDraft(r.Context(), s.db, in, currentUserID(r))
 	if err != nil {
 		errKey := "sales.err_invalid"
-		if k := taxErrKey(err); k != "" {
+		if k := salesPaymentErrKey(err); k != "" {
+			errKey = k
+		} else if k := taxErrKey(err); k != "" {
 			errKey = k
 		} else if errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired) {
 			errKey = "sales.err_eu_vat_number"
@@ -201,7 +212,11 @@ func (s *Server) handleSalesUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	in, lineForms, parseErr := parseSalesForm(r)
 	if parseErr != nil {
-		view := s.buildSalesFormViewFromInput(r, id, true, in, lineForms, "sales.err_invalid")
+		errKey := "sales.err_invalid"
+		if errors.Is(parseErr, invoicing.ErrPaymentTerms) {
+			errKey = "sales.err_payment_terms"
+		}
+		view := s.buildSalesFormViewFromInput(r, id, true, in, lineForms, errKey)
 		s.render(w, r, http.StatusUnprocessableEntity, "sales_form.html", view)
 		return
 	}
@@ -211,7 +226,9 @@ func (s *Server) handleSalesUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		errKey := "sales.err_invalid"
-		if k := taxErrKey(err); k != "" {
+		if k := salesPaymentErrKey(err); k != "" {
+			errKey = k
+		} else if k := taxErrKey(err); k != "" {
 			errKey = k
 		} else if errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired) {
 			errKey = "sales.err_eu_vat_number"
@@ -241,7 +258,9 @@ func (s *Server) handleSalesFinalise(w http.ResponseWriter, r *http.Request) {
 			s.renderSalesDetailIssue(w, r, id, "sales.err_issue_validation", err)
 			return
 		}
-		if k := taxErrKey(err); k != "" {
+		if k := salesPaymentErrKey(err); k != "" {
+			errKey = k
+		} else if k := taxErrKey(err); k != "" {
 			errKey = k
 		} else if k := lockErrKey(err); k != "" {
 			errKey = k
@@ -256,6 +275,21 @@ func (s *Server) handleSalesFinalise(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/sales/%d", id), http.StatusSeeOther)
+}
+
+func salesPaymentErrKey(err error) string {
+	switch {
+	case errors.Is(err, payment.ErrReference):
+		return "sales.err_reference"
+	case errors.Is(err, invoicing.ErrPaymentReferenceUsed):
+		return "sales.err_reference_used"
+	case errors.Is(err, invoicing.ErrPaymentTerms):
+		return "sales.err_payment_terms"
+	case errors.Is(err, payment.ErrIBAN):
+		return "settings.err_iban"
+	default:
+		return ""
+	}
 }
 
 // handleSalesPrint shows an issued invoice exactly as frozen at issue, from
@@ -542,9 +576,16 @@ func (s *Server) renderSalesDetailWith(w http.ResponseWriter, r *http.Request, s
 			Notes:        inv.Notes,
 			Lines:        draftLines,
 			VAT:          newVATChoices(false),
+
+			PaymentTermsDays:        inv.PaymentTermsDays,
+			DefaultPaymentTermsDays: comp.DefaultPaymentTermsDays,
+			PaymentReference:        inv.PaymentReferenceOverride,
 		},
 	}
 	view.IssueErrors = issueErrors
+	if inv.PaymentTermsDays != nil {
+		view.DraftForm.DueDate = ""
+	}
 	if !inv.Issued() {
 		view.DraftForm.SalesAccounts = s.salesAccounts(r, draftLines)
 		view.DraftForm.Products = s.invoiceProducts(r, false)
@@ -605,13 +646,14 @@ func (s *Server) buildSalesFormView(r *http.Request, id int64, isEdit bool) sale
 		Products:      s.invoiceProducts(r, false),
 		Calendar:      comp.Calendar(),
 		Date:          todayISO(),
-		DueDate:       defaultDueDateISO(),
 		VATTreatment:  tax.TreatmentDomestic,
 		PriceBasis:    invoicing.PriceBasisNet,
 		Lines: []salesLineForm{
 			{Qty: "1", VATRateBP: defaultRate},
 		},
 		VAT: newVATChoices(false),
+
+		DefaultPaymentTermsDays: comp.DefaultPaymentTermsDays,
 	}
 }
 
@@ -625,6 +667,7 @@ func (s *Server) buildSalesFormViewFromInput(r *http.Request, id int64, isEdit b
 	v.VATDate = in.VATDate
 	v.SupplyDate = in.SupplyDate
 	v.DueDate = in.DueDate
+	v.PaymentTermsDays, v.PaymentReference = in.PaymentTermsDays, in.PaymentReference
 	v.VATTreatment = in.VATTreatment
 	if in.PriceBasis != "" {
 		v.PriceBasis = in.PriceBasis
@@ -681,6 +724,8 @@ func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineFo
 		SupplyDate:    strings.TrimSpace(r.FormValue("supply_date")),
 		PriceBasis:    strings.TrimSpace(r.FormValue("price_basis")),
 		ExemptGrounds: strings.TrimSpace(r.FormValue("exempt_grounds")),
+
+		PaymentReference: r.FormValue("payment_reference"),
 	}
 
 	descs := r.Form["line_description"]
@@ -696,6 +741,14 @@ func parseSalesForm(r *http.Request) (invoicing.SalesInvoiceInput, []salesLineFo
 	var lineForms []salesLineForm
 	var parseErr error
 	var err error
+	if terms := strings.TrimSpace(r.FormValue("payment_terms_days")); terms != "" {
+		days, termsErr := strconv.Atoi(terms)
+		if termsErr != nil {
+			parseErr = invoicing.ErrPaymentTerms
+		} else {
+			in.PaymentTermsDays = &days
+		}
+	}
 	if in.ExpectedGrossCents, err = parseOptionalEUR(r.FormValue("receipt_total")); err != nil {
 		parseErr = err
 	}

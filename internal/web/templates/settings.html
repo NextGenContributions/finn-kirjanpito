@@ -137,6 +137,33 @@
           <input id="c-iban" type="text" name="iban" value="{{.Company.IBAN}}">
         </div>
         <div class="field">
+          <label for="c-bic">BIC</label>
+          <input id="c-bic" type="text" name="bic" value="{{.Company.BIC}}">
+        </div>
+        <div class="field">
+          <label for="c-einv">{{T .Lang "settings.einvoice_address"}}</label>
+          <input id="c-einv" type="text" name="einvoice_address" maxlength="100" value="{{.Company.EInvoiceAddress}}">
+        </div>
+        <div class="field">
+          <label for="c-einv-operator">{{T .Lang "settings.einvoice_operator"}}</label>
+          <input id="c-einv-operator" type="text" name="einvoice_operator" maxlength="100" value="{{.Company.EInvoiceOperator}}">
+        </div>
+        <div class="field">
+          <label for="c-reference-base">{{T .Lang "settings.payment_reference_base"}}</label>
+          <input id="c-reference-base" type="text" name="payment_reference_base" inputmode="numeric" pattern="[0-9]{1,8}" value="{{.Company.PaymentReferenceBase}}" required>
+        </div>
+        <div class="field">
+          <label for="c-payment-terms">{{T .Lang "settings.default_payment_terms"}}</label>
+          <input id="c-payment-terms" type="number" name="default_payment_terms_days" min="0" max="365" value="{{.Company.DefaultPaymentTermsDays}}" required>
+        </div>
+        <div class="field">
+          <label for="c-interest">{{T .Lang "settings.late_interest"}}</label>
+          <select id="c-interest" name="late_interest_margin_bp">
+            <option value="700"{{if eq .Company.LateInterestMarginBP 700}} selected{{end}}>{{T .Lang "settings.late_interest_standard"}}</option>
+            <option value="800"{{if eq .Company.LateInterestMarginBP 800}} selected{{end}}>{{T .Lang "settings.late_interest_commercial"}}</option>
+          </select>
+        </div>
+        <div class="field">
           <label for="c-email">{{T .Lang "setup.company_email"}}</label>
           <input id="c-email" type="email" name="company_email" value="{{.Company.Email}}">
         </div>
@@ -145,6 +172,26 @@
           <input id="c-addr" type="text" name="address" value="{{.Company.Address}}">
         </div>
       </div>
+      <fieldset class="form-grid">
+        <legend>{{T .Lang "settings.vat_payment"}}</legend>
+        <p class="field-hint field-full">{{T .Lang "settings.vat_payment_hint"}}</p>
+        <div class="field">
+          <label for="c-vero-name">{{T .Lang "vat.payment_beneficiary"}}</label>
+          <input id="c-vero-name" name="vat_payment_beneficiary" maxlength="200" value="{{.Company.VATPayment.Beneficiary}}">
+        </div>
+        <div class="field">
+          <label for="c-vero-iban">IBAN</label>
+          <input id="c-vero-iban" name="vat_payment_iban" value="{{.Company.VATPayment.IBAN}}">
+        </div>
+        <div class="field">
+          <label for="c-vero-reference">{{T .Lang "vat.payment_reference"}}</label>
+          <input id="c-vero-reference" name="vat_payment_reference" maxlength="64" value="{{.Company.VATPayment.Reference}}">
+        </div>
+        <div class="field">
+          <label for="c-vero-source">{{T .Lang "vat.payment_source"}}</label>
+          <input id="c-vero-source" name="vat_payment_source" maxlength="300" value="{{.Company.VATPayment.Source}}">
+        </div>
+      </fieldset>
       <div class="form-actions">
         <button type="submit" class="btn btn-primary">{{T .Lang "common.save"}}</button>
       </div>

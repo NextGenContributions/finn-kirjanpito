@@ -115,6 +115,8 @@ func companyGet(ctx context.Context, cc CallContext, _ json.RawMessage) ToolResu
 		"vat_registered": c.VATRegistered, "vat_period": c.VATPeriod, "fy_start_month": c.FYStartMonth,
 		"book_start_date": c.BookStartDate, "vat_start_date": c.VATStartDate, "vat_end_date": c.VATEndDate,
 		"address": c.Address, "email": c.Email, "iban": c.IBAN, "bank_name": c.BankName, "default_lang": c.DefaultLang,
+		"bic": c.BIC, "einvoice_address": c.EInvoiceAddress, "einvoice_operator": c.EInvoiceOperator,
+		"payment_reference_base": c.PaymentReferenceBase, "default_payment_terms_days": c.DefaultPaymentTermsDays, "late_interest_margin_bp": c.LateInterestMarginBP,
 	}, Summary: "Read company profile"}
 }
 

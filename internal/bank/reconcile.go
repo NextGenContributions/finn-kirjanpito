@@ -22,6 +22,8 @@ var (
 	ErrTxnAlreadyMatched = errors.New("bank transaction is already reconciled")
 	// ErrMatchMismatch indicates invoice status, direction, or amount does not match the bank transaction.
 	ErrMatchMismatch = errors.New("invoice amount, status, or direction does not match bank transaction")
+	// ErrMatchReference indicates the verified reference is for another document.
+	ErrMatchReference = errors.New("bank reference belongs to a different issued document")
 	// ErrInvalidMatchKind indicates an unsupported match kind.
 	ErrInvalidMatchKind = errors.New("invalid match kind")
 	// ErrInvalidAccountChoice indicates an invalid account selection for creating an entry.
@@ -201,8 +203,8 @@ func ListTransactions(ctx context.Context, q ledger.Querier, filter string) ([]T
 	return out, nil
 }
 
-// SuggestMatches finds open unpaid invoices matching the exact amount and money direction:
-// incoming (>0) -> sent sales invoices; outgoing (<0) -> unpaid purchase invoices.
+// SuggestMatches requires exact amounts. A known incoming reference identifies
+// the only candidate; an unknown reference falls back to the existing heuristics.
 func SuggestMatches(ctx context.Context, q ledger.Querier, txn BankTransaction) ([]MatchSuggestion, error) {
 	if txn.MatchedType != "" || txn.AmountCents == 0 {
 		return nil, nil
@@ -213,6 +215,26 @@ func SuggestMatches(ctx context.Context, q ledger.Querier, txn BankTransaction) 
 	var out []MatchSuggestion
 
 	if txn.AmountCents > 0 {
+		id, claimed, err := invoicing.FindSalesPaymentReference(ctx, q, txn.Reference)
+		if err != nil {
+			return nil, err
+		}
+		if claimed {
+			if id == 0 {
+				return nil, nil
+			}
+			inv, loadErr := invoicing.GetSalesInvoice(ctx, q, id)
+			if loadErr != nil {
+				return nil, loadErr
+			}
+			if inv.Status != "sent" || inv.OutstandingGrossCents() != txn.AmountCents {
+				return nil, nil
+			}
+			return []MatchSuggestion{{
+				Kind: "sales_invoice", ID: id, Date: inv.Date, AmountCents: txn.AmountCents, Score: 100,
+				Label: fmt.Sprintf("%s — %s (%s)", inv.Number, inv.CustomerName, inv.Date),
+			}}, nil
+		}
 		rows, err := q.QueryContext(
 			ctx,
 			`SELECT id, number, customer_name, date, outstanding FROM (
@@ -322,6 +344,13 @@ func MatchToInvoice(ctx context.Context, db *sql.DB, txnID int64, kind string, i
 	case "sales_invoice":
 		if txn.AmountCents <= 0 {
 			return 0, ErrMatchMismatch
+		}
+		id, claimed, refErr := invoicing.FindSalesPaymentReference(ctx, tx, txn.Reference)
+		if refErr != nil {
+			return 0, refErr
+		}
+		if claimed && id != invoiceID {
+			return 0, ErrMatchReference
 		}
 		inv, invErr := invoicing.GetSalesInvoice(ctx, tx, invoiceID)
 		if invErr != nil {

@@ -95,6 +95,9 @@ type CreditNote struct {
 	CreatedBy       *int64 `json:"created_by,omitempty"`
 	CreatedAt       string `json:"created_at"`
 	Deliveries      int    `json:"deliveries"`
+
+	PaymentReference string `json:"payment_reference,omitempty"`
+	RFReference      string `json:"rf_reference,omitempty"`
 }
 
 // Delivered reports whether at least one delivery was recorded.
@@ -546,6 +549,12 @@ func issueCreditNote(ctx context.Context, tx *sql.Tx, invoiceID int64, in Credit
 		}
 		snap.Lines[i].LineID = l.ID
 	}
+	ref, err := assignPaymentReference(ctx, tx, comp.PaymentReferenceBase, "", nil, &note.ID)
+	if err != nil {
+		return CreditNoteDetail{}, err
+	}
+	note.PaymentReference, note.RFReference = ref.Reference, ref.RFReference
+	snap.Payment = &ref
 	if _, err = freezeDocument(ctx, tx, snap, note.ID, userID); err != nil {
 		return CreditNoteDetail{}, err
 	}
@@ -690,14 +699,16 @@ func buildCreditSnapshot(inv SalesInvoiceDetail, orig *IssuedDocument, comp Comp
 const creditNoteColumns = `c.id, c.number, c.invoice_id, COALESCE(s.number, ''), s.date, s.customer_name, c.date, c.vat_date,
 	c.purpose, c.scope, c.reason, c.total_net_cents, c.total_vat_cents, c.total_gross_cents, c.journal_entry_id,
 	c.legacy_reversal, c.created_by, c.created_at,
-	(SELECT COUNT(*) FROM document_deliveries dd WHERE dd.doc_type = 'sales_credit_note' AND dd.doc_id = c.id)`
+	(SELECT COUNT(*) FROM document_deliveries dd WHERE dd.doc_type = 'sales_credit_note' AND dd.doc_id = c.id),
+	COALESCE((SELECT r.reference FROM sales_payment_references r WHERE r.credit_note_id = c.id), ''),
+	COALESCE((SELECT r.rf_reference FROM sales_payment_references r WHERE r.credit_note_id = c.id), '')`
 
 func scanCreditNote(scan func(...any) error, c *CreditNote) error {
 	var legacy int
 	var by sql.NullInt64
 	if err := scan(&c.ID, &c.Number, &c.InvoiceID, &c.InvoiceNumber, &c.InvoiceDate, &c.CustomerName, &c.Date, &c.VATDate,
 		&c.Purpose, &c.Scope, &c.Reason, &c.TotalNetCents, &c.TotalVATCents, &c.TotalGrossCents, &c.JournalEntryID,
-		&legacy, &by, &c.CreatedAt, &c.Deliveries); err != nil {
+		&legacy, &by, &c.CreatedAt, &c.Deliveries, &c.PaymentReference, &c.RFReference); err != nil {
 		return err
 	}
 	c.LegacyReversal = legacy == 1

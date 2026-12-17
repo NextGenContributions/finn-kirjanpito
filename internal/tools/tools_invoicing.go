@@ -51,7 +51,8 @@ const dateProperty = `{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"}`
 var (
 	invoiceLineProperties = `"description":{"type":"string","minLength":1,"maxLength":300},"qty_milli":{"type":"integer","minimum":1},"unit":{"type":"string","maxLength":32},"product_id":{"type":"integer","minimum":1,"description":"Copy defaults onto a new line; omit account, description, unit, price and VAT code/rate"},"unit_price_cents":{"type":"integer","minimum":1},"vat_rate_bp":{"type":"integer","enum":` + rateEnumJSON() + `}`
 	expectedTotals        = `,"price_basis":{"type":"string","enum":["net","gross"]},"vat_date":` + dateProperty + `,"expected_total_gross_cents":{"type":"integer","minimum":0},"expected_total_vat_cents":{"type":"integer","minimum":0}`
-	salesFields           = `"contact_id":{"type":"integer","minimum":1},"customer_name":{"type":"string","minLength":1,"maxLength":200},"date":` + dateProperty + `,"due_date":` + dateProperty + `,"supply_date":` + dateProperty + `,"vat_treatment":{"type":"string","enum":` + enumJSON(tax.SalesTreatments(), tax.UnsupportedTreatments(), legacyTreatments) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `},"notes":{"type":"string","maxLength":1000}` + expectedTotals + `,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"properties":{` + invoiceLineProperties + `,` + accountChoice + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(false), tax.UnsupportedTreatments()) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `}}}}`
+	salesPaymentFields    = `"payment_reference":{"type":"string","maxLength":64,"description":"Optional domestic or RF reference; blank generates it at issuance."},"payment_terms_days":{"type":"integer","minimum":0,"maximum":365,"description":"Optional override; omit both this and due_date to use company terms."},`
+	salesFields           = salesPaymentFields + `"contact_id":{"type":"integer","minimum":1},"customer_name":{"type":"string","minLength":1,"maxLength":200},"date":` + dateProperty + `,"due_date":` + dateProperty + `,"supply_date":` + dateProperty + `,"vat_treatment":{"type":"string","enum":` + enumJSON(tax.SalesTreatments(), tax.UnsupportedTreatments(), legacyTreatments) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `},"notes":{"type":"string","maxLength":1000}` + expectedTotals + `,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"properties":{` + invoiceLineProperties + `,` + accountChoice + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(false), tax.UnsupportedTreatments()) + `},"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.ExemptGrounds()) + `}}}}`
 	purchaseVATFields     = `,"exempt_grounds":{"type":"string","enum":` + enumJSON(tax.PurchaseExemptGrounds()) + `},"deductible_pct_bp":{"type":"integer","minimum":0,"maximum":10000}`
 	purchaseFields        = `"contact_id":{"type":"integer","minimum":1},"supplier_name":{"type":"string","minLength":1,"maxLength":200},"invoice_ref":{"type":"string","maxLength":100},"date":` + dateProperty + `,"due_date":` + dateProperty + `,"vat_treatment":{"type":"string","enum":` + enumJSON(tax.PurchaseTreatments(), tax.UnsupportedTreatments(), legacyTreatments) + `}` + purchaseVATFields + expectedTotals +
 		`,"lines":{"type":"array","minItems":1,"maxItems":100,"items":{"type":"object","additionalProperties":false,"properties":{` + invoiceLineProperties + `,` + accountChoice + `,"vat_code":{"type":"string","enum":` + enumJSON(tax.LineCodes(true), tax.UnsupportedTreatments()) + `}` + purchaseVATFields + `}}}`
@@ -126,13 +127,18 @@ type invoiceArgs struct {
 	ExpectedVAT   *int64            `json:"expected_total_vat_cents"`
 	Notes         string            `json:"notes"`
 	Lines         []invoiceLineArgs `json:"lines"`
+
+	PaymentTermsDays *int   `json:"payment_terms_days"`
+	PaymentReference string `json:"payment_reference"`
 }
 
 // salesData describes an invoice. status is the lifecycle (sent = issued);
 // delivered is separate and only true after a recorded delivery.
 func salesData(i invoicing.SalesInvoice, lang string) map[string]any {
 	return map[string]any{"id": i.ID, "number": i.Number, "contact_id": i.ContactID, "customer_name": i.CustomerName, "date": i.Date, "due_date": i.DueDate, "status": i.Status, "display_status": i.DisplayStatus(), "notes": i.Notes, "vat_treatment": i.VATTreatment, "vat_scenario": i.VATScenario, "vat_date": i.VATDate, "supply_date": i.SupplyDate, "price_basis": i.PriceBasis, "vat_scope_reason": i.VATScopeReason, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "total_gross_eur": money.FormatEUR(i.TotalGrossCents, lang), "journal_entry_id": i.JournalEntryID, "created_at": i.CreatedAt,
-		"issued": i.Issued(), "issued_at": i.IssuedAt, "delivered": i.Delivered(), "credit_status": i.CreditStatus, "credited_gross_cents": i.CreditedGrossCents, "outstanding_gross_cents": i.OutstandingGrossCents()}
+		"issued": i.Issued(), "issued_at": i.IssuedAt, "delivered": i.Delivered(), "credit_status": i.CreditStatus, "credited_gross_cents": i.CreditedGrossCents, "outstanding_gross_cents": i.OutstandingGrossCents(),
+		"is_overdue": i.Overdue(time.Now().UTC().Format(time.DateOnly)), "payment_terms_days": i.PaymentTermsDays,
+		"payment_reference": i.PaymentReference, "rf_reference": i.RFReference, "payment_reference_override": i.PaymentReferenceOverride}
 }
 
 func purchaseData(i invoicing.PurchaseInvoice) map[string]any {
@@ -183,8 +189,8 @@ func (r *Registry) registerInvoicing() {
 	tools := []Tool{
 		{Name: "sales_invoices_list", Description: "List sales invoices", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["all","draft","sent","paid","credited","partially_credited"]}}}`), Handler: listSales},
 		{Name: "sales_invoice_get", Description: "Get a sales invoice", InputSchema: idSchema(), Handler: getSales},
-		{Name: "sales_invoice_create_draft", Description: "Create a sales invoice draft", Mode: ModeWrite, DirtyKeys: []string{"sales", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["customer_name","date","due_date","vat_treatment","lines"],"properties":{` + salesFields + `}}`), Handler: saveSales(false)},
-		{Name: "sales_invoice_update_draft", Description: "Update a sales invoice draft", Mode: ModeWrite, DirtyKeys: []string{"sales"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["invoice_id","customer_name","date","due_date","vat_treatment","lines"],"properties":{` + invoiceIDProperty + `,` + salesFields + `}}`), Handler: saveSales(true)},
+		{Name: "sales_invoice_create_draft", Description: "Create a sales invoice draft", Mode: ModeWrite, DirtyKeys: []string{"sales", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["customer_name","date","vat_treatment","lines"],"properties":{` + salesFields + `}}`), Handler: saveSales(false)},
+		{Name: "sales_invoice_update_draft", Description: "Update a sales invoice draft", Mode: ModeWrite, DirtyKeys: []string{"sales"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["invoice_id","customer_name","date","vat_treatment","lines"],"properties":{` + invoiceIDProperty + `,` + salesFields + `}}`), Handler: saveSales(true)},
 		{Name: "sales_invoice_finalise", Description: "Finalise a sales invoice", Mode: ModeWrite, DirtyKeys: []string{"sales", "journal", "vat", "dashboard", "deadlines"}, InputSchema: idSchema(), Handler: invoiceAction("sales", "finalise")},
 		{Name: "sales_invoice_mark_paid", Description: "Mark a sales invoice paid", Mode: ModeWrite, DirtyKeys: []string{"sales", "journal", "bank", "dashboard"}, InputSchema: actionSchema("pay_date", false), Handler: invoiceAction("sales", "pay_date")},
 		{Name: "sales_invoice_credit", Description: "Issue a numbered credit note (full or partial) against a sales invoice", Mode: ModeDestructive, DirtyKeys: []string{"sales", "journal", "vat", "dashboard"}, InputSchema: creditSchema(), Handler: creditSales},
@@ -268,6 +274,7 @@ func saveSales(update bool) func(context.Context, CallContext, json.RawMessage) 
 			return toolError("invalid_arguments", err.Error())
 		}
 		in := invoicing.SalesInvoiceInput{ContactID: a.ContactID, CustomerName: a.CustomerName, Date: a.Date, DueDate: a.DueDate, VATTreatment: a.VATTreatment, Notes: a.Notes,
+			PaymentTermsDays: a.PaymentTermsDays, PaymentReference: a.PaymentReference,
 			VATDate: a.VATDate, SupplyDate: a.SupplyDate, PriceBasis: a.PriceBasis, ExemptGrounds: a.ExemptGrounds, ExpectedGrossCents: a.ExpectedGross, ExpectedVATCents: a.ExpectedVAT}
 		for _, l := range a.Lines {
 			id, err := l.account(ctx, cc, false)

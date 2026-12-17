@@ -181,7 +181,9 @@ func (s *Server) handleBankMatchInvoice(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		errKey := "bank.err_match"
-		if k := lockErrKey(err); k != "" {
+		if errors.Is(err, bank.ErrMatchReference) {
+			errKey = "bank.err_match_reference"
+		} else if k := lockErrKey(err); k != "" {
 			errKey = k
 		}
 		s.renderBankList(w, r, http.StatusUnprocessableEntity, "unmatched", errKey)

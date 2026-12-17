@@ -15,9 +15,10 @@ import (
 )
 
 func (r *Registry) registerServiceTools() {
+	const companyPaymentFields = `,"bic":{"type":"string"},"einvoice_address":{"type":"string","maxLength":100},"einvoice_operator":{"type":"string","maxLength":100},"payment_reference_base":{"type":"string","pattern":"^[0-9]{1,8}$"},"default_payment_terms_days":{"type":"integer","minimum":0,"maximum":365},"late_interest_margin_bp":{"type":"integer","enum":[700,800]}`
 	tools := []Tool{
 		{Name: "context_get", Description: "Get company and accounting context", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`), Handler: contextGet},
-		{Name: "company_update", Description: "Update company settings. Dates are inclusive YYYY-MM-DD; use an empty string to clear a boundary.", AdminOnly: true, Mode: ModeWrite, DirtyKeys: []string{"settings", "dashboard", "deadlines", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name","business_id"],"properties":{"name":{"type":"string","minLength":1},"business_id":{"type":"string","minLength":1},"vat_registered":{"type":"boolean"},"vat_number":{"type":"string"},"vat_period":{"type":"string","enum":["monthly","quarterly","annual"]},"fy_start_month":{"type":"integer","minimum":1,"maximum":12},"book_start_date":{"type":"string"},"vat_start_date":{"type":"string"},"vat_end_date":{"type":"string"},"bank_name":{"type":"string"},"iban":{"type":"string"},"email":{"type":"string"},"address":{"type":"string"}}}`), Handler: companyUpdate},
+		{Name: "company_update", Description: "Update company settings. Dates are inclusive YYYY-MM-DD; use an empty string to clear a boundary.", AdminOnly: true, Mode: ModeWrite, DirtyKeys: []string{"settings", "dashboard", "deadlines", "vat"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["name","business_id"],"properties":{"name":{"type":"string","minLength":1},"business_id":{"type":"string","minLength":1},"vat_registered":{"type":"boolean"},"vat_number":{"type":"string"},"vat_period":{"type":"string","enum":["monthly","quarterly","annual"]},"fy_start_month":{"type":"integer","minimum":1,"maximum":12},"book_start_date":{"type":"string"},"vat_start_date":{"type":"string"},"vat_end_date":{"type":"string"},"bank_name":{"type":"string"},"iban":{"type":"string"},"email":{"type":"string"},"address":{"type":"string"}` + companyPaymentFields + `}}`), Handler: companyUpdate},
 		{Name: "deadlines_list", Description: "List current reminders; use sync=false for all stored obligations including history", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["all","open","done"]},"sync":{"type":"boolean"}}}`), Handler: deadlinesList},
 		{Name: "deadline_set_status", Description: "Update a 6B or PRH deadline (VAT and EU sales lists have separate filing workflows)", Mode: ModeWrite, DirtyKeys: []string{"deadlines", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["deadline_id","done"],"properties":{"deadline_id":{"type":"integer","minimum":1},"done":{"type":"boolean"}}}`), Handler: deadlineSetStatus},
 		{Name: "vat_return_get", Description: "Get VAT return figures, review digest, revisions, submission evidence, settlement balance and next step. Use summary.filing.active_revision for evidence and payment.", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["period"],"properties":{"period":{"type":"string","minLength":4,"maxLength":7}}}`), Handler: vatReturnGet},
@@ -76,7 +77,7 @@ func contextGet(ctx context.Context, cc CallContext, _ json.RawMessage) ToolResu
 	}
 	var overdueSales, overduePurchases, missingReceipts int
 	for _, invoice := range sales {
-		if invoice.DueDate < today {
+		if invoice.Overdue(today) {
 			overdueSales++
 		}
 	}
@@ -182,6 +183,13 @@ func companyUpdate(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 		IBAN          *string `json:"iban"`
 		Email         *string `json:"email"`
 		Address       *string `json:"address"`
+
+		BIC                     *string `json:"bic"`
+		EInvoiceAddress         *string `json:"einvoice_address"`
+		EInvoiceOperator        *string `json:"einvoice_operator"`
+		PaymentReferenceBase    *string `json:"payment_reference_base"`
+		DefaultPaymentTermsDays *int    `json:"default_payment_terms_days"`
+		LateInterestMarginBP    *int    `json:"late_interest_margin_bp"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return toolError("invalid_arguments", err.Error())
@@ -239,6 +247,24 @@ func companyUpdate(ctx context.Context, cc CallContext, raw json.RawMessage) Too
 	}
 	if a.IBAN != nil {
 		company.IBAN = *a.IBAN
+	}
+	if a.BIC != nil {
+		company.BIC = *a.BIC
+	}
+	if a.EInvoiceAddress != nil {
+		company.EInvoiceAddress = *a.EInvoiceAddress
+	}
+	if a.EInvoiceOperator != nil {
+		company.EInvoiceOperator = *a.EInvoiceOperator
+	}
+	if a.PaymentReferenceBase != nil {
+		company.PaymentReferenceBase = *a.PaymentReferenceBase
+	}
+	if a.DefaultPaymentTermsDays != nil {
+		company.DefaultPaymentTermsDays = *a.DefaultPaymentTermsDays
+	}
+	if a.LateInterestMarginBP != nil {
+		company.LateInterestMarginBP = *a.LateInterestMarginBP
 	}
 	if a.Email != nil {
 		company.Email = *a.Email

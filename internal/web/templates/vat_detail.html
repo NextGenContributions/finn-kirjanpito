@@ -210,6 +210,15 @@
       <div class="totals-item"><span class="totals-label">{{T .Lang "vat.settlement_settled"}}</span><span class="totals-val">{{FormatEUR $f.SettledCents .Lang}}</span></div>
       <div class="totals-item"><span class="totals-label">{{T .Lang "vat.outstanding"}}</span><span class="totals-val"><strong>{{FormatEUR $f.OutstandingCents .Lang}}</strong></span></div>
     </div>
+    {{with .Summary.PaymentInstruction}}
+    <div id="vat-payment-instruction" class="why-box">
+      <strong>{{T $.Lang "vat.payment_instruction"}}</strong>
+      <div>{{T $.Lang "vat.payment_beneficiary"}}: {{.Beneficiary}}</div>
+      <div>IBAN: <code>{{.IBAN}}</code></div>
+      <div>{{T $.Lang "vat.payment_reference"}}: <code>{{.Reference}}</code></div>
+      <div>{{T $.Lang "vat.payment_source"}}: {{.Source}}</div>
+    </div>
+    {{end}}
     {{if $f.Settlements}}
     <div class="table-wrap">
       <table class="data-table">

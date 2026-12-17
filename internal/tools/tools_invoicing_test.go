@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/db"
@@ -73,7 +74,7 @@ func TestInvoiceTools(t *testing.T) {
 			cc.Scope = "write"
 		}
 	}
-	salesInput := `"customer_name":"Customer","date":"2026-01-01","due_date":"2026-01-15","vat_treatment":"domestic","lines":[{"description":"Work","unit_price_cents":10000,"vat_rate_bp":2550}]`
+	salesInput := `"customer_name":"Customer","date":"2026-01-01","vat_treatment":"domestic","lines":[{"description":"Work","unit_price_cents":10000,"vat_rate_bp":2550}]`
 	purchaseInput := `"supplier_name":"Supplier","date":"2026-01-01","due_date":"2026-01-15","vat_treatment":"domestic","lines":[{"description":"Expense","account_code":"5000","unit_price_cents":10000,"vat_rate_bp":2550}]`
 	if result := call("sales_invoice_create_draft", `{"customer_name":"X","date":"2026-01-01","due_date":"2026-01-15","vat_treatment":"eu_services","lines":[{"description":"Work","unit_price_cents":1,"vat_rate_bp":0}]}`); result.ErrorCode != "eu_vat_number_required" {
 		t.Fatalf("EU VAT validation: %+v", result)
@@ -85,6 +86,9 @@ func TestInvoiceTools(t *testing.T) {
 	idArg := fmt.Sprintf(`{"invoice_id":%d}`, id)
 	ok("sales_invoice_update_draft", fmt.Sprintf(`{"invoice_id":%d,%s}`, id, salesInput), "sales_draft_updated", []string{"sales"})
 	detail := ok("sales_invoice_get", idArg, "", nil)
+	if invoice := detail["invoice"].(map[string]any); invoice["due_date"] != "2026-01-15" || invoice["is_overdue"] != false {
+		t.Fatalf("draft due date or overdue state: %+v", invoice)
+	}
 	if len(detail["lines"].([]map[string]any)) != 1 || len(detail["vat_breakdown"].([]map[string]any)) != 1 || detail["print_url"] != fmt.Sprintf("/sales/%d/print", id) {
 		t.Fatalf("sales detail: %+v", detail)
 	}
@@ -94,6 +98,11 @@ func TestInvoiceTools(t *testing.T) {
 	final := ok("sales_invoice_finalise", idArg, "sales_invoice_finalised", []string{"sales", "journal", "vat", "dashboard", "deadlines"})
 	if final["number"] != "2026-0001" || final["journal_entry_id"] == nil {
 		t.Fatalf("finalised: %+v", final)
+	}
+	issued := ok("sales_invoice_get", idArg, "", nil)["invoice"].(map[string]any)
+	if issued["payment_reference"] == "" || !strings.HasPrefix(issued["rf_reference"].(string), "RF") ||
+		issued["is_overdue"] != (time.Now().UTC().Format(time.DateOnly) > "2026-01-15") {
+		t.Fatalf("issued payment data: %+v", issued)
 	}
 	if result := call("sales_invoice_update_draft", fmt.Sprintf(`{"invoice_id":%d,%s}`, id, salesInput)); result.ErrorCode != "invalid_status_transition" {
 		t.Fatalf("posted update: %+v", result)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/auth"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/payment"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
 )
 
@@ -131,6 +132,13 @@ func (s *Server) handleSetupPost(w http.ResponseWriter, r *http.Request) {
 		view.ErrorMsg = i18n.T(lang, errKey)
 		s.render(w, r, http.StatusUnprocessableEntity, "setup.html", view)
 		return
+	}
+	if iban != "" {
+		if iban, err = payment.NormalizeIBAN(iban); err != nil {
+			view.ErrorMsg = i18n.T(lang, "settings.err_iban")
+			s.render(w, r, http.StatusUnprocessableEntity, "setup.html", view)
+			return
+		}
 	}
 
 	cal := tax.Calendar{BookStartDate: bookStartDate, VATStartDate: vatStartDate, VATEndDate: vatEndDate}

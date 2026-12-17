@@ -39,10 +39,7 @@
           <span class="field-hint" data-vat-outside hidden>{{T .Lang "sales.outside_vat"}}</span>
         </div>
 
-        <div class="field">
-          <label for="s-due">{{T .Lang "common.due_date"}}</label>
-          <input id="s-due" type="date" name="due_date" value="{{.DueDate}}" required>
-        </div>
+        {{template "sales_payment_fields" .}}
 
         <div class="field">
           <label for="s-supply">{{T .Lang "sales.supply_date"}}</label>

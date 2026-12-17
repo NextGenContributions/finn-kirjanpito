@@ -59,6 +59,10 @@ type PartySnapshot struct {
 	IBAN       string `json:"iban,omitempty"`
 	BankName   string `json:"bank_name,omitempty"`
 	ContactID  *int64 `json:"contact_id,omitempty"`
+
+	BIC              string `json:"bic,omitempty"`
+	EInvoiceAddress  string `json:"einvoice_address,omitempty"`
+	EInvoiceOperator string `json:"einvoice_operator,omitempty"`
 }
 
 // LineSnapshot is one printed line with its tax facts.
@@ -112,6 +116,7 @@ type DocumentSnapshot struct {
 	Date             string            `json:"date"`
 	DueDate          string            `json:"due_date,omitempty"`
 	PaymentTermsDays int               `json:"payment_terms_days"`
+	Payment          *DocumentPayment  `json:"payment,omitempty"`
 	SupplyDate       string            `json:"supply_date"`
 	TaxPoint         string            `json:"tax_point"`
 	PriceBasis       string            `json:"price_basis"`
@@ -191,6 +196,7 @@ func sellerSnapshot(c CompanyProfile) PartySnapshot {
 	return PartySnapshot{
 		Name: strings.TrimSpace(c.Name), BusinessID: strings.TrimSpace(c.BusinessID), VATNumber: strings.TrimSpace(c.VATNumber),
 		Address: strings.TrimSpace(c.Address), Email: strings.TrimSpace(c.Email), IBAN: strings.TrimSpace(c.IBAN), BankName: strings.TrimSpace(c.BankName),
+		BIC: c.BIC, EInvoiceAddress: c.EInvoiceAddress, EInvoiceOperator: c.EInvoiceOperator,
 	}
 }
 

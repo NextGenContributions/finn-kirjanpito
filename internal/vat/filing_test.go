@@ -13,6 +13,7 @@ import (
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing/invoicingtest"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/payment"
 )
 
 func auditCount(t *testing.T, sqlDB *sql.DB, action string) int {
@@ -443,6 +444,60 @@ func TestVATTransferForPreUpgradeSnapshotRequiresControlledReopen(t *testing.T) 
 	}
 	if _, f, settleErr := RecordSettlement(ctx, db, refund); settleErr != nil || f.OutstandingCents != 0 || f.TransferPending {
 		t.Fatalf("settlement after reconfirmation: %+v, %v", f, settleErr)
+	}
+}
+
+func TestVATPaymentInstructionsUseSeparateVerifiedDetails(t *testing.T) {
+	database := setupVATDB(t, "monthly")
+	ctx := context.Background()
+	issueSale(t, database, invoicing.SalesInvoiceInput{Date: "2026-01-15", Lines: []invoicing.SalesLineInput{line("Dev", 100_00, 2550)}})
+	confirmed(t, database, mustReturn(t, database, "2026-01"))
+	store := files.NewStore(t.TempDir())
+	submit := func(period, date string) {
+		t.Helper()
+		if _, err := SubmitReturn(ctx, database, store, SubmissionInput{
+			Period: period, Channel: ChannelOmaVero, SubmittedOn: date, VeroReference: "SUBMISSION-ID",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	submit("2026-01", "2026-02-10")
+	before := mustReturn(t, database, "2026-01")
+	if before.PaymentInstruction != nil || before.Filing.OutstandingCents <= 0 {
+		t.Fatalf("payable without known beneficiary: %+v", before.PaymentInstruction)
+	}
+
+	comp, err := invoicing.LoadCompanyProfile(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	comp.IBAN = "FI2112345600000785"
+	comp.VATPayment = payment.AuthorityDetails{IBAN: "FI7944052020036082", Reference: "RF54 1234", Source: "MyTax checked 2026-02-10"}
+	if err = invoicing.UpdateCompanyProfile(ctx, database, comp, nil); !errors.Is(err, payment.ErrAuthorityDetails) {
+		t.Fatalf("missing beneficiary: %v", err)
+	}
+	comp.VATPayment.Beneficiary = "Verohallinto (test fixture)"
+	if err = invoicing.UpdateCompanyProfile(ctx, database, comp, nil); err != nil {
+		t.Fatal(err)
+	}
+	payable := mustReturn(t, database, "2026-01")
+	if p := payable.PaymentInstruction; p == nil || p.Beneficiary != comp.VATPayment.Beneficiary ||
+		p.IBAN != comp.VATPayment.IBAN || p.Reference != "RF541234" || p.Source != comp.VATPayment.Source ||
+		payable.InputDigest != before.InputDigest {
+		t.Fatalf("payment instruction = %+v, filing digest changed = %t", p, payable.InputDigest != before.InputDigest)
+	}
+
+	expense := mustAccount(t, database, "6200")
+	if _, err = invoicingtest.PostPurchase(t, database, invoicing.PurchaseInvoiceInput{
+		SupplierName: "Supplier", Date: "2026-02-05", DueDate: "2026-02-19",
+		Lines: []invoicing.PurchaseLineInput{{Description: "Laptop", AccountID: expense, QtyMilli: 1000, UnitPriceCents: 100_00, VATRateBP: 2550}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	confirmed(t, database, mustReturn(t, database, "2026-02"))
+	submit("2026-02", "2026-03-10")
+	if refund := mustReturn(t, database, "2026-02"); refund.Filing.OutstandingCents >= 0 || refund.PaymentInstruction != nil {
+		t.Fatalf("refund produced payment instructions: %+v", refund.PaymentInstruction)
 	}
 }
 

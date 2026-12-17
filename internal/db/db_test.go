@@ -33,8 +33,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 23 {
-		t.Fatalf("schema_migrations count = %d, want 23", migCount)
+	if migCount != 24 {
+		t.Fatalf("schema_migrations count = %d, want 24", migCount)
 	}
 
 	var accCount int
@@ -89,6 +89,37 @@ func databaseBeforeMigration(t *testing.T, before string) *sql.DB {
 		}
 	}
 	return sqlDB
+}
+
+func TestPaymentReferenceMigrationPreservesIssuedInvoices(t *testing.T) {
+	database := databaseBeforeMigration(t, "0023_payment_references.sql")
+	if _, err := database.Exec(`INSERT INTO company (id, name, business_id, vat_period, iban, created_at)
+		VALUES (1, 'Existing Oy', '1234567-1', 'monthly', 'FI2112345600000785', '2025-01-01');
+		INSERT INTO sales_invoices (id, number, date, due_date, status, total_gross_cents, created_at)
+		VALUES (1, '2025-0001', '2025-12-05', '2025-12-19', 'sent', 100, '2025-12-05')`); err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(t.TempDir(), "backup.db")
+	if err := BackupSnapshot(t.Context(), database, copyPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyIntegrity(t.Context(), copyPath); err != nil {
+		t.Fatal(err)
+	}
+	upgraded, err := OpenPath(copyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upgraded.Close()
+	var due string
+	var gross int64
+	var terms sql.NullInt64
+	var refs int
+	if err = upgraded.QueryRow(`SELECT due_date, total_gross_cents, payment_terms_days,
+		(SELECT COUNT(*) FROM sales_payment_references) FROM sales_invoices WHERE id = 1`).Scan(&due, &gross, &terms, &refs); err != nil ||
+		due != "2025-12-19" || gross != 100 || terms.Valid || refs != 0 {
+		t.Fatalf("migrated legacy invoice: due %q, gross %d, terms %+v, refs %d, err %v", due, gross, terms, refs, err)
+	}
 }
 
 func TestAccountDefaultsMigrationKeepsHistoricalReports(t *testing.T) {

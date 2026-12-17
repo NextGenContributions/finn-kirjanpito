@@ -23,6 +23,7 @@ var helpArticlesOrder = []helpArticleMeta{
 	{Slug: "vat-basics", TitleKey: "help.art_vat_basics_title", SummaryKey: "help.art_vat_basics_desc"},
 	{Slug: "reverse-charge", TitleKey: "help.art_reverse_charge_title", SummaryKey: "help.art_reverse_charge_desc"},
 	{Slug: "invoicing-rules", TitleKey: "help.art_invoicing_rules_title", SummaryKey: "help.art_invoicing_rules_desc"},
+	{Slug: "payment-references", TitleKey: "help.art_payment_references_title", SummaryKey: "help.art_payment_references_desc"},
 	{Slug: "receipts-and-retention", TitleKey: "help.art_receipts_title", SummaryKey: "help.art_receipts_desc"},
 	{Slug: "opening-balances", TitleKey: "help.art_opening_title", SummaryKey: "help.art_opening_desc"},
 	{Slug: "year-end", TitleKey: "help.art_year_end_title", SummaryKey: "help.art_year_end_desc"},

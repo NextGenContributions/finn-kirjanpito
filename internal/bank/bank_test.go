@@ -98,6 +98,76 @@ func TestDuplicateWarningsPropagateQueryErrors(t *testing.T) {
 	}
 }
 
+func TestImportedReferenceIdentifiesOneSalesInvoice(t *testing.T) {
+	ctx := context.Background()
+	database := setupTestDB(t)
+	issue := func(name, reference string) int64 {
+		t.Helper()
+		id, err := invoicing.CreateSalesDraft(ctx, database, invoicing.SalesInvoiceInput{
+			CustomerName: name, Date: "2026-04-15", PaymentReference: reference,
+			Lines: []invoicing.SalesLineInput{{Description: "Consulting", QtyMilli: 1000, UnitPriceCents: 10000, VATRateBP: 2550}},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = invoicing.FinaliseSalesInvoice(ctx, database, id, nil); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	other := issue("Same amount", "")
+	target := issue("Correct customer", "00012 34561")
+	creditID := issue("Credited customer", "")
+	credit, err := invoicing.IssueCreditNote(ctx, database, creditID, invoicing.CreditNoteInput{Date: "2026-04-18", Reason: "Cancelled"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := invoicing.GetSalesInvoice(ctx, database, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rf := strings.ToLower(inv.RFReference[:4] + " " + inv.RFReference[4:])
+	csv, err := ParseCSV([]byte("date;amount;description;reference\n" +
+		"2026-04-19;125,50;No buyer info;" + rf + "\n" +
+		"2026-04-20;125,50;Credit is not a receivable;" + credit.PaymentReference + "\n" +
+		"2026-04-21;125,49;Short payment;1234561\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, count, importErr := ImportRows(ctx, database, "references.csv", csv.ValidRows, nil, nil); importErr != nil || count != 3 {
+		t.Fatalf("imported %d: %v", count, importErr)
+	}
+	paddedDomestic := BankTransaction{AmountCents: 12550, Reference: "00 000 000 000 001 234 561"}
+	if matches, matchErr := SuggestMatches(ctx, database, paddedDomestic); matchErr != nil || len(matches) != 1 || matches[0].ID != target {
+		t.Fatalf("padded domestic suggestions = %+v, %v", matches, matchErr)
+	}
+	rows, err := ListTransactions(ctx, database, "unmatched")
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("transactions = %+v, %v", rows, err)
+	}
+	for _, row := range rows {
+		if row.Date != "2026-04-19" {
+			if len(row.Suggestions) != 0 {
+				t.Fatalf("unexpected match for %s: %+v", row.Description, row.Suggestions)
+			}
+			continue
+		}
+		if len(row.Suggestions) != 1 || row.Suggestions[0].ID != target {
+			t.Fatalf("RF suggestions = %+v", row.Suggestions)
+		}
+		if _, err = MatchToInvoice(ctx, database, row.ID, "sales_invoice", other, nil); !errors.Is(err, ErrMatchReference) {
+			t.Fatalf("wrong invoice match: %v", err)
+		}
+		if _, err = MatchToInvoice(ctx, database, row.ID, "sales_invoice", target, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inv, err = invoicing.GetSalesInvoice(ctx, database, target)
+	if err != nil || inv.Status != "paid" {
+		t.Fatalf("invoice status = %q, %v", inv.Status, err)
+	}
+}
+
 func TestImportSuggestMatchCreateEntryIgnoreAndBalanceWarning(t *testing.T) {
 	ctx := context.Background()
 	sqlDB := setupTestDB(t)
