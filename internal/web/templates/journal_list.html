@@ -6,8 +6,8 @@
       <p class="page-subtitle">{{T .Lang "journal.subtitle"}}</p>
     </div>
     <div class="btn-group">
-      <a class="btn btn-ghost btn-sm" href="/journal/csv?period={{.PeriodFilter}}&account={{.AccountID}}&q={{.QueryFilter}}">{{T .Lang "common.export_csv"}}</a>
-      <a class="btn btn-primary btn-sm" href="/journal/new">{{T .Lang "journal.new"}}</a>
+      <a class="btn btn-secondary btn-sm" href="/journal/csv?period={{.PeriodFilter}}&account={{.AccountID}}&q={{.QueryFilter}}">{{T .Lang "common.export_csv"}}</a>
+      <a class="btn btn-primary btn-sm" href="/journal/new">{{template "icon" "plus"}} {{T .Lang "journal.new"}}</a>
     </div>
   </div>
 
@@ -48,9 +48,9 @@
     </div>
   </section>
 
-  <section class="card">
+  <section class="card table-card">
     {{if .Entries}}
-    <div class="table-wrap">
+    <div class="table-wrap ledger-table" tabindex="0" role="region" aria-label="{{T .Lang "journal.title"}}">
       <table class="data-table">
         <thead>
           <tr>
@@ -86,7 +86,7 @@
       </table>
     </div>
     {{else}}
-    <p class="empty-state">{{T .Lang "journal.empty"}}</p>
+    {{template "empty-panel" (dict "Lang" .Lang "Icon" "journal" "Text" "journal.empty" "Href" "/journal/new" "Action" "journal.new")}}
     {{end}}
   </section>
 </section>

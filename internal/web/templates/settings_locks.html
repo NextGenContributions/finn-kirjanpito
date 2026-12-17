@@ -5,17 +5,7 @@
     <p class="page-subtitle">{{T .Lang "settings.locks_subtitle"}}</p>
   </div>
 
-  <nav class="subnav" aria-label="{{T .Lang "settings.title"}}">
-    <a href="/settings" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_general"}}</a>
-    <a href="/settings/assistant" class="btn btn-sm btn-ghost">{{T .Lang "assistant.settings"}}</a>
-    <a href="/settings/tokens" class="btn btn-sm btn-ghost">{{T .Lang "tokens.title"}}</a>
-    <a href="/settings/locks" class="btn btn-sm btn-primary">{{T .Lang "settings.tab_locks"}}</a>
-    <a href="/settings/retention" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_retention"}}</a>
-    {{if .IsAdmin}}
-    <a href="/settings/backup" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_backup"}}</a>
-    <a href="/settings/audit" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_audit"}}</a>
-    {{end}}
-  </nav>
+  {{template "settings-nav" .}}
 
   {{if .SuccessMsg}}
   <div class="alert alert-success" role="status">{{.SuccessMsg}}</div>

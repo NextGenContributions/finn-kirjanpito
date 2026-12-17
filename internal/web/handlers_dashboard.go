@@ -55,8 +55,11 @@ type dashboardView struct {
 	VATPeriodCode string
 	VATDueDate    string
 	VATState      string
+	OverdueCount  int
 	Deadlines     []dashboardDeadline
 	Attention     []attentionItem
+	VATAttention  []attentionItem
+	VATOverdue    int
 	Guides        []helpArticleMeta
 }
 
@@ -161,6 +164,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	// Sync & load persisted deadlines for countdown and Needs Attention.
 	todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	if synced, syncErr := tax.SyncDeadlines(ctx, s.db, now); syncErr == nil {
+		shownVAT := false
 		for _, d := range synced {
 			if d.Status != "open" {
 				continue
@@ -168,10 +172,16 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			dueT, _ := time.Parse("2006-01-02", d.DueDate)
 			daysLeft := int(dueT.Sub(todayMidnight).Hours() / 24)
 			isOverdue := d.DueDate < todayStr
+			if isOverdue {
+				view.OverdueCount++
+			}
 
 			if d.Kind == "vat" {
 				if d.PeriodEnd < todayStr {
-					view.Attention = append(view.Attention, attentionItem{
+					if isOverdue {
+						view.VATOverdue++
+					}
+					view.VATAttention = append(view.VATAttention, attentionItem{
 						TextKey: "dashboard.att_vat_unfiled",
 						Arg1:    d.Period,
 						Arg2:    d.DueDate,
@@ -198,8 +208,9 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 				})
 			}
 
-			if len(view.Deadlines) < 5 && (isOverdue || daysLeft <= 365) {
+			if len(view.Deadlines) < 5 && (isOverdue || daysLeft <= 365) && (d.Kind != "vat" || !shownVAT) {
 				kindKey, arg := dashboardDeadlineLabel(d)
+				shownVAT = shownVAT || d.Kind == "vat"
 				view.Deadlines = append(view.Deadlines, dashboardDeadline{
 					KindKey:   kindKey,
 					Arg:       arg,

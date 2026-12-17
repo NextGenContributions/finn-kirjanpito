@@ -21,18 +21,38 @@
           var mode = result.theme;
           themeRoot.setAttribute("data-theme", mode);
           resolveTheme();
-          themeForm.querySelector("button").textContent = themeForm.getAttribute("data-" + mode + "-label");
+          themeForm.querySelector("[data-theme-value]").textContent = themeForm.getAttribute("data-" + mode + "-label");
           themeForm.querySelector('[name="theme"]').value = mode === "system" ? "light" : mode === "light" ? "dark" : "system";
+          var settingsTheme = document.getElementById("set-theme");
+          if (settingsTheme) settingsTheme.value = mode;
         }).catch(function () { themeForm.submit(); });
     });
   }
   var navToggle = document.querySelector("[data-nav-toggle]");
   var navMenu = document.querySelector("[data-nav-menu]");
-  if (navToggle && navMenu) {
+  var navDrawer = document.querySelector("[data-nav-drawer]");
+  var navSlot = document.querySelector("[data-sidebar-slot]");
+  if (navToggle && navMenu && navSlot && navDrawer && typeof navDrawer.showModal === "function") {
+    var mobileNav = window.matchMedia("(max-width: 52.5rem)");
     navToggle.addEventListener("click", function () {
-      var expanded = navMenu.classList.toggle("is-open");
-      navToggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+      if (!mobileNav.matches || navDrawer.open) return;
+      navDrawer.appendChild(navMenu);
+      navDrawer.showModal();
+      navToggle.setAttribute("aria-expanded", "true");
     });
+    navDrawer.addEventListener("click", function (event) {
+      if (event.target === navDrawer) navDrawer.close();
+    });
+    navDrawer.addEventListener("close", function () {
+      navSlot.appendChild(navMenu);
+      navToggle.setAttribute("aria-expanded", "false");
+      if (mobileNav.matches) navToggle.focus();
+      else (navMenu.querySelector("[aria-current]") || navMenu.querySelector("a")).focus();
+    });
+    mobileNav.addEventListener("change", function () {
+      if (!mobileNav.matches && navDrawer.open) navDrawer.close();
+    });
+    document.body.classList.add("has-nav-drawer");
   }
 
   var memoryEditor = document.querySelector("[data-memory-editor]");
@@ -125,6 +145,7 @@
 
   function initMainBehaviors(mainEl) {
     if (!mainEl) return;
+    var docLang = themeRoot.lang;
     var fyMonth = mainEl.querySelector("#fy-start-month");
     var bookStart = mainEl.querySelector("#book-start-date");
     if (fyMonth && bookStart) {
@@ -255,7 +276,7 @@
         row.querySelector("[data-line-price]").value = (price / 100).toFixed(2);
         applyVAT(row, line.vat_code, line.rate_family, line.vat_rate_bp);
         recalcInvoice();
-      } catch {
+      } catch (error) {
         if (row.isConnected && pendingProduct.get(row) === request) productError.hidden = false;
       }
     }

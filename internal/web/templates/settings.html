@@ -7,60 +7,13 @@
     </div>
   </div>
 
-  <nav class="subnav" aria-label="{{T .Lang "settings.title"}}">
-    <a href="/settings" class="btn btn-sm btn-primary">{{T .Lang "settings.tab_general"}}</a>
-    <a href="/accounts" class="btn btn-sm btn-ghost">{{T .Lang "accounts.title"}}</a>
-    <a href="/products" class="btn btn-sm btn-ghost">{{T .Lang "products.title"}}</a>
-    <a href="/settings/assistant" class="btn btn-sm btn-ghost">{{T .Lang "assistant.settings"}}</a>
-    <a href="/settings/tokens" class="btn btn-sm btn-ghost">{{T .Lang "tokens.title"}}</a>
-    <a href="/settings/tokens" class="btn btn-sm btn-ghost">{{T .Lang "tokens.title"}}</a>
-    <a href="/settings/assistant" class="btn btn-sm btn-ghost">{{T .Lang "assistant.settings"}}</a>
-    <a href="/settings/locks" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_locks"}}</a>
-    <a href="/settings/retention" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_retention"}}</a>
-    {{if .IsAdmin}}
-    <a href="/settings/backup" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_backup"}}</a>
-    <a href="/settings/audit" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_audit"}}</a>
-    {{end}}
-  </nav>
+  {{template "settings-nav" .}}
 
   {{if .SuccessMsg}}
   <div class="alert alert-success" role="status">{{.SuccessMsg}}</div>
   {{end}}
 
-  <section class="card stack-md">
-    <h2 class="section-title">{{T .Lang "theme.appearance"}}</h2>
-    <form method="post" action="/theme" class="form-inline">
-      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <input type="hidden" name="next" value="/settings">
-      <div class="field">
-        <label for="set-theme">{{T .Lang "theme.appearance"}}</label>
-        <select id="set-theme" name="theme">
-          <option value="system"{{if eq .Theme "system"}} selected{{end}}>{{T .Lang "theme.system"}}</option>
-          <option value="light"{{if eq .Theme "light"}} selected{{end}}>{{T .Lang "theme.light"}}</option>
-          <option value="dark"{{if eq .Theme "dark"}} selected{{end}}>{{T .Lang "theme.dark"}}</option>
-        </select>
-      </div>
-      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "common.save"}}</button>
-    </form>
-  </section>
-
-  <section class="card stack-md">
-    <h2 class="section-title">{{T .Lang "settings.lang_title"}}</h2>
-    <p class="why-box">{{T .Lang "settings.lang_why"}}</p>
-    <form method="post" action="/settings/language" class="form-inline">
-      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <div class="field">
-        <label for="set-lang">{{T .Lang "settings.lang_label"}}</label>
-        <select id="set-lang" name="default_lang">
-          <option value="en"{{if eq .Company.DefaultLang "en"}} selected{{end}}>{{T .Lang "lang.switch_to_en"}}</option>
-          <option value="fi"{{if eq .Company.DefaultLang "fi"}} selected{{end}}>{{T .Lang "lang.switch_to_fi"}}</option>
-        </select>
-      </div>
-      <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "common.save"}}</button>
-    </form>
-  </section>
-
-  <section class="card stack-md">
+  <section class="card stack-md" id="company">
     <div class="card-head">
       <h2 class="section-title">
         {{T .Lang "settings.company_title"}}
@@ -202,7 +155,7 @@
   </section>
 
   <div class="two-col">
-    <section class="card stack-md">
+    <section class="card stack-md" id="users">
       <h2 class="section-title">{{T .Lang "settings.users_title"}}</h2>
       <div class="table-wrap">
         <table class="data-table">
@@ -223,6 +176,39 @@
             {{end}}
           </tbody>
         </table>
+      </div>
+      <div class="two-col" id="preferences">
+        <section class="card stack-md">
+          <h2 class="section-title">{{T .Lang "theme.appearance"}}</h2>
+          <form method="post" action="/theme" class="form-inline">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <input type="hidden" name="next" value="/settings">
+            <div class="field">
+              <label for="set-theme">{{T .Lang "theme.appearance"}}</label>
+              <select id="set-theme" name="theme">
+                <option value="system"{{if eq .Theme "system"}} selected{{end}}>{{T .Lang "theme.system"}}</option>
+                <option value="light"{{if eq .Theme "light"}} selected{{end}}>{{T .Lang "theme.light"}}</option>
+                <option value="dark"{{if eq .Theme "dark"}} selected{{end}}>{{T .Lang "theme.dark"}}</option>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "common.save"}}</button>
+          </form>
+        </section>
+        <section class="card stack-md">
+          <h2 class="section-title">{{T .Lang "settings.lang_title"}}</h2>
+          <p class="why-box">{{T .Lang "settings.lang_why"}}</p>
+          <form method="post" action="/settings/language" class="form-inline">
+            <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+            <div class="field">
+              <label for="set-lang">{{T .Lang "settings.lang_label"}}</label>
+              <select id="set-lang" name="default_lang">
+                <option value="en"{{if eq .Company.DefaultLang "en"}} selected{{end}}>{{T .Lang "lang.switch_to_en"}}</option>
+                <option value="fi"{{if eq .Company.DefaultLang "fi"}} selected{{end}}>{{T .Lang "lang.switch_to_fi"}}</option>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">{{T .Lang "common.save"}}</button>
+          </form>
+        </section>
       </div>
 
       {{if .IsAdmin}}

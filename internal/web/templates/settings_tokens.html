@@ -1,15 +1,7 @@
 {{define "content"}}
 <section class="stack-lg">
   <div class="page-head"><h1 class="page-title">{{T .Lang "tokens.title"}}</h1></div>
-  <nav class="subnav" aria-label="{{T .Lang "settings.title"}}">
-    <a href="/settings" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_general"}}</a>
-    <a href="/settings/assistant" class="btn btn-sm btn-ghost">{{T .Lang "assistant.settings"}}</a>
-    <a href="/settings/tokens" class="btn btn-sm btn-primary">{{T .Lang "tokens.title"}}</a>
-    <a href="/settings/locks" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_locks"}}</a>
-    <a href="/settings/retention" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_retention"}}</a>
-    <a href="/settings/backup" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_backup"}}</a>
-    <a href="/settings/audit" class="btn btn-sm btn-ghost">{{T .Lang "settings.tab_audit"}}</a>
-  </nav>
+  {{template "settings-nav" .}}
   {{if .RawToken}}<div class="alert alert-success" role="status"><p>{{T .Lang "tokens.once"}}</p><code>{{.RawToken}}</code></div>{{end}}
   <section class="card stack-md">
     <p>{{T .Lang "tokens.description"}}</p>

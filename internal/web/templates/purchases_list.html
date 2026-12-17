@@ -7,8 +7,8 @@
     </div>
     <div class="btn-group">
       <a class="btn btn-ghost btn-sm" href="/purchases/csv">{{T .Lang "common.export_csv"}}</a>
-      <a class="btn btn-ghost btn-sm" href="/purchases/import">{{T .Lang "purchases.import"}}</a>
-      <a class="btn btn-primary btn-sm" href="/purchases/new">{{T .Lang "purchases.new"}}</a>
+      <a class="btn btn-secondary btn-sm" href="/purchases/import">{{T .Lang "purchases.import"}}</a>
+      <a class="btn btn-primary btn-sm" href="/purchases/new">{{template "icon" "plus"}} {{T .Lang "purchases.new"}}</a>
     </div>
   </div>
 
@@ -24,9 +24,9 @@
     <a class="btn btn-sm {{if eq .StatusFilter "reversed"}}btn-primary{{else}}btn-ghost{{end}}" href="/purchases?status=reversed">{{T .Lang "purchases.status_reversed"}}</a>
   </div>
 
-  <section class="card">
+  <section class="card table-card">
     {{if .Invoices}}
-    <div class="table-wrap">
+    <div class="table-wrap ledger-table" tabindex="0" role="region" aria-label="{{T .Lang "purchases.title"}}">
       <table class="data-table">
         <thead>
           <tr>
@@ -44,7 +44,8 @@
         </thead>
         <tbody>
           {{range .Invoices}}
-          <tr{{if or .MissingReceipt (and (eq .Status "unpaid") (lt .DueDate $.Today))}} class="is-flagged"{{end}}>
+          {{$overdue := and (eq .Status "unpaid") .DueDate (lt .DueDate $.Today)}}
+          <tr{{if or .MissingReceipt $overdue}} class="is-flagged"{{end}}>
             <td>{{.Date}}</td>
             <td>{{.DueDate}}</td>
             <td>
@@ -70,6 +71,7 @@
               {{else if eq .Status "reversed"}}<span class="badge badge-danger">{{T $.Lang "purchases.status_reversed"}}</span>
               {{else if .PartiallyPaid}}<span class="badge badge-warn">{{T $.Lang "sales.status_partially_paid"}}</span>
               {{else}}<span class="badge badge-warn">{{T $.Lang "purchases.status_unpaid"}}</span>{{end}}
+              {{if $overdue}}<span class="badge badge-danger">{{T $.Lang "deadlines.status_overdue"}}</span>{{end}}
             </td>
             <td class="num">{{FormatEUR .TotalNetCents $.Lang}}</td>
             <td class="num">{{FormatEUR .TotalVATCents $.Lang}}</td>
@@ -81,7 +83,7 @@
       </table>
     </div>
     {{else}}
-    <p class="empty-state">{{T .Lang "purchases.empty"}}</p>
+    {{template "empty-panel" (dict "Lang" .Lang "Icon" "purchases" "Text" "purchases.empty" "Href" "/purchases/new" "Action" "purchases.new")}}
     {{end}}
   </section>
 </section>

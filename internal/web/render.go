@@ -23,9 +23,54 @@ type pageTemplates struct {
 	pages map[string]*template.Template
 }
 
+type navLink struct{ ID, Path, Label string }
+
+type navGroup struct {
+	Label string
+	Links []navLink
+}
+
+var navigation = []navGroup{
+	{"nav.group_books", []navLink{
+		{"dashboard", "/", "nav.dashboard"},
+		{"sales", "/sales", "nav.sales"},
+		{"purchases", "/purchases", "nav.purchases"},
+		{"journal", "/journal", "nav.journal"},
+		{"bank", "/bank", "nav.bank"},
+	}},
+	{"nav.group_tax", []navLink{
+		{"vat", "/vat", "nav.vat"},
+		{"deadlines", "/deadlines", "nav.deadlines"},
+		{"yearend", "/year-end", "nav.yearend"},
+	}},
+	{"nav.group_records", []navLink{
+		{"contacts", "/contacts", "nav.contacts"},
+		{"accounts", "/accounts", "nav.accounts"},
+		{"reports", "/reports/trial-balance", "nav.reports"},
+	}},
+	{"nav.group_tools", []navLink{
+		{"assistant", "/assistant", "nav.assistant_short"},
+		{"help", "/help", "nav.help"},
+		{"settings", "/settings", "nav.settings"},
+	}},
+}
+
+func sidebarSection(active string) string {
+	switch active {
+	case "products":
+		return "sales"
+	case "assets", "accruals":
+		return "yearend"
+	default:
+		return active
+	}
+}
+
 func loadTemplates() (*pageTemplates, error) {
 	funcs := template.FuncMap{
-		"T": i18n.T,
+		"T":              i18n.T,
+		"navGroups":      func() []navGroup { return navigation },
+		"sidebarSection": sidebarSection,
 		"TArgs": func(lang, key string, args []any) string {
 			return i18n.T(lang, key, args...)
 		},
@@ -176,6 +221,11 @@ type baseView struct {
 	ActiveNav        string
 	CurrentPath      string
 	ErrorMsg         string
+}
+
+func (v baseView) IsCurrentPage(path string) bool {
+	current, _, _ := strings.Cut(v.CurrentPath, "?")
+	return current == path
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, status int, name string, data any) {

@@ -14,31 +14,49 @@
       </p>
     </div>
     <div class="btn-group">
-      <a class="btn btn-primary btn-sm" href="/sales/new">{{T .Lang "sales.new"}}</a>
+      <a class="btn btn-primary btn-sm" href="/sales/new">{{template "icon" "plus"}} {{T .Lang "sales.new"}}</a>
       <a class="btn btn-ghost btn-sm" href="/purchases/new">{{T .Lang "purchases.new"}}</a>
       <a class="btn btn-ghost btn-sm" href="/journal/new">{{T .Lang "journal.new"}}</a>
     </div>
   </div>
 
-  <div class="kpi-grid">
+  <section class="card attention-panel">
+    <h2 class="section-title">{{T .Lang "dashboard.attention_title"}}</h2>
+    <div class="attention-overview">
+      {{if .VATAttention}}
+      <details class="attention-group">
+        <summary>
+          <span>{{template "icon" "vat"}} {{T .Lang "dashboard.vat_unfiled_count" (len .VATAttention)}}</span>
+          {{if .VATOverdue}}<span class="badge badge-danger">{{T .Lang "dashboard.vat_overdue_count" .VATOverdue}}</span>{{end}}
+        </summary>
+        <ul class="item-list">{{range .VATAttention}}{{template "attention-row" (dict "Item" . "Lang" $.Lang)}}{{end}}</ul>
+      </details>
+      {{end}}
+      {{if .Attention}}
+      <ul class="item-list">{{range .Attention}}{{template "attention-row" (dict "Item" . "Lang" $.Lang)}}{{end}}</ul>
+      {{else if not .VATAttention}}
+      {{template "empty-panel" (dict "Lang" .Lang "Icon" "check" "Text" "dashboard.attention_empty")}}
+      {{end}}
+    </div>
+  </section>
+
+  <div class="kpi-grid dashboard-kpis">
     <article class="card kpi-card">
-      <h2 class="kpi-label">{{T .Lang "dashboard.kpi_cash"}}</h2>
+      <h2 class="kpi-label">{{template "icon" "bank"}} {{T .Lang "dashboard.kpi_cash"}}</h2>
       <p class="kpi-value">{{FormatEUR .CashCents .Lang}}</p>
+      <p class="field-hint">{{T .Lang "dashboard.cash_hint"}}</p>
     </article>
     <article class="card kpi-card">
-      <h2 class="kpi-label">{{T .Lang "dashboard.kpi_revenue"}}</h2>
-      <p class="kpi-value">{{FormatEUR .RevenueCents .Lang}}</p>
-    </article>
-    <article class="card kpi-card">
-      <h2 class="kpi-label">{{T .Lang "dashboard.kpi_expenses"}}</h2>
-      <p class="kpi-value">{{FormatEUR .ExpensesCents .Lang}}</p>
-    </article>
-    <article class="card kpi-card">
-      <h2 class="kpi-label">{{T .Lang "dashboard.kpi_profit"}}</h2>
+      <h2 class="kpi-label">{{template "icon" "reports"}} {{T .Lang "dashboard.kpi_profit"}}</h2>
       <p class="kpi-value">{{FormatEUR .ProfitCents .Lang}}</p>
+      <dl class="kpi-breakdown">
+        <div><dt>{{T .Lang "dashboard.kpi_revenue"}}</dt><dd>{{FormatEUR .RevenueCents .Lang}}</dd></div>
+        <div><dt>{{T .Lang "dashboard.kpi_expenses"}}</dt><dd>{{FormatEUR .ExpensesCents .Lang}}</dd></div>
+      </dl>
     </article>
     <article class="card kpi-card">
       <h2 class="kpi-label">
+        {{template "icon" "vat"}}
         {{if .VATPeriodCode}}{{T .Lang "dashboard.kpi_vat" .VATPeriodCode}}{{else}}{{T .Lang "dashboard.kpi_vat_none"}}{{end}}
       </h2>
       <p class="kpi-value">{{if .VATPeriodCode}}<a href="/vat/{{.VATPeriodCode}}">{{FormatEUR .VATCents .Lang}}</a>{{else}}{{FormatEUR .VATCents .Lang}}{{end}}</p>
@@ -49,24 +67,31 @@
       <p class="field-hint">{{T .Lang "dashboard.kpi_vat_due_hint" .VATDueDate}}</p>
       {{end}}
     </article>
+    <article class="card kpi-card">
+      <h2 class="kpi-label">{{template "icon" "deadlines"}} {{T .Lang "dashboard.overdue_title"}}</h2>
+      <p class="kpi-value{{if .OverdueCount}} overdue-value{{end}}"><a href="/deadlines">{{.OverdueCount}}</a></p>
+      <p class="field-hint">{{T .Lang "dashboard.overdue_hint"}}</p>
+    </article>
   </div>
 
   <div class="dashboard-columns">
-    <section class="card">
-      <div class="card-head">
-        <h2 class="section-title">{{T .Lang "dashboard.checklist_title"}}</h2>
-        <span class="pill">{{T .Lang "dashboard.checklist_progress" .DoneCount .TotalCount}}</span>
-      </div>
-      <ul class="checklist">
-        {{range .Checklist}}
-        <li class="checklist-item{{if .Done}} is-done{{end}}">
-          <span class="check-badge" aria-hidden="true">{{if .Done}}✓{{else}}○{{end}}</span>
-          <a class="check-label" href="{{.Href}}">{{T $.Lang .LabelKey}}</a>
-          <span class="check-status">{{if .Done}}{{T $.Lang "dashboard.status_done"}}{{else}}{{T $.Lang "dashboard.status_pending"}}{{end}}</span>
-        </li>
-        {{end}}
-      </ul>
-    </section>
+    <div class="stack-md">
+      <section class="card">
+        <div class="card-head">
+          <h2 class="section-title">{{T .Lang "dashboard.checklist_title"}}</h2>
+          <span class="pill">{{T .Lang "dashboard.checklist_progress" .DoneCount .TotalCount}}</span>
+        </div>
+        <ul class="checklist">
+          {{range .Checklist}}
+          <li class="checklist-item{{if .Done}} is-done{{end}}">
+            <span class="check-badge" aria-hidden="true">{{if .Done}}{{template "icon" "check"}}{{else}}○{{end}}</span>
+            <a class="check-label" href="{{.Href}}">{{T $.Lang .LabelKey}}</a>
+            <span class="check-status">{{if .Done}}{{T $.Lang "dashboard.status_done"}}{{else}}{{T $.Lang "dashboard.status_pending"}}{{end}}</span>
+          </li>
+          {{end}}
+        </ul>
+      </section>
+    </div>
 
     <div class="stack-md">
       <section class="card">
@@ -96,23 +121,6 @@
       </section>
 
       <section class="card">
-        <h2 class="section-title">{{T .Lang "dashboard.attention_title"}}</h2>
-        {{if .Attention}}
-        <ul class="item-list">
-          {{range .Attention}}
-          <li class="item-row {{if .IsError}}is-danger{{else}}is-warn{{end}}">
-            <a href="{{.Href}}" class="item-title">
-              {{if .Arg2}}{{T $.Lang .TextKey .Arg1 .Arg2}}{{else if .Arg1}}{{T $.Lang .TextKey .Arg1}}{{else}}{{T $.Lang .TextKey}}{{end}}
-            </a>
-          </li>
-          {{end}}
-        </ul>
-        {{else}}
-        <p class="empty-state">{{T .Lang "dashboard.attention_empty"}}</p>
-        {{end}}
-      </section>
-
-      <section class="card">
         <div class="card-head">
           <h2 class="section-title">{{T .Lang "dashboard.guides_title"}}</h2>
           <a class="btn btn-ghost btn-sm" href="/help">{{T .Lang "dashboard.guides_all"}}</a>
@@ -121,7 +129,7 @@
           {{range .Guides}}
           <li class="item-row">
             <a href="/help/{{.Slug}}" class="item-title">{{T $.Lang .TitleKey}}</a>
-            <span class="muted-note">→</span>
+            {{template "icon" "arrow"}}
           </li>
           {{end}}
         </ul>
@@ -129,4 +137,12 @@
     </div>
   </div>
 </section>
+{{end}}
+
+{{define "attention-row"}}
+<li class="item-row{{if .Item.IsError}} is-danger{{else}} is-warn{{end}}">
+  <a href="{{.Item.Href}}" class="item-title">
+    {{with .Item}}{{if .Arg2}}{{T $.Lang .TextKey .Arg1 .Arg2}}{{else if .Arg1}}{{T $.Lang .TextKey .Arg1}}{{else}}{{T $.Lang .TextKey}}{{end}}{{end}}
+  </a>
+</li>
 {{end}}

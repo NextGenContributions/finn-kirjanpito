@@ -1,32 +1,40 @@
 {{define "content"}}
 <section class="stack-lg">
-  <div class="page-head">
-    <h1 class="page-title">{{T .Lang "vat.title"}}</h1>
-    <p class="page-subtitle">{{T .Lang "vat.subtitle" (T .Lang .VATPeriodKey)}}</p>
-    <p><a class="btn btn-ghost btn-sm" href="/vat/eu-sales-list">{{T .Lang "eu_sales.title"}}</a></p>
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title" id="vat-page-title">{{T .Lang "vat.title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "vat.subtitle" (T .Lang .VATPeriodKey)}}</p>
+    </div>
+    <a class="btn btn-secondary btn-sm" href="/vat/eu-sales-list">{{T .Lang "eu_sales.title"}}</a>
   </div>
+
+  <aside class="guidance">
+    {{template "icon" "help"}}
+    <p>{{T .Lang "vat.list_guidance"}} <a href="/help/vat-basics">{{T .Lang "vat.list_help"}}</a></p>
+  </aside>
 
   {{if not .VATRegistered}}
   <div class="alert alert-warn">{{T .Lang "vat.non_vat_notice"}}</div>
   {{end}}
 
   {{if .Totals}}
-  <section class="card stack-sm" id="vat-status-totals">
+  <section class="stack-sm" id="vat-status-totals">
     <h2 class="section-title">{{T .Lang "vat.totals_title"}}</h2>
-    <div class="totals-bar">
+    <div class="kpi-grid">
       {{range .Totals}}
-      <div class="totals-item" data-status="{{.Status}}" data-count="{{.Count}}" data-cents="{{.NetPayableCents}}">
-        <span class="totals-label">{{T $.Lang (printf "vat.status_%s" .Status)}} ({{.Count}})</span>
-        <span class="totals-val">{{FormatEUR .NetPayableCents $.Lang}}</span>
-      </div>
+      <article class="card kpi-card" data-status="{{.Status}}" data-count="{{.Count}}" data-cents="{{.NetPayableCents}}">
+        <h3 class="kpi-label"><span class="badge {{if eq .Status "confirmed"}}badge-success{{else if eq .Status "ready"}}badge-warn{{else}}badge-muted{{end}}">{{T $.Lang (printf "vat.status_%s" .Status)}} ({{.Count}})</span></h3>
+        <p class="kpi-value">{{FormatEUR .NetPayableCents $.Lang}}</p>
+      </article>
       {{end}}
     </div>
     <p class="field-hint">{{T .Lang "vat.totals_hint"}}</p>
   </section>
   {{end}}
 
-  <section class="card">
-    <div class="table-wrap">
+  <section class="card table-card">
+    {{if .Summaries}}
+    <div class="table-wrap ledger-table" tabindex="0" role="region" aria-labelledby="vat-page-title">
       <table class="data-table">
         <thead>
           <tr>
@@ -63,15 +71,20 @@
               {{if .Filing.ActiveLabel}}<span class="badge {{if or (eq .Filing.SettlementState "settled") (eq .Filing.SettlementState "nothing_due")}}badge-success{{else}}badge-warn{{end}}">{{T $.Lang (printf "vat.settle_%s" .Filing.SettlementState)}}</span>{{end}}
             </td>
             <td class="num" data-outstanding-cents="{{.Filing.OutstandingCents}}">{{if .Filing.ActiveLabel}}{{FormatEUR .Filing.OutstandingCents $.Lang}}{{end}}</td>
-            <td class="btn-group">
-              <a class="btn btn-ghost btn-sm" href="/vat/{{.Period.Code}}">{{T $.Lang "common.view"}}</a>
-              <a class="btn btn-ghost btn-sm" href="/vat/{{.Period.Code}}/csv">{{T $.Lang "common.export_csv"}}</a>
+            <td>
+              <div class="btn-group">
+                <a class="btn btn-ghost btn-sm" href="/vat/{{.Period.Code}}">{{T $.Lang "common.view"}}</a>
+                <a class="btn btn-ghost btn-sm" href="/vat/{{.Period.Code}}/csv">{{T $.Lang "common.export_csv"}}</a>
+              </div>
             </td>
           </tr>
           {{end}}
         </tbody>
       </table>
     </div>
+    {{else}}
+    {{template "empty-panel" (dict "Lang" .Lang "Icon" "vat" "Text" "vat.list_empty" "Href" "/settings#company" "Action" "settings.company_title")}}
+    {{end}}
   </section>
 </section>
 {{end}}

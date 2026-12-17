@@ -6,8 +6,9 @@
       <p class="page-subtitle">{{T .Lang "sales.subtitle"}}</p>
     </div>
     <div class="btn-group">
-      <a class="btn btn-ghost btn-sm" href="/sales/csv">{{T .Lang "common.export_csv"}}</a>
-      <a class="btn btn-primary btn-sm" href="/sales/new">{{T .Lang "sales.new"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/products">{{T .Lang "products.title"}}</a>
+      <a class="btn btn-secondary btn-sm" href="/sales/csv">{{T .Lang "common.export_csv"}}</a>
+      <a class="btn btn-primary btn-sm" href="/sales/new">{{template "icon" "plus"}} {{T .Lang "sales.new"}}</a>
     </div>
   </div>
 
@@ -20,9 +21,9 @@
     <a class="btn btn-sm {{if eq .StatusFilter "credited"}}btn-primary{{else}}btn-ghost{{end}}" href="/sales?status=credited">{{T .Lang "sales.status_credited"}}</a>
   </div>
 
-  <section class="card">
+  <section class="card table-card">
     {{if .Invoices}}
-    <div class="table-wrap">
+    <div class="table-wrap ledger-table" tabindex="0" role="region" aria-label="{{T .Lang "sales.title"}}">
       <table class="data-table">
         <thead>
           <tr>
@@ -39,7 +40,8 @@
         </thead>
         <tbody>
           {{range .Invoices}}
-          <tr{{if .Overdue $.Today}} class="is-flagged"{{end}}>
+          {{$overdue := .Overdue $.Today}}
+          <tr{{if $overdue}} class="is-flagged"{{end}}>
             <td><strong>{{if .Number}}{{.Number}}{{else}}{{T $.Lang "sales.draft_badge"}}{{end}}</strong></td>
             <td>{{.Date}}</td>
             <td>{{.DueDate}}</td>
@@ -52,16 +54,19 @@
               {{else if eq $st "partially_credited"}}<span class="badge badge-warn">{{T $.Lang "sales.status_partially_credited"}}</span>
               {{else if eq $st "credited"}}<span class="badge badge-danger">{{T $.Lang "sales.status_credited"}}</span>
               {{else}}<span class="badge">{{T $.Lang "sales.status_draft"}}</span>{{end}}
+              {{if $overdue}}<span class="badge badge-danger">{{T $.Lang "deadlines.status_overdue"}}</span>{{end}}
               {{if .Issued}}{{if .Delivered}}<span class="badge badge-success">{{T $.Lang "sales.delivered"}}</span>{{else}}<span class="badge badge-muted">{{T $.Lang "sales.not_delivered"}}</span>{{end}}{{end}}
             </td>
             <td class="num">{{FormatEUR .TotalNetCents $.Lang}}</td>
             <td class="num">{{FormatEUR .TotalVATCents $.Lang}}</td>
             <td class="num"><strong>{{FormatEUR .TotalGrossCents $.Lang}}</strong></td>
-            <td class="btn-group">
-              <a class="btn btn-ghost btn-sm" href="/sales/{{.ID}}">{{T $.Lang "common.view"}}</a>
-              {{if ne .Status "draft"}}
-              <a class="btn btn-ghost btn-sm" href="/sales/{{.ID}}/print">{{T $.Lang "common.print"}}</a>
-              {{end}}
+            <td>
+              <div class="btn-group">
+                <a class="btn btn-ghost btn-sm" href="/sales/{{.ID}}">{{T $.Lang "common.view"}}</a>
+                {{if ne .Status "draft"}}
+                <a class="btn btn-ghost btn-sm" href="/sales/{{.ID}}/print">{{T $.Lang "common.print"}}</a>
+                {{end}}
+              </div>
             </td>
           </tr>
           {{end}}
@@ -69,7 +74,7 @@
       </table>
     </div>
     {{else}}
-    <p class="empty-state">{{T .Lang "sales.empty"}}</p>
+    {{template "empty-panel" (dict "Lang" .Lang "Icon" "sales" "Text" "sales.empty" "Href" "/sales/new" "Action" "sales.new")}}
     {{end}}
   </section>
 

@@ -62,8 +62,15 @@ func TestThemeContrast(t *testing.T) {
 		{"--primary-ink", "--primary-btn-bg", 4.5},
 		{"--ink", "--success-bg", 4.5},
 		{"--ink", "--chat-user-bg", 4.5},
-		{"--border", "--surface", 3},
-		{"--border", "--bg", 3},
+		{"--control-border", "--surface", 3},
+		{"--control-border", "--bg", 3},
+		{"--primary", "--accent-soft", 4.5},
+		{"--primary", "--surface", 4.5},
+		{"--ink-muted", "--bg", 4.5},
+		{"--ink-muted", "--surface-muted", 4.5},
+		{"--success-ink", "--success-bg", 4.5},
+		{"--warn-ink", "--warn-bg", 4.5},
+		{"--error-ink", "--error-bg", 4.5},
 	}
 	for name, block := range blocks {
 		colors := map[string]string{}
@@ -82,7 +89,7 @@ func TestThemeContrast(t *testing.T) {
 		}
 	}
 	if !strings.Contains(css, ".help-q:hover {\n  background: var(--primary-btn-bg)") ||
-		!strings.Contains(css, ".checklist-item.is-done a,\n.assistant-message-user a {\n  color: var(--ink)") {
+		!strings.Contains(css, ".assistant-message-user a {\n  color: var(--ink)") {
 		t.Error("component rules do not use the tested contrast tokens")
 	}
 	if strings.LastIndex(css, ".assistant-confirmation {\n  border-color: var(--warn-border);\n  background: var(--warn-bg);") < strings.LastIndex(css, "background: var(--chat-tool-bg);") {
@@ -199,8 +206,8 @@ func TestThemeCSSAndTemplateCSP(t *testing.T) {
 			start = pos + 1
 		}
 	}
-	disallowed := regexp.MustCompile(`(?i)\s(?:on[a-z]+|style)\s*=|<script\b[^>]*>`)
-	scriptSrc := regexp.MustCompile(`(?i)^<script\b[^>]*\ssrc\s*=`)
+	disallowed := regexp.MustCompile(`(?i)\s(?:on[a-z]+|style)\s*=|<(?:style|script)\b`)
+	scriptSrc := regexp.MustCompile(`(?i)<script\s+src="/static/[^"]+\.js"(?:\s+defer)?\s*>\s*</script>`)
 	entries, err := fs.Glob(embeddedFS, "templates/*.html")
 	if err != nil {
 		t.Fatal(err)
@@ -210,10 +217,8 @@ func TestThemeCSSAndTemplateCSP(t *testing.T) {
 		if readErr != nil {
 			t.Fatal(readErr)
 		}
-		for _, match := range disallowed.FindAllString(string(content), -1) {
-			if !scriptSrc.MatchString(match) {
-				t.Errorf("%s: disallowed %q", path, match)
-			}
+		for _, match := range disallowed.FindAllString(scriptSrc.ReplaceAllString(string(content), ""), -1) {
+			t.Errorf("%s: disallowed %q", path, match)
 		}
 	}
 }

@@ -38,25 +38,25 @@
   </div>
   {{end}}
 
-  <section class="card stack-md">
+  <section class="card stack-md" id="bank-import">
     <h2 class="section-title">{{T .Lang "bank.upload_title"}}</h2>
     <p class="why-box">{{T .Lang "bank.why_csv"}}</p>
-    <form method="post" action="/bank/preview" enctype="multipart/form-data" class="form-inline">
+    <form method="post" action="/bank/preview" enctype="multipart/form-data" class="form-grid">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-      <div class="field">
+      <div class="field field-full">
         <label for="bank-csv-file">{{T .Lang "bank.csv_file"}}</label>
         <input id="bank-csv-file" type="file" name="csv_file" required>
       </div>
-      <label>IBAN <input name="iban" autocomplete="off" required></label>
-      <label>{{T .Lang "bank.period_start"}} <input type="date" name="period_start" required></label>
-      <label>{{T .Lang "bank.period_end"}} <input type="date" name="period_end" required></label>
-      <label>{{T .Lang "bank.statement_opening"}} <input name="statement_opening" inputmode="decimal" required></label>
-      <label>{{T .Lang "bank.statement_closing"}} <input name="statement_closing" inputmode="decimal" required></label>
-      <label>{{T .Lang "bank.use_profile"}} <input name="profile_name" list="bank-csv-profiles" maxlength="100"></label>
+      <label class="field">IBAN <input type="text" name="iban" autocomplete="off" required></label>
+      <label class="field">{{T .Lang "bank.use_profile"}} <input type="text" name="profile_name" list="bank-csv-profiles" maxlength="100"></label>
+      <label class="field">{{T .Lang "bank.period_start"}} <input type="date" name="period_start" required></label>
+      <label class="field">{{T .Lang "bank.period_end"}} <input type="date" name="period_end" required></label>
+      <label class="field">{{T .Lang "bank.statement_opening"}} <input type="text" name="statement_opening" inputmode="decimal" required></label>
+      <label class="field">{{T .Lang "bank.statement_closing"}} <input type="text" name="statement_closing" inputmode="decimal" required></label>
       <datalist id="bank-csv-profiles">
         {{range .Profiles}}<option value="{{.Name}}">{{.IBAN}}</option>{{end}}
       </datalist>
-      <button type="submit" class="btn btn-primary">{{T .Lang "bank.preview_btn"}}</button>
+      <div class="form-actions field-full"><button type="submit" class="btn btn-primary">{{T .Lang "bank.preview_btn"}}</button></div>
     </form>
   </section>
 
@@ -66,9 +66,9 @@
     <a class="btn btn-sm {{if eq .StatusFilter "all"}}btn-primary{{else}}btn-ghost{{end}}" href="/bank?status=all">{{T .Lang "common.all"}}</a>
   </div>
 
-  <section class="card">
+  <section class="card table-card">
     {{if .Transactions}}
-    <div class="table-wrap">
+    <div class="table-wrap ledger-table" tabindex="0" role="region" aria-label="{{T .Lang "bank.title"}}">
       <table class="data-table">
         <thead>
           <tr>
@@ -152,7 +152,7 @@
       </table>
     </div>
     {{else}}
-    <p class="empty-state">{{T .Lang "bank.empty"}}</p>
+    {{template "empty-panel" (dict "Lang" .Lang "Icon" "bank" "Text" "bank.empty" "Href" "#bank-import" "Action" "bank.upload_title")}}
     {{end}}
   </section>
 
