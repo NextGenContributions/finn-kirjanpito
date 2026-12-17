@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-17
+
+### Fixed
+- Sale/purchase line table: header row wraps cleanly and the Actions column no longer collides with `Total (incl. VAT)`; Remove button fits inside its cell.
+- Collapsed desktop sidebar: the workspace container drops its 1280 px max-width, so content spans the full viewport width.
+
 ## [1.10.0] - 2026-12-17
 
 ### Fixed
