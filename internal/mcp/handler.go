@@ -745,6 +745,12 @@ func vatFilingConfirmSummary(name string, args json.RawMessage) string {
 		return "withdraws the readiness attestation; the gate blocks the seal again"
 	case "yearend_adoption_record/":
 		return "records the immutable general meeting adoption date of the sealed statements"
+	case "opening_balance_create/", "opening_balance_create/post":
+		return "posts one opening journal entry dated the cutover and creates the itemised open receivables, payables and fixed assets; it is corrected only by an explicit replacement"
+	case "opening_balance_create/replace":
+		return "reverses the posted opening entry, voids its unsettled open items and posts the corrected opening balances"
+	case "opening_balance_create/skip":
+		return "records your attestation that the company has no opening balances to bring in"
 	case "yearend_filing_record/":
 		return "records immutable 6B/PRH filing evidence only; nothing is sent to Vero or PRH"
 	}

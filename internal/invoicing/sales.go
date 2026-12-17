@@ -117,7 +117,13 @@ type SalesInvoice struct {
 	CreditedGrossCents int64
 	// Deliveries counts recorded deliveries; issue alone never counts as delivery.
 	Deliveries int
+	// OpeningID marks an open receivable brought in by opening balances:
+	// it has no lines and no tax facts, and Number is its original number.
+	OpeningID *int64
 }
+
+// Opening reports whether the invoice is an opening balance item.
+func (s SalesInvoice) Opening() bool { return s.OpeningID != nil }
 
 // Legacy reports whether the invoice was saved before per-line VAT classification.
 func (s SalesInvoice) Legacy() bool { return s.VATScenario == "" }
@@ -139,23 +145,25 @@ func (s SalesInvoice) DisplayStatus() string {
 	return s.Status
 }
 
-const salesInvoiceColumns = `id, COALESCE(number, ''), contact_id, customer_name, date, due_date, status, notes,
+const salesInvoiceColumns = `id, COALESCE(number, NULLIF(opening_ref, ''), ''), contact_id, customer_name, date, due_date, status, notes,
 		vat_treatment, vat_scope_reason, vat_date, supply_date, vat_scenario, price_basis,
 		total_net_cents, total_vat_cents, total_gross_cents, journal_entry_id, created_at,
 		COALESCE(issued_at, ''), credit_status,
 		COALESCE((SELECT -SUM(c.total_gross_cents) FROM sales_credit_notes c WHERE c.invoice_id = sales_invoices.id), 0),
-		(SELECT COUNT(*) FROM document_deliveries dd WHERE dd.doc_type = 'sales_invoice' AND dd.doc_id = sales_invoices.id)`
+		(SELECT COUNT(*) FROM document_deliveries dd WHERE dd.doc_type = 'sales_invoice' AND dd.doc_id = sales_invoices.id),
+		opening_id`
 
 func scanSalesInvoice(scan func(...any) error, inv *SalesInvoice) error {
-	var cid, jeID sql.NullInt64
+	var cid, jeID, openingID sql.NullInt64
 	if err := scan(
 		&inv.ID, &inv.Number, &cid, &inv.CustomerName, &inv.Date, &inv.DueDate, &inv.Status, &inv.Notes,
 		&inv.VATTreatment, &inv.VATScopeReason, &inv.VATDate, &inv.SupplyDate, &inv.VATScenario, &inv.PriceBasis,
 		&inv.TotalNetCents, &inv.TotalVATCents, &inv.TotalGrossCents, &jeID, &inv.CreatedAt,
-		&inv.IssuedAt, &inv.CreditStatus, &inv.CreditedGrossCents, &inv.Deliveries,
+		&inv.IssuedAt, &inv.CreditStatus, &inv.CreditedGrossCents, &inv.Deliveries, &openingID,
 	); err != nil {
 		return err
 	}
+	inv.OpeningID = nullInt64Ptr(openingID)
 	if inv.VATDate == "" {
 		inv.VATDate = inv.Date
 	}

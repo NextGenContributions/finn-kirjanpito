@@ -241,6 +241,7 @@ func (s *ReturnSummary) addLegacySales(ctx context.Context, q ledger.Querier, ac
 		 JOIN sales_invoice_lines sl ON sl.invoice_id = si.id
 		 LEFT JOIN journal_entries j ON j.id = si.journal_entry_id
 		 WHERE si.status IN ('sent', 'paid')
+		   AND si.opening_id IS NULL
 		   AND si.vat_scope_reason = ''
 		   AND si.date >= ? AND si.date <= ?
 		   AND `+legacySale+`
@@ -310,6 +311,7 @@ func (s *ReturnSummary) addLegacyPurchases(ctx context.Context, q ledger.Querier
 		 FROM purchase_invoices pi
 		 LEFT JOIN journal_entries j ON j.id = pi.journal_entry_id
 		 WHERE pi.status != 'reversed'
+		   AND pi.opening_id IS NULL
 		   AND pi.date >= ? AND pi.date <= ?
 		   AND `+legacyPurchase+`
 		 ORDER BY pi.id`,

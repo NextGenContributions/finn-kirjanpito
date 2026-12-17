@@ -227,7 +227,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	// Needs attention: overdue sales, overdue purchases, missing receipts, statutory thresholds.
 	view.Attention = append(view.Attention, s.queryAttentionRows(
 		ctx,
-		`SELECT id, COALESCE(number, ''), due_date FROM sales_invoices WHERE status = 'sent' AND due_date < ? ORDER BY due_date ASC LIMIT 5`,
+		`SELECT id, COALESCE(number, NULLIF(opening_ref, ''), ''), due_date FROM sales_invoices WHERE status = 'sent' AND due_date < ? ORDER BY due_date ASC LIMIT 5`,
 		[]any{todayStr},
 		"dashboard.att_sales_overdue",
 		"/sales/",
@@ -243,7 +243,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	)...)
 	view.Attention = append(view.Attention, s.queryAttentionRows(
 		ctx,
-		`SELECT id, supplier_name, date FROM purchase_invoices WHERE status != 'reversed' AND voucher_id IS NULL
+		`SELECT id, supplier_name, date FROM purchase_invoices WHERE status != 'reversed' AND voucher_id IS NULL AND opening_id IS NULL
 		 AND NOT EXISTS (SELECT 1 FROM purchase_drafts WHERE invoice_id=purchase_invoices.id AND override_type!='') ORDER BY date DESC LIMIT 5`,
 		nil,
 		"dashboard.att_missing_receipt",

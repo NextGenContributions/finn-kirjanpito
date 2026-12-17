@@ -262,6 +262,10 @@ func BuildStatementPack(ctx context.Context, q ledger.Querier, fyYear int, now t
 		if p.Comparatives, err = buildComparatives(ctx, q, fyYear-1, comp.FYStartMonth); err != nil {
 			return StatementPack{}, Readiness{}, "", err
 		}
+	case ComparativesOpening:
+		if p.Comparatives, _, err = openingComparatives(ctx, q, fyYear, comp.FYStartMonth); err != nil {
+			return StatementPack{}, Readiness{}, "", err
+		}
 	}
 	notes, err := GetYearEndNotes(ctx, q, fyYear)
 	if err != nil {

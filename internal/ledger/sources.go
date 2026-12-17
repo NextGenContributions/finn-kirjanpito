@@ -63,6 +63,8 @@ func ManagedWorkflow(sourceType string) string {
 		return WorkflowVATReopen
 	case SourceVATSettlement:
 		return WorkflowVATSettlementReverse
+	case SourceOpening:
+		return WorkflowOpeningReplace
 	}
 	return ""
 }
@@ -86,6 +88,8 @@ func WorkflowDescription(workflow string) string {
 		return "a controlled reopen of the confirmed VAT return (administrator with a reason, VAT return page)"
 	case WorkflowVATSettlementReverse:
 		return "the VAT settlement reversal with a reason (VAT return page, tool vat_settlement with action reverse)"
+	case WorkflowOpeningReplace:
+		return "a replacement of the opening balances with a reason while the cutover month is unlocked (Opening balances page, tool opening_balance_create with action replace); after a VAT or year lock an admin must first reopen it"
 	}
 	return workflow
 }

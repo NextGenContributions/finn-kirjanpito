@@ -79,6 +79,7 @@ func loadTemplates() (*pageTemplates, error) {
 		"setup.html",
 		"dashboard.html",
 		"accounts.html",
+		"opening.html",
 		"contacts.html",
 		"sales_list.html",
 		"sales_form.html",

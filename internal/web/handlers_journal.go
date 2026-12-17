@@ -437,6 +437,8 @@ func (s *Server) managedCorrection(r *http.Request, view *journalDetailView) {
 		} else {
 			view.ManagedLink = "/vat"
 		}
+	case ledger.WorkflowOpeningReplace:
+		view.ManagedLink = "/opening"
 	case ledger.WorkflowVATSettlementReverse:
 		var period string
 		if d.OwnerSourceID != nil && s.db.QueryRowContext(r.Context(), `SELECT period FROM vat_settlements WHERE id = ?`, *d.OwnerSourceID).Scan(&period) == nil {

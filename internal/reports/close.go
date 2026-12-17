@@ -343,6 +343,11 @@ func GetReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Ti
 	if purchaseDrafts > 0 {
 		rd.Warnings = append(rd.Warnings, newWarning("purchase_drafts", "/purchases", "yearend.gw_purchase_drafts", purchaseDrafts))
 	}
+	openingWarns, owErr := openingWarnings(ctx, q, start, end)
+	if owErr != nil {
+		return Readiness{}, owErr
+	}
+	rd.Warnings = append(rd.Warnings, openingWarns...)
 	if rd.DormantYear && !rd.Sealed {
 		rd.Warnings = append(rd.Warnings, newWarning("dormant", yearURL+"?stage=signoff", "yearend.gw_dormant"))
 	}
@@ -491,6 +496,26 @@ func comparativesGate(ctx context.Context, q ledger.Querier, cal tax.Calendar, f
 		return g, "", err
 	}
 	if prior == nil {
+		oc, o, ocErr := openingComparatives(ctx, q, fyYear, cal.FYStartMonth)
+		if ocErr != nil {
+			return g, "", ocErr
+		}
+		if o != nil {
+			g.FixURL = "/opening"
+			switch {
+			case oc == nil:
+				g.Attestable = true
+				g.Basis = fmt.Sprintf("opening=%d;cutover=%s;no_prior_balance_sheet", o.ID, o.CutoverDate)
+				g.set(GateFail, "yearend.gd_comparatives_opening_mid_year", o.ID, o.CutoverDate, fyYear-1)
+			case len(o.Input.Comparatives) == 0:
+				g.Attestable = true
+				g.Basis = fmt.Sprintf("opening=%d;figures=%s", o.ID, shortHash(oc.figures()))
+				g.set(GateFail, "yearend.gd_comparatives_opening_no_pnl", o.ID, fyYear-1)
+			default:
+				g.set(GatePass, "yearend.gd_comparatives_opening", fyYear-1, o.ID)
+			}
+			return g, ComparativesOpening, nil
+		}
 		first, firstErr := isFirstFinancialYear(ctx, q, cal, start)
 		if firstErr != nil {
 			return g, "", firstErr

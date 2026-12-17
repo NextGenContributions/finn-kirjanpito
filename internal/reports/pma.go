@@ -2,6 +2,7 @@ package reports
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -104,17 +105,44 @@ func PMAIncomeStatement(ctx context.Context, q ledger.Querier, fromDate, toDate 
 	if err != nil {
 		return IncomeStatementReport{}, fmt.Errorf("query pma income statement: %w", err)
 	}
-	defer rows.Close()
+	balances, err := scanPMARows(rows)
+	if err != nil {
+		return IncomeStatementReport{}, fmt.Errorf("pma income rows: %w", err)
+	}
+	return incomeStatementFromRows(fromDate, toDate, balances), nil
+}
 
+// pmaRow is one account's debit and credit totals feeding a PMA statement.
+type pmaRow struct {
+	ID       int64
+	Code     string
+	NameFI   string
+	NameEN   string
+	Type     string
+	PMAGroup string
+	Debit    int64
+	Credit   int64
+}
+
+func scanPMARows(rows *sql.Rows) ([]pmaRow, error) {
+	defer rows.Close()
+	var out []pmaRow
+	for rows.Next() {
+		var r pmaRow
+		if err := rows.Scan(&r.ID, &r.Code, &r.NameFI, &r.NameEN, &r.Type, &r.PMAGroup, &r.Debit, &r.Credit); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func incomeStatementFromRows(fromDate, toDate string, balances []pmaRow) IncomeStatementReport {
 	grouped := make(map[string][]PMAAccountAmount)
 	totals := make(map[string]int64)
 
-	for rows.Next() {
-		var id, debit, credit int64
-		var code, nameFI, nameEN, accType, pmaGroup string
-		if scanErr := rows.Scan(&id, &code, &nameFI, &nameEN, &accType, &pmaGroup, &debit, &credit); scanErr != nil {
-			return IncomeStatementReport{}, fmt.Errorf("scan pma income row: %w", scanErr)
-		}
+	for _, b := range balances {
+		id, code, nameFI, nameEN, accType, pmaGroup, debit, credit := b.ID, b.Code, b.NameFI, b.NameEN, b.Type, b.PMAGroup, b.Debit, b.Credit
 		group := normalizePLGroup(code, accType, pmaGroup)
 		var amt int64
 		if isIncomeGroup(group, accType) {
@@ -137,9 +165,6 @@ func PMAIncomeStatement(ctx context.Context, q ledger.Querier, fromDate, toDate 
 			NameEN:      nameEN,
 			AmountCents: displayAmt,
 		})
-	}
-	if err := rows.Err(); err != nil {
-		return IncomeStatementReport{}, fmt.Errorf("iterate pma income rows: %w", err)
 	}
 
 	r := IncomeStatementReport{
@@ -174,7 +199,7 @@ func PMAIncomeStatement(ctx context.Context, q ledger.Querier, fromDate, toDate 
 		{Key: "income_taxes", HeadingFI: "10. Tuloverot", HelperEN: "Income taxes", AmountCents: -r.IncomeTaxesCents, Accounts: grouped["income_taxes"]},
 		{Key: "net_profit", HeadingFI: "11. Tilikauden voitto (tappio)", HelperEN: "Profit (loss) for the period", AmountCents: r.NetProfitCents, IsTotal: true},
 	}
-	return r, nil
+	return r
 }
 
 // PMABalanceSheet computes the Finnish PMA balance sheet as of asOfDate.
@@ -205,17 +230,33 @@ func PMABalanceSheet(ctx context.Context, q ledger.Querier, asOfDate string) (Ba
 	if err != nil {
 		return BalanceSheetReport{}, fmt.Errorf("query pma balance sheet: %w", err)
 	}
-	defer rows.Close()
+	balances, err := scanPMARows(rows)
+	if err != nil {
+		return BalanceSheetReport{}, fmt.Errorf("pma balance rows: %w", err)
+	}
 
+	// Unclosed P&L up to asOfDate (becomes 0 once closing entry zeroes P&L into 2090).
+	var unclosedPL int64
+	plQuery := fmt.Sprintf(`
+		SELECT COALESCE(SUM(p.credit_cents - p.debit_cents), 0)
+		FROM postings p
+		JOIN accounts a ON a.id = p.account_id
+		JOIN journal_entries j ON j.id = p.entry_id %s
+		WHERE a.type IN ('income', 'expense')
+	`, dateFilter)
+	if err := q.QueryRowContext(ctx, plQuery, args...).Scan(&unclosedPL); err != nil {
+		return BalanceSheetReport{}, fmt.Errorf("query unclosed pl for balance sheet: %w", err)
+	}
+
+	return balanceSheetFromRows(asOfDate, balances, unclosedPL), nil
+}
+
+func balanceSheetFromRows(asOfDate string, balances []pmaRow, unclosedPL int64) BalanceSheetReport {
 	grouped := make(map[string][]PMAAccountAmount)
 	totals := make(map[string]int64)
 
-	for rows.Next() {
-		var id, debit, credit int64
-		var code, nameFI, nameEN, accType, pmaGroup string
-		if scanErr := rows.Scan(&id, &code, &nameFI, &nameEN, &accType, &pmaGroup, &debit, &credit); scanErr != nil {
-			return BalanceSheetReport{}, fmt.Errorf("scan pma balance row: %w", scanErr)
-		}
+	for _, r := range balances {
+		id, code, nameFI, nameEN, accType, pmaGroup, debit, credit := r.ID, r.Code, r.NameFI, r.NameEN, r.Type, r.PMAGroup, r.Debit, r.Credit
 		group := normalizeBSGroup(code, accType, pmaGroup)
 		var amt int64
 		if accType == "asset" {
@@ -234,22 +275,6 @@ func PMABalanceSheet(ctx context.Context, q ledger.Querier, asOfDate string) (Ba
 			NameEN:      nameEN,
 			AmountCents: amt,
 		})
-	}
-	if err := rows.Err(); err != nil {
-		return BalanceSheetReport{}, fmt.Errorf("iterate pma balance rows: %w", err)
-	}
-
-	// Unclosed P&L up to asOfDate (becomes 0 once closing entry zeroes P&L into 2090).
-	var unclosedPL int64
-	plQuery := fmt.Sprintf(`
-		SELECT COALESCE(SUM(p.credit_cents - p.debit_cents), 0)
-		FROM postings p
-		JOIN accounts a ON a.id = p.account_id
-		JOIN journal_entries j ON j.id = p.entry_id %s
-		WHERE a.type IN ('income', 'expense')
-	`, dateFilter)
-	if err := q.QueryRowContext(ctx, plQuery, args...).Scan(&unclosedPL); err != nil {
-		return BalanceSheetReport{}, fmt.Errorf("query unclosed pl for balance sheet: %w", err)
 	}
 
 	currentProfit := totals["current_profit"] + unclosedPL
@@ -294,7 +319,7 @@ func PMABalanceSheet(ctx context.Context, q ledger.Querier, asOfDate string) (Ba
 
 	b.TotalEquityAndLiabilities = b.TotalEquityCents + b.TotalLiabilitiesCents
 	b.Balanced = b.TotalAssetsCents == b.TotalEquityAndLiabilities
-	return b, nil
+	return b
 }
 
 func normalizePLGroup(code, accType, pmaGroup string) string {

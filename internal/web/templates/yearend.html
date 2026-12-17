@@ -11,6 +11,7 @@
       {{range .Years}}
       <a class="btn btn-sm {{if eq . $.Status.Year}}btn-primary{{else}}btn-ghost{{end}}" href="/year-end/{{.}}">{{.}}</a>
       {{end}}
+      <a class="btn btn-ghost btn-sm" href="/opening">{{T .Lang "opening.link"}}</a>
       <a class="btn btn-primary btn-sm" href="/year-end/{{.Status.Year}}/pack">{{T .Lang "yearend.pack_btn"}}</a>
     </div>
   </div>
@@ -269,6 +270,7 @@
     </div>
     <p class="field-hint">
       {{if eq .Pack.ComparativesSource "first_year"}}{{T .Lang "yearend.comparatives_first_year"}}
+      {{else if eq .Pack.ComparativesSource "opening"}}{{if .Pack.Comparatives}}{{T .Lang "yearend.comparatives_opening"}}{{else}}{{T .Lang "yearend.comparatives_opening_missing"}}{{end}}
       {{else if eq .Pack.ComparativesSource "sealed_version"}}{{with .Pack.Comparatives}}{{T $.Lang "yearend.comparatives_sealed_version" .Version}}{{end}}
       {{else}}{{T .Lang "yearend.comparatives_ledger_attested"}}{{end}}
     </p>

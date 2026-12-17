@@ -296,7 +296,7 @@ func ListAssets(ctx context.Context, q ledger.Querier, fyYear int, fyStart, fyEn
 		`SELECT a.id, a.name, a.acquired_date, a.cost_cents, a.useful_life_years, a.salvage_cents,
 		        a.account_id, a.depreciation_account_id, COALESCE(a.disposed_date, ''), a.created_at,
 		        acc.code, acc.name_fi, acc.name_en, dacc.code,
-		        COALESCE((SELECT SUM(ad.amount_cents) FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year < ?), 0),
+		        a.opening_accumulated_cents + COALESCE((SELECT SUM(ad.amount_cents) FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year < ?), 0),
 		        COALESCE((SELECT ad.amount_cents FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year = ?), 0),
 		        EXISTS (SELECT 1 FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year = ?),
 		        (SELECT ad.journal_entry_id FROM asset_depreciations ad WHERE ad.asset_id = a.id AND ad.fy_year = ?)
@@ -1164,7 +1164,7 @@ func GetYearEndStatus(ctx context.Context, q ledger.Querier, fyYear int) (YearEn
 
 	if scanErr := q.QueryRowContext(
 		ctx,
-		`SELECT COUNT(*) FROM purchase_invoices WHERE status != 'reversed' AND voucher_id IS NULL AND date >= ? AND date <= ?
+		`SELECT COUNT(*) FROM purchase_invoices WHERE status != 'reversed' AND voucher_id IS NULL AND opening_id IS NULL AND date >= ? AND date <= ?
 		 AND NOT EXISTS (SELECT 1 FROM purchase_drafts WHERE invoice_id=purchase_invoices.id AND override_type!='')`,
 		fyStartStr, fyEndStr,
 	).Scan(&st.MissingReceiptsCount); scanErr != nil {

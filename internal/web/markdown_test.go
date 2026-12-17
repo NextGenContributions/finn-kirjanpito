@@ -49,7 +49,7 @@ func TestChatI18nJSONContainsFinnishChatCopy(t *testing.T) {
 func TestHelpArticlesSlugParityAndBodies(t *testing.T) {
 	expected := []string{
 		"deadlines-and-penalties", "double-entry", "getting-started", "glossary",
-		"invoicing-rules", "receipts-and-retention", "reverse-charge", "start-here-for-founders",
+		"invoicing-rules", "opening-balances", "receipts-and-retention", "reverse-charge", "start-here-for-founders",
 		"vat-basics", "year-end",
 	}
 	readSlugs := func(lang string) []string {

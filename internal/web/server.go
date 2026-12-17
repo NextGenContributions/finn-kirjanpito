@@ -115,6 +115,12 @@ func NewServer(cfg config.Config, db *sql.DB, version string) (*Server, error) {
 	mux.HandleFunc("GET /accounts", s.requireAuth(s.handleAccountsList))
 	mux.HandleFunc("POST /accounts", s.requireAuth(s.handleAccountsCreate))
 	mux.HandleFunc("POST /accounts/{id}/archive", s.requireAuth(s.handleAccountsArchive))
+	mux.HandleFunc("GET /opening", s.requireAuth(s.handleOpening))
+	mux.HandleFunc("POST /opening/draft", s.requireAuth(s.handleOpeningDraft))
+	mux.HandleFunc("POST /opening/post", s.requireAuth(s.handleOpeningPost))
+	mux.HandleFunc("POST /opening/edit", s.requireAuth(s.handleOpeningEdit))
+	mux.HandleFunc("POST /opening/discard", s.requireAuth(s.handleOpeningDiscard))
+	mux.HandleFunc("POST /opening/skip", s.requireAuth(s.handleOpeningSkip))
 
 	// Contacts
 	mux.HandleFunc("GET /contacts", s.requireAuth(s.handleContactsList))

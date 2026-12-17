@@ -32,7 +32,8 @@ func TestAppendixARegistry(t *testing.T) {
 	glossary_get audit_log_list memory_read memory_update web_search web_scrape page_context_refresh
 	vat_return_submit vat_return_correct vat_settlement
 	eu_sales_list_get eu_sales_list_confirm eu_sales_list_correct eu_sales_list_submit
-	yearend_readiness_get yearend_attest yearend_adoption_record yearend_filing_record`)
+	yearend_readiness_get yearend_attest yearend_adoption_record yearend_filing_record
+	opening_balance_get opening_balance_preview opening_balance_create opening_items_import`)
 	r := NewRegistry()
 	if len(r.tools) != len(names) {
 		t.Fatalf("registered tools: expected %d, registered %d", len(names), len(r.tools))

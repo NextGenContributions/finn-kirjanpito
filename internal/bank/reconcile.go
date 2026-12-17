@@ -216,7 +216,7 @@ func SuggestMatches(ctx context.Context, q ledger.Querier, txn BankTransaction) 
 		rows, err := q.QueryContext(
 			ctx,
 			`SELECT id, number, customer_name, date, outstanding FROM (
-			   SELECT s.id, COALESCE(s.number, '') AS number, s.customer_name, s.date,
+			   SELECT s.id, COALESCE(s.number, NULLIF(s.opening_ref, ''), '') AS number, s.customer_name, s.date,
 			          s.total_gross_cents + COALESCE((SELECT SUM(c.total_gross_cents) FROM sales_credit_notes c WHERE c.invoice_id = s.id), 0) AS outstanding
 			   FROM sales_invoices s WHERE s.status = 'sent')
 			 WHERE outstanding = ?

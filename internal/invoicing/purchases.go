@@ -119,14 +119,19 @@ type PurchaseInvoice struct {
 	JournalEntryID  *int64
 	VoucherID       *int64
 	CreatedAt       string
+	// OpeningID marks an open payable brought in by opening balances.
+	OpeningID *int64
 }
+
+// Opening reports whether the purchase is an opening balance item.
+func (p PurchaseInvoice) Opening() bool { return p.OpeningID != nil }
 
 // Legacy reports whether the purchase was booked before per-line VAT classification.
 func (p PurchaseInvoice) Legacy() bool { return p.VATScenario == "" }
 
 // MissingReceipt reports whether this purchase has no attached voucher.
 func (p PurchaseInvoice) MissingReceipt() bool {
-	return p.VoucherID == nil && p.OverrideType == "" && p.Status != "reversed"
+	return p.VoucherID == nil && p.OverrideType == "" && p.Status != "reversed" && p.OpeningID == nil
 }
 
 // PurchaseInvoiceDetail pairs a PurchaseInvoice with its lines and optional contact.
@@ -411,6 +416,9 @@ func ReversePurchaseInvoice(ctx context.Context, db *sql.DB, id int64, reverseDa
 	if err != nil {
 		return 0, err
 	}
+	if detail.Opening() {
+		return 0, ledger.ErrOpeningItem
+	}
 	if detail.Status != "unpaid" || detail.JournalEntryID == nil {
 		return 0, fmt.Errorf("%w: only unpaid purchase invoices can be reversed", ErrInvalidStatusTransition)
 	}
@@ -452,7 +460,7 @@ func ListPurchaseInvoices(ctx context.Context, q ledger.Querier, statusFilter st
 		SELECT p.id, supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment, p.status,
 		       vat_date, vat_scenario, price_basis,
 		       total_net_cents, total_vat_cents, total_gross_cents, p.journal_entry_id, voucher_id, p.created_at,
-		       COALESCE(d.id,0),COALESCE(d.override_type,'')
+		       COALESCE(d.id,0),COALESCE(d.override_type,''),p.opening_id
 		FROM purchase_invoices p LEFT JOIN purchase_drafts d ON d.invoice_id=p.id`
 	var args []any
 	if statusFilter == "unpaid" || statusFilter == "paid" || statusFilter == "reversed" {
@@ -470,11 +478,11 @@ func ListPurchaseInvoices(ctx context.Context, q ledger.Querier, statusFilter st
 	var out []PurchaseInvoice
 	for rows.Next() {
 		var p PurchaseInvoice
-		var cid, jeID, vID sql.NullInt64
+		var cid, jeID, vID, openingID sql.NullInt64
 		if scanErr := rows.Scan(
 			&p.ID, &p.SupplierName, &cid, &p.InvoiceRef, &p.Date, &p.DueDate, &p.VATTreatment, &p.Status,
 			&p.VATDate, &p.VATScenario, &p.PriceBasis,
-			&p.TotalNetCents, &p.TotalVATCents, &p.TotalGrossCents, &jeID, &vID, &p.CreatedAt, &p.DraftID, &p.OverrideType,
+			&p.TotalNetCents, &p.TotalVATCents, &p.TotalGrossCents, &jeID, &vID, &p.CreatedAt, &p.DraftID, &p.OverrideType, &openingID,
 		); scanErr != nil {
 			return nil, fmt.Errorf("scan purchase invoice: %w", scanErr)
 		}
@@ -484,6 +492,7 @@ func ListPurchaseInvoices(ctx context.Context, q ledger.Querier, statusFilter st
 		p.ContactID = nullInt64Ptr(cid)
 		p.JournalEntryID = nullInt64Ptr(jeID)
 		p.VoucherID = nullInt64Ptr(vID)
+		p.OpeningID = nullInt64Ptr(openingID)
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
@@ -494,19 +503,21 @@ func ListPurchaseInvoices(ctx context.Context, q ledger.Querier, statusFilter st
 
 func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (PurchaseInvoiceDetail, error) {
 	var d PurchaseInvoiceDetail
-	var cid, jeID, vID sql.NullInt64
+	var cid, jeID, vID, openingID sql.NullInt64
 	err := q.QueryRowContext(
 		ctx,
 		`SELECT p.id, supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment, p.status,
 		        vat_date, vat_scenario, price_basis,
 		        total_net_cents, total_vat_cents, total_gross_cents, p.journal_entry_id, voucher_id, p.created_at,
-		        COALESCE(d.id,0),COALESCE(d.revision,0),COALESCE(d.override_type,''),COALESCE(d.override_reference,''),COALESCE(d.override_reason,'')
+		        COALESCE(d.id,0),COALESCE(d.revision,0),COALESCE(d.override_type,''),COALESCE(d.override_reference,''),COALESCE(d.override_reason,''),
+		        p.opening_id
 		 FROM purchase_invoices p LEFT JOIN purchase_drafts d ON d.invoice_id=p.id WHERE p.id = ?`,
 		id,
 	).Scan(
 		&d.ID, &d.SupplierName, &cid, &d.InvoiceRef, &d.Date, &d.DueDate, &d.VATTreatment, &d.Status,
 		&d.VATDate, &d.VATScenario, &d.PriceBasis,
 		&d.TotalNetCents, &d.TotalVATCents, &d.TotalGrossCents, &jeID, &vID, &d.CreatedAt, &d.DraftID, &d.Revision, &d.OverrideType, &d.OverrideReference, &d.OverrideReason,
+		&openingID,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -517,6 +528,7 @@ func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Pu
 	d.ContactID = nullInt64Ptr(cid)
 	d.JournalEntryID = nullInt64Ptr(jeID)
 	d.VoucherID = nullInt64Ptr(vID)
+	d.OpeningID = nullInt64Ptr(openingID)
 	if d.DraftID != 0 {
 		d.Documents, err = purchaseDocuments(ctx, q, d.DraftID)
 		if err != nil {

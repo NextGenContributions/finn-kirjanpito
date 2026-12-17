@@ -31,8 +31,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 21 {
-		t.Fatalf("schema_migrations count = %d, want 21", migCount)
+	if migCount != 22 {
+		t.Fatalf("schema_migrations count = %d, want 22", migCount)
 	}
 
 	var accCount int

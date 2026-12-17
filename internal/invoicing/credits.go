@@ -407,6 +407,8 @@ func issueCreditNote(ctx context.Context, tx *sql.Tx, invoiceID int64, in Credit
 		return CreditNoteDetail{}, err
 	}
 	switch {
+	case inv.Opening():
+		return CreditNoteDetail{}, ledger.ErrOpeningItem
 	case inv.Status == "credited":
 		return CreditNoteDetail{}, fmt.Errorf("%w: invoice %s is already fully credited", ErrInvalidStatusTransition, inv.Number)
 	case inv.Status == "paid":

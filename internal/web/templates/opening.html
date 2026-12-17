@@ -1,0 +1,295 @@
+{{define "content"}}
+<section class="stack-lg" data-opening>
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "opening.title"}}
+        <a class="help-q" href="/help/opening-balances" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+      </h1>
+      <p class="page-subtitle">{{T .Lang "opening.subtitle"}}</p>
+    </div>
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/accounts">{{T .Lang "accounts.title"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/reports/balance-sheet">{{T .Lang "opening.view_balance_sheet"}}</a>
+    </div>
+  </div>
+
+  {{if .Notice}}<div class="alert alert-success" role="status">{{T .Lang .Notice}}</div>{{end}}
+  {{if .Problems}}
+  <div class="alert alert-error" role="alert" data-opening-problems>
+    <ul>{{range .Problems}}<li>{{.}}</li>{{end}}</ul>
+  </div>
+  {{end}}
+
+  {{with .Active}}
+  <section class="card stack-md" id="active" data-opening-active="{{.ID}}">
+    <div class="card-head">
+      <h2 class="section-title">{{if eq .Status "skipped"}}{{T $.Lang "opening.active_skipped"}}{{else}}{{T $.Lang "opening.active_posted"}}{{end}}</h2>
+      <span class="badge">{{T $.Lang "opening.cutover"}}: {{.CutoverDate}}</span>
+    </div>
+    {{if eq .Status "skipped"}}
+    <p>{{T $.Lang "opening.skip_attestation"}}: {{.Attestation}}</p>
+    {{else}}
+    <p class="field-hint">{{T $.Lang "opening.posted_meta" .PostedAt (or .PostedByName "—")}}{{if .SourceNote}} · {{.SourceNote}}{{end}}
+      {{with .JournalEntryID}} · <a href="/journal/{{.}}">{{T $.Lang "opening.view_entry"}}</a>{{end}}</p>
+    {{if .NotItemised}}
+    <div class="alert alert-warn" role="alert" data-opening-not-itemised>
+      <strong>{{T $.Lang "opening.not_itemised_banner"}}</strong>
+      <p>{{T $.Lang "opening.attestation"}}: {{.Attestation}}</p>
+    </div>
+    {{end}}
+    {{if $.ActiveItems}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>{{T $.Lang "opening.col_kind"}}</th><th>{{T $.Lang "opening.col_party"}}</th><th>{{T $.Lang "opening.col_reference"}}</th><th>{{T $.Lang "opening.col_due"}}</th><th class="num">{{T $.Lang "opening.col_amount"}}</th><th>{{T $.Lang "opening.col_status"}}</th></tr></thead>
+        <tbody>
+          {{range $.ActiveItems}}
+          <tr>
+            <td>{{T $.Lang (printf "opening.kind_%s" .Kind)}}</td>
+            <td>{{.Party}}</td>
+            <td>{{if eq .Kind "receivable"}}<a href="/sales/{{.ID}}">{{.Reference}}</a>{{else}}<a href="/purchases/{{.ID}}">{{.Reference}}</a>{{end}}</td>
+            <td>{{.DueDate}}</td>
+            <td class="num">{{FormatEUR .AmountCents $.Lang}}</td>
+            <td>{{if .Open}}<span class="badge">{{T $.Lang "opening.item_open"}}</span>{{else}}<span class="badge badge-success">{{T $.Lang "opening.item_settled"}}</span>{{end}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    <p class="field-hint">{{T $.Lang "opening.items_hint"}}</p>
+    {{end}}
+    {{if not $.Draft}}
+    <form method="post" action="/opening/edit">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "opening.correct_btn"}}</button>
+      <span class="field-hint">{{T $.Lang "opening.correct_hint"}}</span>
+    </form>
+    {{end}}
+    {{end}}
+  </section>
+  {{end}}
+
+  {{if .ShowForm}}
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "opening.guide_title"}}</h2>
+    <ol class="stack-sm" data-opening-guide>
+      <li>{{T .Lang "opening.guide_1"}}</li>
+      <li>{{T .Lang "opening.guide_2"}}</li>
+      <li>{{T .Lang "opening.guide_3"}}</li>
+      <li>{{T .Lang "opening.guide_4"}}</li>
+      <li>{{T .Lang "opening.guide_5"}}</li>
+    </ol>
+    <p class="why-box">{{T .Lang "opening.why"}}</p>
+  </section>
+
+  <form method="post" action="/opening/draft" enctype="multipart/form-data" class="stack-lg" id="draft">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "opening.step_cutover"}}</h2>
+      <div class="field">
+        <label for="op-cutover">{{T .Lang "opening.cutover"}}</label>
+        <input id="op-cutover" type="date" name="cutover_date" value="{{.Form.CutoverDate}}" required>
+        <p class="field-hint">{{T .Lang "opening.cutover_hint"}}</p>
+      </div>
+      <div class="field">
+        <label for="op-source">{{T .Lang "opening.source_note"}}</label>
+        <input id="op-source" type="text" name="source_note" value="{{.Form.SourceNote}}" required>
+        <p class="field-hint">{{T .Lang "opening.source_note_hint"}}</p>
+      </div>
+    </section>
+
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "opening.step_balances"}}</h2>
+      <p class="field-hint">{{T .Lang "opening.balances_hint"}}</p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead><tr><th>{{T .Lang "accounts.code"}}</th><th>{{T .Lang "opening.col_account"}}</th><th>{{T .Lang "accounts.type"}}</th><th class="num">{{T .Lang "opening.col_amount"}}</th><th class="num">{{T .Lang "opening.col_comparative"}}</th></tr></thead>
+          <tbody>
+            {{range .BSAccounts}}
+            <tr>
+              <td><strong>{{.Code}}</strong></td>
+              <td>{{.Name}}{{if .Hint}}<div class="field-hint">{{T $.Lang .Hint}}</div>{{end}}</td>
+              <td>{{T $.Lang (printf "accounts.type_%s" .Type)}}</td>
+              <td class="num"><input type="text" inputmode="decimal" name="bal_{{.Code}}" value="{{.Amount}}" aria-label="{{.Code}} {{T $.Lang "opening.col_amount"}}" size="12"></td>
+              <td class="num"><input type="text" inputmode="decimal" name="cmp_{{.Code}}" value="{{.Comparative}}" aria-label="{{.Code}} {{T $.Lang "opening.col_comparative"}}" size="12"></td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+      <details>
+        <summary>{{T .Lang "opening.pl_title"}}</summary>
+        <p class="field-hint">{{T .Lang "opening.pl_hint"}}</p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>{{T .Lang "accounts.code"}}</th><th>{{T .Lang "opening.col_account"}}</th><th class="num">{{T .Lang "opening.col_ytd"}}</th><th class="num">{{T .Lang "opening.col_comparative"}}</th></tr></thead>
+            <tbody>
+              {{range .PLAccounts}}
+              <tr>
+                <td><strong>{{.Code}}</strong></td>
+                <td>{{.Name}}</td>
+                <td class="num"><input type="text" inputmode="decimal" name="bal_{{.Code}}" value="{{.Amount}}" aria-label="{{.Code}} {{T $.Lang "opening.col_ytd"}}" size="12"></td>
+                <td class="num"><input type="text" inputmode="decimal" name="cmp_{{.Code}}" value="{{.Comparative}}" aria-label="{{.Code}} {{T $.Lang "opening.col_comparative"}}" size="12"></td>
+              </tr>
+              {{end}}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </section>
+
+    <section class="card stack-md">
+      <h2 class="section-title">{{T .Lang "opening.step_items"}}</h2>
+      <p class="field-hint">{{T .Lang "opening.items_intro"}}</p>
+      <div class="field">
+        <label for="op-recv">{{T .Lang "opening.list_receivables"}}</label>
+        <textarea id="op-recv" name="receivables" rows="5">{{.Form.Receivables}}</textarea>
+        <input type="file" name="receivables_file" accept=".csv,text/csv" aria-label="{{T .Lang "opening.list_receivables"}} CSV">
+        <p class="field-hint">{{T .Lang "opening.csv_columns"}}: <code>{{index .CSVColumns "receivables"}}</code></p>
+      </div>
+      <div class="field">
+        <label for="op-pay">{{T .Lang "opening.list_payables"}}</label>
+        <textarea id="op-pay" name="payables" rows="5">{{.Form.Payables}}</textarea>
+        <input type="file" name="payables_file" accept=".csv,text/csv" aria-label="{{T .Lang "opening.list_payables"}} CSV">
+        <p class="field-hint">{{T .Lang "opening.csv_columns"}}: <code>{{index .CSVColumns "payables"}}</code></p>
+      </div>
+      <div class="field">
+        <label for="op-assets">{{T .Lang "opening.list_assets"}}</label>
+        <textarea id="op-assets" name="assets" rows="4">{{.Form.Assets}}</textarea>
+        <input type="file" name="assets_file" accept=".csv,text/csv" aria-label="{{T .Lang "opening.list_assets"}} CSV">
+        <p class="field-hint">{{T .Lang "opening.csv_columns"}}: <code>{{index .CSVColumns "assets"}}</code></p>
+      </div>
+      <details{{if .Form.NotItemised}} open{{end}}>
+        <summary>{{T .Lang "opening.not_itemised_title"}}</summary>
+        <div class="alert alert-warn">{{T .Lang "opening.not_itemised_warn"}}</div>
+        <label><input type="checkbox" name="not_itemised" value="1"{{if .Form.NotItemised}} checked{{end}}> {{T .Lang "opening.not_itemised_label"}}</label>
+        <div class="field">
+          <label for="op-attest">{{T .Lang "opening.attestation"}}</label>
+          <input id="op-attest" type="text" name="not_itemised_attestation" value="{{.Form.Attestation}}">
+        </div>
+      </details>
+    </section>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">{{T .Lang "opening.save_preview_btn"}}</button>
+    </div>
+  </form>
+  {{end}}
+
+  {{with .Preview}}
+  <section class="card stack-md" id="preview" data-opening-preview data-can-post="{{.CanPost}}">
+    <div class="card-head">
+      <h2 class="section-title">{{T $.Lang "opening.step_preview"}}</h2>
+      <span class="badge">{{T $.Lang "opening.cutover"}}: {{.Input.CutoverDate}}</span>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table">
+        <tbody>
+          <tr><th>{{T $.Lang "opening.total_assets"}}</th><td class="num">{{FormatEUR .TotalAssetsCents $.Lang}}</td></tr>
+          <tr><th>{{T $.Lang "opening.total_liabilities"}}</th><td class="num">{{FormatEUR .TotalLiabilitiesCents $.Lang}}</td></tr>
+          <tr><th>{{T $.Lang "opening.total_equity"}}</th><td class="num">{{FormatEUR .TotalEquityCents $.Lang}}</td></tr>
+          {{if .MidYear}}<tr><th>{{T $.Lang "opening.result_ytd"}}</th><td class="num">{{FormatEUR .ResultCents $.Lang}}</td></tr>{{end}}
+          <tr><th>{{T $.Lang "opening.difference"}}</th><td class="num"><strong>{{FormatEUR .DifferenceCents $.Lang}}</strong></td></tr>
+          <tr><th>{{T $.Lang "opening.tie_receivables"}}</th><td class="num">{{FormatEUR .ReceivablesItemsCents $.Lang}} / {{FormatEUR .ReceivablesControlCents $.Lang}}</td></tr>
+          <tr><th>{{T $.Lang "opening.tie_payables"}}</th><td class="num">{{FormatEUR .PayablesItemsCents $.Lang}} / {{FormatEUR .PayablesControlCents $.Lang}}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    {{if $.Errors}}
+    <div class="alert alert-error" role="alert" data-opening-errors>
+      <strong>{{T $.Lang "opening.errors_title"}}</strong>
+      <ul>{{range $.Errors}}<li data-code="{{.Code}}">{{.Text}}</li>{{end}}</ul>
+    </div>
+    {{end}}
+    {{if $.Warnings}}
+    <div class="alert alert-warn" data-opening-warnings>
+      <strong>{{T $.Lang "opening.warnings_title"}}</strong>
+      <ul>{{range $.Warnings}}<li data-code="{{.Code}}">{{.Text}}</li>{{end}}</ul>
+    </div>
+    {{end}}
+    {{if .Lines}}
+    <h3>{{T $.Lang "opening.entry_title"}}</h3>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>{{T $.Lang "accounts.code"}}</th><th>{{T $.Lang "opening.col_account"}}</th><th class="num">{{T $.Lang "opening.col_debit"}}</th><th class="num">{{T $.Lang "opening.col_credit"}}</th></tr></thead>
+        <tbody>
+          {{range .Lines}}
+          <tr>
+            <td>{{.Code}}</td>
+            <td>{{if eq $.Lang "fi"}}{{.NameFI}}{{else}}{{.NameEN}}{{end}}{{if .VATCarry}} <span class="badge">{{T $.Lang "opening.vat_carry"}}</span>{{end}}</td>
+            <td class="num">{{if .DebitCents}}{{FormatEUR .DebitCents $.Lang}}{{end}}</td>
+            <td class="num">{{if .CreditCents}}{{FormatEUR .CreditCents $.Lang}}{{end}}</td>
+          </tr>
+          {{end}}
+          <tr><th colspan="2">{{T $.Lang "opening.total"}}</th><th class="num">{{FormatEUR .TotalDebitCents $.Lang}}</th><th class="num">{{FormatEUR .TotalDebitCents $.Lang}}</th></tr>
+        </tbody>
+      </table>
+    </div>
+    {{end}}
+    {{if .AlreadyPosted}}
+    <p class="alert alert-success">{{T $.Lang "opening.already_posted"}}</p>
+    {{else if .CanPost}}
+    <form method="post" action="/opening/post" class="stack-md">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <input type="hidden" name="digest" value="{{.Digest}}">
+      {{if .ReplaceRequired}}
+      <input type="hidden" name="replace" value="1">
+      <div class="alert alert-warn">{{T $.Lang "opening.replace_warn"}}</div>
+      <div class="field">
+        <label for="op-reason">{{T $.Lang "opening.replace_reason"}}</label>
+        <input id="op-reason" type="text" name="reason" required>
+      </div>
+      <button type="submit" class="btn btn-primary">{{T $.Lang "opening.replace_btn"}}</button>
+      {{else}}
+      <button type="submit" class="btn btn-primary">{{T $.Lang "opening.post_btn"}}</button>
+      {{end}}
+    </form>
+    {{end}}
+    <form method="post" action="/opening/discard">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "opening.discard_btn"}}</button>
+    </form>
+  </section>
+  {{end}}
+
+  {{if not .Active}}
+  <section class="card stack-md" id="skip">
+    <h2 class="section-title">{{T .Lang "opening.skip_title"}}</h2>
+    <p class="field-hint">{{T .Lang "opening.skip_hint"}}</p>
+    <form method="post" action="/opening/skip" class="stack-md">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field">
+        <label for="op-skip-date">{{T .Lang "opening.cutover"}}</label>
+        <input id="op-skip-date" type="date" name="cutover_date" value="{{.Form.CutoverDate}}" required>
+      </div>
+      <div class="field">
+        <label for="op-skip-attest">{{T .Lang "opening.skip_attestation"}}</label>
+        <input id="op-skip-attest" type="text" name="attestation" required>
+      </div>
+      <button type="submit" class="btn btn-ghost">{{T .Lang "opening.skip_btn"}}</button>
+    </form>
+  </section>
+  {{end}}
+
+  {{if .History}}
+  <section class="card stack-md">
+    <h2 class="section-title">{{T .Lang "opening.history_title"}}</h2>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>#</th><th>{{T .Lang "opening.col_status"}}</th><th>{{T .Lang "opening.cutover"}}</th><th>{{T .Lang "opening.col_updated"}}</th><th>{{T .Lang "opening.col_note"}}</th></tr></thead>
+        <tbody>
+          {{range .History}}
+          <tr>
+            <td>{{.ID}}</td>
+            <td>{{T $.Lang (printf "opening.status_%s" .Status)}}</td>
+            <td>{{.CutoverDate}}</td>
+            <td>{{.UpdatedAt}}</td>
+            <td>{{if .SupersededReason}}{{.SupersededReason}}{{else}}{{.SourceNote}}{{end}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
+</section>
+{{end}}

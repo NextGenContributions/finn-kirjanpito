@@ -205,6 +205,24 @@ func domainError(err error) ToolResult {
 		result.ErrorCode, result.ErrorHint = "invalid_delivery", "Record delivery of an issued document with a supported method, dated on or after the document date."
 	case errors.Is(err, invoicing.ErrCreditNoteNotFound), errors.Is(err, invoicing.ErrNoIssuedDocument):
 		result.ErrorCode = "not_found"
+	case errors.Is(err, ledger.ErrOpeningInvalid):
+		result.ErrorCode, result.ErrorHint = "opening_invalid", "Fix every listed error (data.errors) and preview again: the balance sheet must tie and itemised receivables, payables and fixed assets must equal their control accounts. A trial-balance-only migration needs not_itemised with the user's attestation."
+	case errors.Is(err, ledger.ErrOpeningStale):
+		result.ErrorCode, result.ErrorHint = "opening_preview_stale", "Call opening_balance_preview with exactly this payload, show it to the user and pass its digest as preview_digest."
+	case errors.Is(err, ledger.ErrOpeningReplaceRequired):
+		result.ErrorCode, result.ErrorHint = "opening_replace_required", "Opening balances are already posted. To correct them use action replace with the user's reason; it reverses the posted opening entry and voids its unsettled open items."
+	case errors.Is(err, ledger.ErrOpeningSettled):
+		result.ErrorCode, result.ErrorHint = "opening_items_settled", "An opening item was paid or an opening asset depreciated. Undo that payment or depreciation first, or correct the difference with a journal entry instead of replacing the opening."
+	case errors.Is(err, ledger.ErrOpeningAttestationRequired):
+		result.ErrorCode, result.ErrorHint = "attestation_required", "Give the user's attestation in their own words."
+	case errors.Is(err, ledger.ErrOpeningActive):
+		result.ErrorCode, result.ErrorHint = "opening_already_posted", "Opening balances are posted; correct them with action replace instead of skipping."
+	case errors.Is(err, ledger.ErrOpeningNotFound):
+		result.ErrorCode, result.ErrorHint = "not_found", "Stage a draft with opening_balance_create action save_draft, or pass the payload."
+	case errors.Is(err, ledger.ErrOpeningItem):
+		result.ErrorCode, result.ErrorHint = "opening_item", "Opening items carry no revenue, purchase or VAT. Record the payment, write off a bad debt with a journal entry, or correct the opening balances."
+	case errors.Is(err, invoicing.ErrOpeningCSV):
+		result.ErrorCode, result.ErrorHint = "invalid_csv", "Fix the listed header or rows; nothing was imported."
 	case errors.Is(err, ledger.ErrUnbalanced):
 		result.ErrorCode, result.ErrorHint = "unbalanced_entry", "Ensure debits equal credits and both totals are positive."
 	case errors.Is(err, ledger.ErrPeriodLocked):
