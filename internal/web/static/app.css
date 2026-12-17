@@ -1598,10 +1598,10 @@ input[type="button"]:not([class]):hover {
 .chat-input {
   display: block;
   width: 100%;
-  min-height: 2.5rem;
-  max-height: 9rem;
-  height: var(--composer-h, auto);
-  resize: none;
+  min-height: 5.5rem;
+  height: 5.5rem;
+  max-height: none;
+  resize: vertical;
   overflow-y: auto;
   line-height: 1.4;
 }
@@ -2028,9 +2028,25 @@ input[type="button"]:not([class]):hover {
   overflow-wrap: anywhere;
 }
 
-.assistant-rename input {
+.assistant-rename {
+  flex-wrap: nowrap;
   min-width: 0;
+}
+
+.assistant-rename input {
+  min-width: 8rem;
+  flex: 1 1 12rem;
   width: min(16rem, 35vw);
+}
+
+.assistant-rename button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.assistant-chat-head .btn-group {
+  flex-wrap: nowrap;
+  align-items: center;
 }
 
 .assistant-library {
@@ -2173,6 +2189,8 @@ input[type="button"]:not([class]):hover {
 
 .assistant-rename input {
   width: 12rem;
+  flex: 1 1 8rem;
+  min-width: 6rem;
 }
 
 .assistant-library-list {

@@ -660,10 +660,6 @@
       if (self.form.requestSubmit) self.form.requestSubmit();
       else self.form.dispatchEvent(new root.Event("submit", {bubbles: true, cancelable: true}));
     });
-    this.input.addEventListener("input", function () {
-      var height = Math.max(40, Math.min(self.input.scrollHeight || 40, 144));
-      self.form.style.setProperty("--composer-h", height + "px");
-    });
     this.form.addEventListener("submit", function (event) {
       event.preventDefault();
       if (self.options.onSend) self.options.onSend(self.input.value);
@@ -695,27 +691,43 @@
     this.jumpButton = jumpButton;
     this.threshold = Number.isFinite(threshold) ? threshold : 48;
     this.isPinnedToBottom = true;
+    this.lastScrollTop = scroller ? scroller.scrollTop : 0;
     var self = this;
     if (scroller) {
-      scroller.addEventListener("scroll", function () { self.update(); });
+      scroller.addEventListener("scroll", function () {
+        var top = scroller.scrollTop;
+        var near = scroller.scrollHeight - top - scroller.clientHeight <= self.threshold;
+        if (near) self.isPinnedToBottom = true;
+        else if (top < self.lastScrollTop - 2) self.isPinnedToBottom = false;
+        self.lastScrollTop = top;
+        if (self.jumpButton) self.jumpButton.hidden = self.isPinnedToBottom;
+      });
       this.update();
     }
     if (jumpButton) jumpButton.addEventListener("click", function () { self.scrollToBottom(true); });
   }
   ScrollManager.prototype.update = function () {
     if (!this.scroller) return;
-    this.isPinnedToBottom = this.scroller.scrollHeight - this.scroller.scrollTop - this.scroller.clientHeight <= this.threshold;
+    var near = this.scroller.scrollHeight - this.scroller.scrollTop - this.scroller.clientHeight <= this.threshold;
+    if (near) {
+      this.isPinnedToBottom = true;
+      this.lastScrollTop = this.scroller.scrollTop;
+    }
     if (this.jumpButton) this.jumpButton.hidden = this.isPinnedToBottom;
   };
   ScrollManager.prototype.scrollIfPinned = function () {
     if (!this.scroller) return;
-    this.update();
-    if (this.isPinnedToBottom) this.scroller.scrollTop = this.scroller.scrollHeight;
+    if (this.isPinnedToBottom) {
+      this.scroller.scrollTop = this.scroller.scrollHeight;
+      this.lastScrollTop = this.scroller.scrollTop;
+    }
+    if (this.jumpButton) this.jumpButton.hidden = this.isPinnedToBottom;
   };
   ScrollManager.prototype.scrollToBottom = function (smooth) {
     if (!this.scroller) return;
     this.scroller.scrollTo({top: this.scroller.scrollHeight, behavior: smooth ? "smooth" : "auto"});
     this.isPinnedToBottom = true;
+    this.lastScrollTop = this.scroller.scrollTop;
     if (this.jumpButton) this.jumpButton.hidden = true;
   };
 

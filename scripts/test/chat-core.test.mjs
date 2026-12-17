@@ -212,6 +212,25 @@ test("scroll manager follows only while pinned and exposes jump-to-latest", () =
   assert.equal(jump.hidden, true);
 });
 
+test("scroll manager keeps following when new content grows without a user scroll", () => {
+  const listeners = {};
+  const scroller = {
+    scrollHeight: 1000,
+    scrollTop: 900,
+    clientHeight: 100,
+    addEventListener(name, callback) { listeners[name] = callback; },
+    scrollTo({top}) { this.scrollTop = top; }
+  };
+  const jump = {hidden: true, addEventListener(name, callback) { listeners["jump-" + name] = callback; }};
+  const manager = new ScrollManager(scroller, jump);
+  scroller.scrollHeight = 1400;
+  listeners.scroll();
+  assert.equal(manager.isPinnedToBottom, true);
+  manager.scrollIfPinned();
+  assert.equal(scroller.scrollTop, 1400);
+  assert.equal(jump.hidden, true);
+});
+
 test("draft send posts to the canonical messages endpoint without pre-creating a conversation", async () => {
   const requests = [];
   const oldFetch = globalThis.fetch;
