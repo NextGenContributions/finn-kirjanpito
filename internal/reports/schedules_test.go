@@ -170,6 +170,11 @@ func TestP16LatePurchaseCustomPeriodsAndCancellation(t *testing.T) {
 		t.Fatalf("cancelled periods still block readiness: %d %v", count, pendingErr)
 	}
 	wantMovement(t, db, schedules[0].InitialEntry, "2028-02-10", "2980", 11275)
+	spec := loadSpec(t, db, 2027)
+	if len(spec.Accruals) != 1 || spec.Accruals[0].ClosingCents != 5990 || spec.Accruals[0].InitialEntry != 0 ||
+		spec.Accruals[0].CancelEntry != nil || findSpecAccount(t, spec, "2980").ScheduleDifference != 0 {
+		t.Fatalf("late accrual at year end: %+v", spec.Accruals)
+	}
 	var vatEvents, cancellationAudits int
 	if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM tax_events WHERE source_type='purchase_invoice'),
 		(SELECT COUNT(*) FROM audit_log WHERE action='accrual_cancelled' AND entity_id=? AND user_id=?)`, id, *admin).
@@ -238,6 +243,11 @@ func TestP16DepreciationFrozenAndDisposal(t *testing.T) {
 	wantMovement(t, db, out.JournalEntryID, "2025-07-15", "6000", 16875)
 	wantMovement(t, db, out.JournalEntryID, "2025-07-15", "1250", -24000)
 	wantMovement(t, db, out.JournalEntryID, "2025-07-15", "1259", 4500)
+	spec := loadSpec(t, db, 2024)
+	if len(spec.FixedAssets) != 2 || spec.FixedAssets[0].DisposedDate != "" || spec.FixedAssets[0].DisposalEntry != 0 ||
+		findSpecAccount(t, spec, "1250").ScheduleDifference != 0 || findSpecAccount(t, spec, "1259").ScheduleDifference != 0 {
+		t.Fatalf("historical asset carried amounts: %+v", spec.FixedAssets)
+	}
 	for year := 2025; year <= 2028; year++ {
 		if count, postErr := PostYearEndDepreciation(ctx, db, year, admin); count != 1 || postErr != nil {
 			t.Fatalf("FY %d: %d %v", year, count, postErr)

@@ -116,6 +116,8 @@ func WriteBooksExport(ctx context.Context, db *sql.DB, dst io.Writer, request Bo
 			func(c *booksCSV) error { return writeBooksLedger(ctx, tx, c, filter, balances) }},
 		{"trial_balance.csv", "account_code,account_name_fi,account_name_en,account_type,opening_cents,period_debit_cents,period_credit_cents,closing_cents",
 			func(c *booksCSV) error { return writeBooksTrialBalance(c, balances) }},
+		{"private_balance_specification.csv", balanceSpecHeader,
+			func(c *booksCSV) error { return writeBooksBalanceSpecification(ctx, tx, c, company, from, to) }},
 		{"chart_of_accounts.csv", "account_id,account_code,account_name_fi,account_name_en,account_type,pma_group,is_vat_account,is_bank,is_system,archived,role,default_description,vat_treatment,vat_rate_family",
 			func(c *booksCSV) error { return writeBooksChart(ctx, tx, c) }},
 		{"voucher_index.csv", "voucher_id,voucher_number,voucher_series,date,source_type,source_id,source_document_number,issued_document_sha256,support_reference,attachment_id,attachment_filename,attachment_mime,attachment_size_bytes,attachment_sha256",
@@ -151,6 +153,28 @@ func WriteBooksExport(ctx context.Context, db *sql.DB, dst io.Writer, request Bo
 		return "", fmt.Errorf("finish books export snapshot: %w", err)
 	}
 	return "books-" + period.FromDate + "-" + period.ToDate + ".zip", nil
+}
+
+func writeBooksBalanceSpecification(ctx context.Context, q ledger.Querier, c *booksCSV, company invoicing.CompanyProfile, from, to time.Time) error {
+	year := tax.CurrentFinancialYear(from, company.FYStartMonth)
+	start, end := tax.FinancialYearBounds(year, company.FYStartMonth)
+	if !from.Equal(start) || !to.Equal(end) {
+		year = 0
+	}
+	first, last := from.Format(time.DateOnly), to.Format(time.DateOnly)
+	tb, err := BuildTrialBalance(ctx, q, last)
+	if err != nil {
+		return err
+	}
+	bs, err := PMABalanceSheet(ctx, q, last)
+	if err != nil {
+		return err
+	}
+	spec, err := buildBalanceSpecification(ctx, q, company, year, first, last, tb, bs)
+	if err != nil {
+		return err
+	}
+	return writeBalanceSpecification(c, spec)
 }
 
 func writeBooksAccruals(ctx context.Context, q ledger.Querier, c *booksCSV, period booksPeriod) error {

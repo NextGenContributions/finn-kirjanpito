@@ -38,6 +38,11 @@ func TestOpeningGivesComparatives(t *testing.T) {
 	if cmp2, _, err := openingComparatives(t.Context(), db, 2027, 1); err != nil || cmp2 != nil {
 		t.Fatalf("FY 2027 comparatives from the opening: %+v %v", cmp2, err)
 	}
+	spec := loadSpec(t, db, 2026)
+	if a := findSpecAccount(t, spec, "1910"); !spec.Reconciled || !spec.CompareOpening || a.PriorClosingCents != 4000_00 ||
+		a.OpeningCents != 4000_00 || a.ClosingCents != 4000_00 || len(a.Movements) != 1 || !a.Movements[0].OpeningImport {
+		t.Fatalf("start-of-year import was not treated as opening: %+v / %+v", spec, a)
+	}
 }
 
 func midYearOpening() ledger.OpeningInput {

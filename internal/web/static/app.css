@@ -1806,6 +1806,21 @@ textarea {
     max-width: none;
   }
 
+  [data-balance-specification] .table-wrap {
+    overflow: visible;
+  }
+
+  [data-balance-specification] .data-table tr {
+    break-inside: avoid;
+  }
+
+  [data-balance-specification] .data-table th,
+  [data-balance-specification] .data-table td {
+    font-size: 9pt;
+    padding: 2mm 1mm;
+    overflow-wrap: anywhere;
+  }
+
   .page-break {
     break-before: page;
   }

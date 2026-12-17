@@ -87,22 +87,23 @@ type PackGate struct {
 // StatementPack is the reviewable tilinpäätös pack: statements, prior-year
 // comparatives, notes, schedules and the close checklist.
 type StatementPack struct {
-	Year               int                      `json:"year"`
-	FYStartDate        string                   `json:"fy_start_date"`
-	FYEndDate          string                   `json:"fy_end_date"`
-	Company            PackCompany              `json:"company"`
-	IncomeStatement    IncomeStatementReport    `json:"income_statement"`
-	BalanceSheet       BalanceSheetReport       `json:"balance_sheet"`
-	Comparatives       *PackComparatives        `json:"comparatives"`
-	ComparativesSource string                   `json:"comparatives_source"`
-	Notes              PackNotes                `json:"notes"`
-	Assets             []AssetView              `json:"assets"`
-	Accruals           []ledger.AccrualSchedule `json:"accruals,omitempty"`
-	IncomeTax          *IncomeTaxRecord         `json:"income_tax,omitempty"`
-	TrialBalance       TrialBalanceReport       `json:"trial_balance"`
-	Gates              []PackGate               `json:"gates"`
-	DormantYear        bool                     `json:"dormant_year"`
-	LedgerDigest       string                   `json:"ledger_digest"`
+	Year                 int                      `json:"year"`
+	FYStartDate          string                   `json:"fy_start_date"`
+	FYEndDate            string                   `json:"fy_end_date"`
+	Company              PackCompany              `json:"company"`
+	IncomeStatement      IncomeStatementReport    `json:"income_statement"`
+	BalanceSheet         BalanceSheetReport       `json:"balance_sheet"`
+	Comparatives         *PackComparatives        `json:"comparatives"`
+	ComparativesSource   string                   `json:"comparatives_source"`
+	Notes                PackNotes                `json:"notes"`
+	Assets               []AssetView              `json:"assets"`
+	Accruals             []ledger.AccrualSchedule `json:"accruals,omitempty"`
+	IncomeTax            *IncomeTaxRecord         `json:"income_tax,omitempty"`
+	TrialBalance         TrialBalanceReport       `json:"trial_balance"`
+	Gates                []PackGate               `json:"gates"`
+	DormantYear          bool                     `json:"dormant_year"`
+	LedgerDigest         string                   `json:"ledger_digest"`
+	BalanceSpecification *BalanceSpecification    `json:"private_balance_specification,omitempty"`
 }
 
 // figures returns the statement amounts digest of the pack's own year.
@@ -222,7 +223,20 @@ func buildComparatives(ctx context.Context, q ledger.Querier, fyYear, fyStartMon
 // BuildStatementPack assembles the live statements pack of fyYear and its
 // review digest. It never writes and never records a filing.
 func BuildStatementPack(ctx context.Context, q ledger.Querier, fyYear int, now time.Time) (StatementPack, Readiness, string, error) {
-	rd, err := GetReadiness(ctx, q, fyYear, now)
+	type result struct {
+		pack      StatementPack
+		readiness Readiness
+		digest    string
+	}
+	out, err := reportSnapshot(ctx, q, func(q ledger.Querier) (result, error) {
+		p, rd, digest, err := buildStatementPack(ctx, q, fyYear, now)
+		return result{p, rd, digest}, err
+	})
+	return out.pack, out.readiness, out.digest, err
+}
+
+func buildStatementPack(ctx context.Context, q ledger.Querier, fyYear int, now time.Time) (StatementPack, Readiness, string, error) {
+	rd, err := getReadiness(ctx, q, fyYear, now)
 	if err != nil {
 		return StatementPack{}, Readiness{}, "", err
 	}
@@ -232,9 +246,10 @@ func BuildStatementPack(ctx context.Context, q ledger.Querier, fyYear int, now t
 	}
 	p := StatementPack{
 		Year: fyYear, FYStartDate: rd.FYStartDate, FYEndDate: rd.FYEndDate,
-		Company:            PackCompany{Name: comp.Name, BusinessID: comp.BusinessID, Address: comp.Address},
-		ComparativesSource: rd.ComparativesSource,
-		DormantYear:        rd.DormantYear,
+		Company:              PackCompany{Name: comp.Name, BusinessID: comp.BusinessID, Address: comp.Address},
+		ComparativesSource:   rd.ComparativesSource,
+		DormantYear:          rd.DormantYear,
+		BalanceSpecification: rd.balanceSpec,
 	}
 	if p.IncomeStatement, err = PMAIncomeStatement(ctx, q, p.FYStartDate, p.FYEndDate); err != nil {
 		return StatementPack{}, Readiness{}, "", err

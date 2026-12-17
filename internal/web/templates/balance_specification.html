@@ -1,0 +1,118 @@
+{{define "content"}}
+<section class="stack-lg" data-balance-specification="{{.Spec.Year}}">
+  <header class="page-head">
+    <div>
+      <h1 class="page-title">{{T .Lang "balance_spec.private_title"}} — {{.Spec.Year}}</h1>
+      <p class="page-subtitle">{{.Spec.Company.Name}} · {{.Spec.Company.BusinessID}} · {{.Spec.FromDate}} – {{.Spec.ToDate}}</p>
+    </div>
+    <div class="btn-group no-print">
+      <a class="btn btn-ghost btn-sm" href="/year-end/{{.Spec.Year}}">{{T .Lang "yearend.title"}}</a>
+      {{if .IsPrint}}
+      <button type="button" class="btn btn-primary btn-sm" data-print-btn>{{T .Lang "common.print"}}</button>
+      {{else}}
+      <a class="btn btn-ghost btn-sm" href="/year-end/{{.Spec.Year}}/balance-specification/print">{{T .Lang "common.print"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/year-end/{{.Spec.Year}}/balance-specification/export.csv">CSV</a>
+      {{end}}
+    </div>
+  </header>
+  <p class="alert alert-warn">{{T .Lang "balance_spec.guidance"}}</p>
+  {{if .Spec.StatementVersion}}<p>{{T .Lang "balance_spec.frozen" .Spec.StatementVersion}}</p>{{end}}
+  {{if .Spec.LegacyLive}}<p class="alert alert-warn">{{T .Lang "balance_spec.legacy_live"}}</p>{{end}}
+  {{if .Spec.Reconciled}}<p class="alert alert-success">{{T .Lang "balance_spec.gate_pass"}}</p>
+  {{else}}<p class="alert alert-warn" data-unreconciled>{{T .Lang "balance_spec.gate_fail"}}</p>{{end}}
+  <p>{{T .Lang (printf "balance_spec.prior_%s" .Spec.PriorSource)}} {{.Spec.PriorDate}}</p>
+  {{if .Spec.PriorPeriodMismatch}}<p class="alert alert-warn">{{T .Lang "balance_spec.prior_mismatch"}}</p>{{end}}
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr>
+        <th>{{T .Lang "balance_spec.account"}}</th>
+        <th class="num">{{T .Lang "balance_spec.prior"}}</th><th class="num">{{T .Lang "balance_spec.opening"}}</th><th class="num">{{T .Lang "balance_spec.open_diff"}}</th>
+        <th class="num">{{T .Lang "balance_spec.closing"}}</th><th class="num">{{T .Lang "balance_spec.trial"}}</th><th class="num">{{T .Lang "balance_spec.statement"}}</th>
+        <th class="num">{{T .Lang "balance_spec.close_diff"}}</th>
+      </tr></thead>
+      <tbody>{{range .Spec.Accounts}}<tr{{if or .OpeningDifference .TrialDifference .StatementDifference}} class="is-flagged"{{end}} data-spec-account="{{.Code}}" data-closing-cents="{{.ClosingCents}}">
+        <th>{{.Code}} {{if eq $.Lang "fi"}}{{.NameFI}}{{else}}{{.NameEN}}{{end}}</th>
+        <td class="num">{{if $.Spec.PriorDate}}{{FormatEUR .PriorClosingCents $.Lang}}{{else}}—{{end}}</td>
+        <td class="num">{{FormatEUR .OpeningCents $.Lang}}</td>
+        <td class="num">{{if $.Spec.CompareOpening}}{{FormatEUR .OpeningDifference $.Lang}}{{else}}—{{end}}</td>
+        <td class="num">{{FormatEUR .ClosingCents $.Lang}}</td><td class="num">{{FormatEUR .BalanceCents $.Lang}}</td><td class="num">{{FormatEUR .StatementCents $.Lang}}</td>
+        <td class="num">{{FormatEUR .TrialDifference $.Lang}} / {{FormatEUR .StatementDifference $.Lang}}</td>
+      </tr>{{end}}</tbody>
+    </table>
+  </div>
+  {{if not .Spec.BooksBalanced}}<p class="alert alert-warn">{{T .Lang "balance_spec.unbalanced_books"}}</p>{{end}}
+  <p>{{T .Lang "reports.bs_assets"}}: {{FormatEUR .Spec.AssetsCents .Lang}} · {{T .Lang "balance_spec.unreconciled"}}: {{FormatEUR .Spec.AssetDifferenceCents .Lang}}<br>
+    {{T .Lang "balance_spec.equity_liabilities"}}: {{FormatEUR .Spec.EquityLiabilitiesCents .Lang}} · {{T .Lang "balance_spec.unreconciled"}}: {{FormatEUR .Spec.EquityLiabDifferenceCents .Lang}}</p>
+  {{if .Spec.UnclosedProfitCents}}<p>{{T .Lang "balance_spec.profit_bridge"}}: {{FormatEUR .Spec.UnclosedProfitCents .Lang}}</p>{{end}}
+  <section class="stack-md"><h2>{{T .Lang "balance_spec.movements"}}</h2>
+    <p>{{T .Lang "balance_spec.counterpart_help"}}</p>
+    {{range .Spec.Accounts}}
+    <section class="stack-sm">
+      <h3>{{.Code}} {{if eq $.Lang "fi"}}{{.NameFI}}{{else}}{{.NameEN}}{{end}}</h3>
+      {{if .Inventory}}<p>{{T $.Lang "balance_spec.inventory"}}</p>{{end}}
+      {{if .ScheduleKind}}<p{{if .ScheduleDifference}} class="alert alert-warn"{{end}}>{{T $.Lang "balance_spec.schedule"}}: {{FormatEUR .ScheduleCents $.Lang}} · {{T $.Lang "balance_spec.unreconciled"}}: {{FormatEUR .ScheduleDifference $.Lang}}</p>{{end}}
+      {{if .Movements}}<div class="table-wrap"><table class="data-table">
+        <thead><tr><th>{{T $.Lang "balance_spec.voucher"}}</th><th>{{T $.Lang "balance_spec.counterpart"}}</th><th class="num">{{T $.Lang "common.debit"}}</th><th class="num">{{T $.Lang "common.credit"}}</th><th class="num">{{T $.Lang "balance_spec.change"}}</th></tr></thead>
+        <tbody>{{range .Movements}}<tr>
+          <td>{{.Date}} · <a href="/journal/{{.EntryID}}">#{{.Voucher}}</a> {{.Description}}{{if .SupportReference}} · {{.SupportReference}}{{end}}{{if .OpeningImport}} ({{T $.Lang "balance_spec.opening_import"}}){{end}}</td>
+          <td>{{range .Counterparts}}{{.}} {{end}}</td><td class="num">{{FormatEUR .DebitCents $.Lang}}</td><td class="num">{{FormatEUR .CreditCents $.Lang}}</td><td class="num">{{FormatEUR .ChangeCents $.Lang}}</td>
+        </tr>{{end}}</tbody>
+      </table></div>{{end}}
+    </section>
+    {{end}}
+  </section>
+  {{range .Controls}}
+  <section class="stack-md" data-spec-control="{{.Code}}" data-control-cents="{{.ControlCents}}">
+    <h2>{{.Code}} {{if eq .Code "1700"}}{{T $.Lang "balance_spec.receivables"}}{{else}}{{T $.Lang "balance_spec.payables"}}{{end}}</h2>
+    <p>{{T $.Lang "balance_spec.item_total"}}: {{FormatEUR .TotalCents $.Lang}} · {{T $.Lang "balance_spec.trial"}}: {{FormatEUR .ControlCents $.Lang}} · {{T $.Lang "balance_spec.unreconciled"}}: {{FormatEUR .DifferenceCents $.Lang}}</p>
+    <p>{{T $.Lang "balance_spec.ageing"}}: {{range .Ageing}}<span>{{T $.Lang (printf "balance_spec.age_%s" .Bucket)}}: {{FormatEUR .Cents $.Lang}}</span> · {{end}}</p>
+    {{range .Items}}
+    <section class="stack-sm" data-spec-item="{{.ID}}" data-outstanding-cents="{{.OutstandingCents}}">
+      <h3>{{.Party}} · {{.Number}} · {{FormatEUR .OutstandingCents $.Lang}}</h3>
+      <p>{{.Date}} · {{T $.Lang "balance_spec.due"}} {{.DueDate}} · {{T $.Lang (printf "balance_spec.age_%s" .Bucket)}}</p>
+      {{if .HistoryDifferenceCents}}<p class="alert alert-warn">{{T $.Lang "balance_spec.unreconciled"}}: {{FormatEUR .HistoryDifferenceCents $.Lang}}</p>{{end}}
+      <table class="data-table"><tbody>{{range .History}}<tr>
+        <td>{{.Date}}</td><td><a href="/journal/{{.EntryID}}">#{{.Voucher}}</a></td><td>{{T $.Lang (printf "balance_spec.event_%s" .Kind)}} {{.Reference}}</td>
+        <td class="num">{{FormatEUR .Cents $.Lang}}</td>
+      </tr>{{end}}</tbody></table>
+    </section>
+    {{end}}
+  </section>
+  {{end}}
+  {{if .Spec.FixedAssets}}
+  <section class="stack-sm"><h2>{{T .Lang "yearend.assets_title"}}</h2>
+    <table class="data-table"><tbody>{{range .Spec.FixedAssets}}<tr>
+      <th>#{{.ID}} {{.Name}}</th><td>{{.AcquiredDate}}{{if .OpeningDate}} ({{.OpeningDate}}){{end}}{{if .DisposedDate}} – {{.DisposedDate}}{{end}}
+        {{if .DisposalEntry}} · <a href="/journal/{{.DisposalEntry}}">#{{.DisposalEntry}}</a>{{end}}</td>
+      <td>{{.Account}}: {{FormatEUR .ClosingCostCents $.Lang}}{{if .AccumulatedAccount}} · {{.AccumulatedAccount}}: {{FormatEUR .AccumulatedCents $.Lang}}{{end}}</td>
+      <td class="num">{{FormatEUR .NetCents $.Lang}}</td>
+    </tr>{{end}}</tbody></table>
+  </section>
+  {{end}}
+  {{if .Spec.Accruals}}
+  <section class="stack-sm"><h2>{{T .Lang "schedules.accruals"}}</h2>
+    <table class="data-table"><tbody>{{range .Spec.Accruals}}<tr>
+      <th>#{{.ID}} · {{.ClearingCode}}</th><td>{{.StartDate}} – {{.EndDate}}</td><td><a href="/journal/{{.SourceEntry}}">#{{.SourceEntry}}</a></td>
+      <td>{{range .Periods}}{{.EndDate}}: {{FormatEUR .Cents $.Lang}}{{if .EntryID}} (<a href="/journal/{{.EntryID}}">#{{.EntryID}}</a>){{end}}<br>{{end}}</td>
+      <td class="num">{{FormatEUR .ClosingCents $.Lang}}</td>
+    </tr>{{end}}</tbody></table>
+  </section>
+  {{end}}
+  {{if .Spec.VAT}}
+  <section class="stack-sm"><h2>{{T .Lang "balance_spec.vat"}}</h2>
+    <p>{{T .Lang "balance_spec.vat_help"}}</p>
+    {{range .Spec.VATControls}}
+    <p>{{.Account}} · {{T $.Lang "balance_spec.closing"}}: {{FormatEUR .ClosingCents $.Lang}} ·
+      {{T $.Lang "balance_spec.vat_linked"}}: {{FormatEUR .LinkedCents $.Lang}} ·
+      {{T $.Lang "balance_spec.vat_unlinked"}}: {{FormatEUR .UnlinkedCents $.Lang}} ·
+      {{T $.Lang "balance_spec.unreconciled"}}: {{FormatEUR .DifferenceCents $.Lang}}</p>
+    {{end}}
+    <table class="data-table"><tbody>{{range .Spec.VAT}}<tr>
+      <th>{{.Account}}</th><td>{{.Date}} · <a href="/journal/{{.EntryID}}">#{{.Voucher}}</a> · {{.Description}}</td>
+      <td>{{if .Returns}}{{range .Returns}}{{.Label}}<br>{{end}}{{else}}{{T $.Lang "balance_spec.vat_unlinked"}}{{end}}</td>
+      <td class="num">{{FormatEUR .Cents $.Lang}}</td>
+    </tr>{{end}}</tbody></table>
+  </section>
+  {{end}}
+</section>
+{{end}}

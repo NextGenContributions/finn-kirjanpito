@@ -49,7 +49,8 @@ var openReceivablesSQL = `SELECT id, number, party, date, due_date, outstanding 
 	SELECT s.id, COALESCE(s.number, NULLIF(s.opening_ref, ''), '') AS number, s.customer_name AS party, s.date, s.due_date,
 	  s.total_gross_cents
 	  + COALESCE((SELECT SUM(c.total_gross_cents) FROM sales_credit_notes c JOIN journal_entries cj ON cj.id = c.journal_entry_id
-	              WHERE c.invoice_id = s.id AND c.legacy_reversal = 0 AND cj.date <= ?1), 0)
+	              WHERE c.invoice_id = s.id AND c.legacy_reversal = 0 AND cj.date <= ?1
+	                AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.id = cj.reversed_by AND r.date <= ?1)), 0)
 	  - ` + fmt.Sprintf(appliedPaymentsSQL, "sales", "s.id") + ` AS outstanding
 	FROM sales_invoices s
 	WHERE s.journal_entry_id IS NOT NULL AND ` + fmt.Sprintf(bookedSQL, "s.journal_entry_id") + `)

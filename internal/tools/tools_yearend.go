@@ -23,6 +23,7 @@ func (r *Registry) registerYearEnd() {
 		{Name: "yearend_assets_list", Description: "List fixed assets", InputSchema: json.RawMessage(yearSchema), Handler: yearendRead("assets")},
 		{Name: "yearend_notes_get", Description: "Get year-end notes", InputSchema: json.RawMessage(yearSchema), Handler: yearendRead("notes")},
 		{Name: "yearend_statements_pack_get", Description: "Get financial statements pack", InputSchema: json.RawMessage(yearSchema), Handler: yearendRead("pack")},
+		{Name: "balance_specification_get", Description: "Get the private balance-sheet specification (tase-erittely) for a financial year. Internal only, not for PRH. Read-only; does not record a filing.", InputSchema: json.RawMessage(yearSchema), Handler: yearendRead("balance_specification")},
 		{Name: "yearend_asset_create", Description: "Create a fixed asset", Mode: ModeWrite, AdminOnly: true, DirtyKeys: []string{"yearend"}, InputSchema: assetSaveSchema(false), Handler: yearendAssetSave(false)},
 		{Name: "yearend_asset_update", Description: "Update a fixed asset", Mode: ModeWrite, AdminOnly: true, DirtyKeys: []string{"yearend"}, InputSchema: assetSaveSchema(true), Handler: yearendAssetSave(true)},
 		{Name: "yearend_asset_delete", Description: "Delete a fixed asset", Mode: ModeDestructive, AdminOnly: true, DirtyKeys: []string{"yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["asset_id"],"properties":{"asset_id":{"type":"integer","minimum":1}}}`), Handler: yearendAssetDelete},
@@ -49,6 +50,14 @@ func yearendRead(kind string) func(context.Context, CallContext, json.RawMessage
 		}
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return toolError("invalid_arguments", err.Error())
+		}
+		if kind == "balance_specification" {
+			spec, err := reports.GetBalanceSpecification(ctx, cc.DB, a.Year)
+			if err != nil {
+				return domainError(err)
+			}
+			link := fmt.Sprintf("/year-end/%d/balance-specification", a.Year)
+			return ToolResult{Data: map[string]any{"balance_specification": spec}, Summary: "Read private balance specification (not for filing)", Link: link}
 		}
 		if kind == "readiness" {
 			rd, err := reports.GetReadiness(ctx, cc.DB, a.Year, time.Now().UTC())
@@ -112,6 +121,7 @@ func yearendRead(kind string) func(context.Context, CallContext, json.RawMessage
 		data["assets"], data["accruals"] = pack.Assets, pack.Accruals
 		data["trial_balance"], data["notes"], data["comparatives"] = pack.TrialBalance, pack.Notes, pack.Comparatives
 		data["comparatives_source"], data["gates"] = pack.ComparativesSource, pack.Gates
+		data["private_balance_specification_url"] = fmt.Sprintf("/year-end/%d/balance-specification", a.Year)
 		return ToolResult{Data: data, Summary: "Generated financial statements pack", Link: link}
 	}
 }

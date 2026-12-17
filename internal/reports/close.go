@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nextgencontributions/finn-kirjanpito/internal/i18n"
+	"github.com/nextgencontributions/finn-kirjanpito/internal/invoicing"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/ledger"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/money"
 	"github.com/nextgencontributions/finn-kirjanpito/internal/tax"
@@ -24,6 +25,7 @@ import (
 const (
 	GateYearEnded        = "year_ended"
 	GateTrialBalance     = "trial_balance"
+	GateBalanceSpec      = "balance_specification"
 	GateClosing          = "closing"
 	GateVAT              = "vat"
 	GateBank             = "bank"
@@ -132,6 +134,7 @@ type Readiness struct {
 	DormantYear bool `json:"dormant_year"`
 	// ComparativesSource tells where the prior-year figures come from.
 	ComparativesSource string `json:"comparatives_source"`
+	balanceSpec        *BalanceSpecification
 }
 
 // Gate returns the gate with key, or a zero gate.
@@ -172,6 +175,12 @@ func eur(cents int64) string { return money.FormatEUR(cents, "en") }
 
 // GetReadiness computes the closing checklist of fyYear from the books.
 func GetReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Time) (Readiness, error) {
+	return reportSnapshot(ctx, q, func(q ledger.Querier) (Readiness, error) {
+		return getReadiness(ctx, q, fyYear, now)
+	})
+}
+
+func getReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Time) (Readiness, error) {
 	st, err := GetYearEndStatus(ctx, q, fyYear)
 	if err != nil {
 		return Readiness{}, err
@@ -209,6 +218,24 @@ func GetReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Ti
 		g.set(GatePass, "yearend.gd_tb_balanced", args...)
 	} else {
 		g.set(GateFail, "yearend.gd_tb_unbalanced", args...)
+	}
+	rd.Gates = append(rd.Gates, g)
+
+	company, err := invoicing.LoadCompanyProfile(ctx, q)
+	if err != nil {
+		return Readiness{}, err
+	}
+	spec, err := buildBalanceSpecification(ctx, q, company, fyYear, start, end, tb, bs)
+	if err != nil {
+		return Readiness{}, err
+	}
+	rd.balanceSpec = &spec
+	g = newGate(GateBalanceSpec)
+	g.FixURL = yearURL + "/balance-specification"
+	if spec.Reconciled {
+		g.set(GatePass, "balance_spec.gate_pass")
+	} else {
+		g.set(GateFail, "balance_spec.gate_fail")
 	}
 	rd.Gates = append(rd.Gates, g)
 

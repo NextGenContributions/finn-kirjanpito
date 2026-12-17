@@ -367,6 +367,18 @@ type booksToolResponse struct {
 
 func callBooksTool(t *testing.T, s *Server, token, args string) booksToolResponse {
 	t.Helper()
+	data, rpcError := callMCPReportTool(t, s, token, "reports_books_export", args)
+	out := booksToolResponse{Error: rpcError}
+	if data != nil {
+		if err := json.Unmarshal(data, &out.Result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+func callMCPReportTool(t *testing.T, s *Server, token, name, args string) (json.RawMessage, json.RawMessage) {
+	t.Helper()
 	request := func(payload, session string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(payload))
 		r.Header.Set("Content-Type", "application/json")
@@ -384,10 +396,10 @@ func callBooksTool(t *testing.T, s *Server, token, args string) booksToolRespons
 		t.Fatalf("MCP initialize: %d %s", init.Code, init.Body.String())
 	}
 	list := request(`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, session)
-	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), `"name":"reports_books_export"`) {
-		t.Fatalf("MCP export tool not listed: %d %s", list.Code, list.Body.String())
+	if list.Code != http.StatusOK || !strings.Contains(list.Body.String(), `"name":"`+name+`"`) {
+		t.Fatalf("MCP tool %s not listed: %d %s", name, list.Code, list.Body.String())
 	}
-	result := request(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"reports_books_export","arguments":`+args+`}}`, session)
+	result := request(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"`+name+`","arguments":`+args+`}}`, session)
 	var response struct {
 		Error  json.RawMessage `json:"error"`
 		Result struct {
@@ -397,13 +409,7 @@ func callBooksTool(t *testing.T, s *Server, token, args string) booksToolRespons
 	if err := json.Unmarshal(result.Body.Bytes(), &response); err != nil || result.Code != http.StatusOK {
 		t.Fatalf("MCP response: HTTP %d: %v", result.Code, err)
 	}
-	out := booksToolResponse{Error: response.Error}
-	if response.Result.StructuredContent != nil {
-		if err := json.Unmarshal(response.Result.StructuredContent, &out.Result); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return out
+	return response.Result.StructuredContent, response.Error
 }
 
 func TestBooksExportEmptyInvalidAndReadFailure(t *testing.T) {
