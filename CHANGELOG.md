@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-17
+
+### Fixed
+- Chat composer starts at a stable height (5.5rem) instead of growing on the first keystroke, and can be resized vertically by the user.
+- Conversation Rename button no longer wraps its label; input and buttons share one row without squeezing.
+- Transcripts keep scrolling to the newest content while streaming; only an explicit upward scroll disengages autoscroll, and content growth no longer unpins it.
+
 ## [1.13.0] - 2026-12-17
 
 ### Changed
