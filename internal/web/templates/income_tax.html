@@ -1,0 +1,159 @@
+{{define "content"}}
+<section class="stack-lg" data-income-tax="{{.WP.Year}}">
+  {{if .IsPrint}}
+  <div class="btn-group no-print">
+    <a class="btn btn-ghost btn-sm" href="/year-end/{{.WP.Year}}/income-tax">{{T .Lang "common.back"}}</a>
+    <button type="button" class="btn btn-primary btn-sm" data-print-btn>{{T .Lang "common.print"}}</button>
+  </div>
+  {{end}}
+  <header class="page-head">
+    <div>
+      <h1 class="page-title">{{T .Lang "incometax.title"}} {{.WP.Year}}</h1>
+      <p class="page-subtitle">{{T .Lang "incometax.subtitle" .WP.FYStartDate .WP.FYEndDate .WP.TaxYear .Rate}}</p>
+    </div>
+    {{if not .IsPrint}}
+    <div class="btn-group">
+      <a class="btn btn-ghost btn-sm" href="/year-end/{{.WP.Year}}?stage=readiness">{{T .Lang "yearend.title"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/year-end/{{.WP.Year}}/income-tax/print">{{T .Lang "common.print"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/year-end/{{.WP.Year}}/income-tax/export.csv" data-income-tax-csv>{{T .Lang "incometax.export_csv"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/help/income-tax">{{T .Lang "nav.help"}}</a>
+    </div>
+    {{end}}
+  </header>
+  <p class="why-box">{{T .Lang "incometax.intro"}}</p>
+  <p class="alert alert-warn" data-income-tax-not-filed>{{T .Lang "incometax.not_filed"}}</p>
+
+  {{with .WP.Recorded}}
+    {{if $.WP.RecordedStale}}
+    <p class="alert alert-warn" data-income-tax-stale>{{T $.Lang "incometax.recorded_stale" .ID}}</p>
+    {{else}}
+    <p class="alert alert-success" data-income-tax-recorded="{{.ID}}">{{T $.Lang "incometax.recorded" .ID .PostingDate .PostedBy}}
+      {{if .JournalEntryID}}<a href="/journal/{{DerefInt64 .JournalEntryID}}">{{T $.Lang "incometax.entry"}} #{{DerefInt64 .JournalEntryID}}</a>{{else}}{{T $.Lang "incometax.no_entry"}}{{end}}</p>
+    {{end}}
+  {{end}}
+
+  <section class="card stack-md" id="step-result">
+    <h2 class="section-title">1. {{T .Lang "incometax.step1"}}</h2>
+    <p>{{T .Lang "incometax.step1_help"}}</p>
+    <p><strong>{{FormatEUR .WP.PreTaxProfitCents .Lang}}</strong>
+      {{if not .IsPrint}}<a href="/reports/income-statement?year={{.WP.Year}}">{{T .Lang "reports.is_title"}}</a>{{end}}</p>
+  </section>
+
+  <section class="card stack-md" id="step-adjustments">
+    <h2 class="section-title">2. {{T .Lang "incometax.step2"}}</h2>
+    <p>{{T .Lang "incometax.step2_help"}}</p>
+    {{if .WP.Adjustments}}
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>{{T .Lang "incometax.category"}}</th><th>{{T .Lang "incometax.booked"}}</th><th>{{T .Lang "incometax.effect"}}</th><th>{{T .Lang "incometax.legal_source"}}</th><th>{{T .Lang "incometax.note"}}</th>{{if and $.IsAdmin (not $.IsPrint) (not $.WP.Recorded)}}<th></th>{{end}}</tr></thead>
+      <tbody>{{range .WP.Adjustments}}<tr data-adjustment="{{.Category}}">
+        <td>{{T $.Lang (printf "incometax.cat_%s" .Category)}}</td>
+        <td>{{FormatEUR .BaseCents $.Lang}}</td>
+        <td>{{FormatEUR .EffectCents $.Lang}}</td>
+        <td>{{if .LegalSourceURL}}<a href="{{.LegalSourceURL}}" rel="noopener noreferrer" target="_blank">{{.LegalSource}}</a>{{else}}{{.LegalSource}}{{end}}</td>
+        <td>{{.Note}}</td>
+        {{if and $.IsAdmin (not $.IsPrint) (not $.WP.Recorded)}}<td><form method="post" action="/year-end/{{$.WP.Year}}/income-tax/adjustment-remove">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="adjustment_id" value="{{.ID}}">
+          <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "incometax.remove"}}</button></form></td>{{end}}
+      </tr>{{end}}</tbody>
+    </table></div>
+    {{else}}<p class="empty-state">{{T .Lang "incometax.no_adjustments"}}</p>{{end}}
+    {{if and .IsAdmin (not .IsPrint) (not .WP.Recorded)}}
+    <form method="post" action="/year-end/{{.WP.Year}}/income-tax/adjustment-add" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field"><label for="it-category">{{T .Lang "incometax.category"}}</label>
+        <select id="it-category" name="category">{{range .Categories}}<option value="{{.Key}}">{{T $.Lang (printf "incometax.cat_%s" .Key)}} — {{.Source}}</option>{{end}}</select></div>
+      <div class="field"><label for="it-base">{{T .Lang "incometax.booked"}} (EUR)</label><input id="it-base" name="base" inputmode="decimal" required></div>
+      <div class="field-full field"><label for="it-note">{{T .Lang "incometax.note"}}</label><input id="it-note" name="note" maxlength="1000"></div>
+      <div class="field-full form-actions"><button type="submit" class="btn btn-primary">{{T .Lang "incometax.add_adjustment"}}</button></div>
+    </form>
+    {{end}}
+  </section>
+
+  <section class="card stack-md" id="step-losses">
+    <h2 class="section-title">3. {{T .Lang "incometax.step3"}}</h2>
+    <p>{{T .Lang "incometax.step3_help"}}</p>
+    {{if .WP.Losses}}
+    <div class="table-wrap"><table class="data-table" data-loss-pool>
+      <thead><tr><th>{{T .Lang "incometax.loss_year"}}</th><th>{{T .Lang "incometax.loss_source"}}</th><th>{{T .Lang "incometax.loss_original"}}</th><th>{{T .Lang "incometax.loss_used_before"}}</th><th>{{T .Lang "incometax.loss_available"}}</th><th>{{T .Lang "incometax.loss_used_now"}}</th><th>{{T .Lang "incometax.loss_remaining"}}</th><th>{{T .Lang "incometax.loss_last"}}</th>{{if and $.IsAdmin (not $.IsPrint)}}<th></th>{{end}}</tr></thead>
+      <tbody>{{range .WP.Losses}}<tr data-loss-year="{{.LossYear}}">
+        <td>{{.LossYear}} ({{T $.Lang "incometax.tax_year"}} {{.TaxYear}})</td>
+        <td>{{T $.Lang (printf "incometax.loss_%s" .Source)}}{{if .Note}} — {{.Note}}{{end}}</td>
+        <td>{{FormatEUR .OriginalCents $.Lang}}</td><td>{{FormatEUR .UsedBeforeCents $.Lang}}</td>
+        <td>{{FormatEUR .AvailableCents $.Lang}}</td><td>{{FormatEUR .UsedNowCents $.Lang}}</td><td>{{FormatEUR .RemainingCents $.Lang}}</td>
+        <td>{{.LastTaxYear}}{{if .Expired}} <span class="badge">{{T $.Lang "incometax.loss_expired"}}</span>{{end}}</td>
+        {{if and $.IsAdmin (not $.IsPrint)}}<td>{{if .ConfirmedID}}<form method="post" action="/year-end/{{$.WP.Year}}/income-tax/loss-remove">
+          <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><input type="hidden" name="loss_id" value="{{.ConfirmedID}}">
+          <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "incometax.remove"}}</button></form>{{end}}</td>{{end}}
+      </tr>{{end}}</tbody>
+    </table></div>
+    {{else}}<p class="empty-state">{{T .Lang "incometax.no_losses"}}</p>{{end}}
+    {{if and .IsAdmin (not .IsPrint)}}
+    <form method="post" action="/year-end/{{.WP.Year}}/income-tax/loss-add" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field"><label for="it-loss-year">{{T .Lang "incometax.loss_year"}}</label><input id="it-loss-year" name="loss_year" type="number" min="1990" max="2200" required></div>
+      <div class="field"><label for="it-loss-amount">{{T .Lang "incometax.loss_confirmed_amount"}} (EUR)</label><input id="it-loss-amount" name="amount" inputmode="decimal" required></div>
+      <div class="field-full field"><label for="it-loss-note">{{T .Lang "incometax.loss_note"}}</label><input id="it-loss-note" name="note" maxlength="1000" required></div>
+      <div class="field-full form-actions"><button type="submit" class="btn btn-ghost">{{T .Lang "incometax.add_loss"}}</button></div>
+    </form>
+    {{end}}
+  </section>
+
+  <section class="card stack-md" id="step-summary">
+    <h2 class="section-title">4. {{T .Lang "incometax.step4"}}</h2>
+    <div class="table-wrap"><table class="data-table" data-income-tax-steps>
+      <thead><tr><th>{{T .Lang "incometax.step"}}</th><th>{{T .Lang "common.amount"}}</th></tr></thead>
+      <tbody>{{range .WP.Steps}}<tr data-step="{{.Key}}"><td>{{.Explanation}}</td><td>{{FormatEUR .AmountCents $.Lang}}</td></tr>{{end}}</tbody>
+    </table></div>
+    <p>{{T .Lang "incometax.effective_rate" (FormatPct .WP.Calc.EffectiveRateBP .Lang)}}</p>
+  </section>
+
+  <section class="card stack-md" id="step-posting">
+    <h2 class="section-title">5. {{T .Lang "incometax.step5"}}</h2>
+    <p>{{T .Lang "incometax.step5_help"}}</p>
+    {{if .WP.Lines}}
+    <div class="table-wrap"><table class="data-table" data-income-tax-lines>
+      <thead><tr><th>{{T .Lang "incometax.account"}}</th><th>{{T .Lang "common.debit"}}</th><th>{{T .Lang "common.credit"}}</th></tr></thead>
+      <tbody>{{range .WP.Lines}}<tr><td>{{.AccountCode}}</td><td>{{if .DebitCents}}{{FormatEUR .DebitCents $.Lang}}{{end}}</td><td>{{if .CreditCents}}{{FormatEUR .CreditCents $.Lang}}{{end}}</td></tr>{{end}}</tbody>
+    </table></div>
+    {{else}}<p>{{T .Lang "incometax.no_lines"}}</p>{{end}}
+    {{range .WP.Blockers}}<p class="alert alert-warn" data-blocker="{{.}}">{{T $.Lang (printf "incometax.block_%s" .)}}</p>{{end}}
+    {{if and .IsAdmin (not .IsPrint)}}
+      {{if .WP.CanRecord}}
+      <form method="post" action="/year-end/{{.WP.Year}}/income-tax/post" class="form-grid" data-income-tax-post>
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="digest" value="{{.WP.Digest}}">
+        <div class="field"><label for="it-date">{{T .Lang "incometax.posting_date"}}</label><input id="it-date" name="posting_date" type="date" value="{{.WP.PostingDate}}" min="{{.WP.FYStartDate}}" max="{{.WP.FYEndDate}}" required></div>
+        <div class="field-full form-actions"><button type="submit" class="btn btn-primary">{{T .Lang "incometax.record"}}</button></div>
+      </form>
+      {{end}}
+      {{if .WP.Recorded}}
+      <form method="post" action="/year-end/{{.WP.Year}}/income-tax/reverse" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <label>{{T .Lang "incometax.reverse_reason"}} <input name="reason" maxlength="1000" required></label>
+        <button type="submit" class="btn btn-ghost btn-sm">{{T .Lang "incometax.reverse"}}</button>
+      </form>
+      {{end}}
+    {{end}}
+  </section>
+
+  <section class="card stack-md" id="checks">
+    <h2 class="section-title">{{T .Lang "incometax.checks_title"}}</h2>
+    <ul class="stack-sm">{{range .WP.Checks}}<li>{{.}}</li>{{end}}</ul>
+  </section>
+
+  {{if .WP.History}}
+  <section class="card stack-md" id="history">
+    <h2 class="section-title">{{T .Lang "incometax.history"}}</h2>
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>#</th><th>{{T .Lang "incometax.posting_date"}}</th><th>{{T .Lang "incometax.taxable"}}</th><th>{{T .Lang "incometax.tax"}}</th><th>{{T .Lang "incometax.entry"}}</th><th>{{T .Lang "incometax.status"}}</th></tr></thead>
+      <tbody>{{range .WP.History}}<tr>
+        <td>{{.ID}}</td><td>{{.PostingDate}}</td><td>{{FormatEUR .TaxableCents $.Lang}}</td><td>{{FormatEUR .TaxCents $.Lang}}</td>
+        <td>{{if .JournalEntryID}}<a href="/journal/{{DerefInt64 .JournalEntryID}}">#{{DerefInt64 .JournalEntryID}}</a>{{else}}—{{end}}</td>
+        <td>{{if .ReversedAt}}{{T $.Lang "incometax.reversed"}} {{.ReversedAt}} — {{.ReverseReason}}{{else}}{{T $.Lang "incometax.active"}} ({{.PostedBy}}, {{.PostedAt}}){{end}}</td>
+      </tr>{{end}}</tbody>
+    </table></div>
+  </section>
+  {{end}}
+  <p class="muted">{{T .Lang "incometax.digest"}}: <code>{{ShortHash .WP.Digest}}</code></p>
+</section>
+{{end}}

@@ -27,6 +27,7 @@ var helpArticlesOrder = []helpArticleMeta{
 	{Slug: "receipts-and-retention", TitleKey: "help.art_receipts_title", SummaryKey: "help.art_receipts_desc"},
 	{Slug: "opening-balances", TitleKey: "help.art_opening_title", SummaryKey: "help.art_opening_desc"},
 	{Slug: "year-end", TitleKey: "help.art_year_end_title", SummaryKey: "help.art_year_end_desc"},
+	{Slug: "income-tax", TitleKey: "help.art_income_tax_title", SummaryKey: "help.art_income_tax_desc"},
 	{Slug: "deadlines-and-penalties", TitleKey: "help.art_deadlines_title", SummaryKey: "help.art_deadlines_desc"},
 	{Slug: "glossary", TitleKey: "help.art_glossary_title", SummaryKey: "help.art_glossary_desc"},
 }

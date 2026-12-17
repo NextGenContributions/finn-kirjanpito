@@ -98,6 +98,7 @@ type StatementPack struct {
 	Notes              PackNotes                `json:"notes"`
 	Assets             []AssetView              `json:"assets"`
 	Accruals           []ledger.AccrualSchedule `json:"accruals,omitempty"`
+	IncomeTax          *IncomeTaxRecord         `json:"income_tax,omitempty"`
 	TrialBalance       TrialBalanceReport       `json:"trial_balance"`
 	Gates              []PackGate               `json:"gates"`
 	DormantYear        bool                     `json:"dormant_year"`
@@ -248,6 +249,9 @@ func BuildStatementPack(ctx context.Context, q ledger.Querier, fyYear int, now t
 		return StatementPack{}, Readiness{}, "", err
 	}
 	if p.Accruals, err = ledger.ListAccruals(ctx, q, 0, p.FYStartDate, p.FYEndDate); err != nil {
+		return StatementPack{}, Readiness{}, "", err
+	}
+	if p.IncomeTax, err = ActiveIncomeTaxRecord(ctx, q, fyYear); err != nil {
 		return StatementPack{}, Readiness{}, "", err
 	}
 	switch rd.ComparativesSource {

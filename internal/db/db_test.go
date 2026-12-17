@@ -33,8 +33,8 @@ func TestOpenAndMigrateIdempotent(t *testing.T) {
 	if scanErr := sqlDB.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&migCount); scanErr != nil {
 		t.Fatalf("count migrations: %v", scanErr)
 	}
-	if migCount != 27 {
-		t.Fatalf("schema_migrations count = %d, want 27", migCount)
+	if migCount != 28 {
+		t.Fatalf("schema_migrations count = %d, want 28", migCount)
 	}
 
 	var accCount int
@@ -89,6 +89,23 @@ func databaseBeforeMigration(t *testing.T, before string) *sql.DB {
 		}
 	}
 	return sqlDB
+}
+
+func TestP17MigrationKeepsExistingPrepaidTaxAccount(t *testing.T) {
+	database := databaseBeforeMigration(t, "0027_income_tax.sql")
+	if _, err := database.Exec(`INSERT INTO accounts (code,name_fi,name_en,type,pma_group,role)
+		VALUES ('1765','Oma verosaaminen','Existing tax receivable','asset','receivables','asset')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	var name string
+	var postings int
+	if err := database.QueryRow(`SELECT name_en,(SELECT COUNT(*) FROM income_tax_postings) FROM accounts WHERE code='1765'`).Scan(&name, &postings); err != nil ||
+		name != "Existing tax receivable" || postings != 0 {
+		t.Fatalf("migration rewrote the account or invented workpapers: %q %d %v", name, postings, err)
+	}
 }
 
 func TestP16MigrationPreservesBookedLegacyDepreciation(t *testing.T) {

@@ -17,7 +17,7 @@ Jokaisen suomalaisen osakeyhtiön (**Oy**) on laadittava jokaiselta tilikaudelta
 
 Sivulla on viisi vaihetta: **Katsaus → Valmius → Laskelmat ja liitetiedot → Allekirjoitus → Ilmoitukset**.
 
-- **Valmius** tarkistaa kirjanpidon (kausi päättynyt, laskelmat täsmäävät, päätöskirjaus, ALV, pankki, tositteet, käyttöomaisuus, jaksotukset, vero, vertailutiedot, liitetiedot). Sinetöinti estyy, kunnes jokainen estävä tarkistus on kunnossa; jokaisesta on linkki korjaukseen. Kun harkinta on sallittua, kirjaa perusteltu **vahvistus**; se raukeaa, jos luvut muuttuvat. Huomautukset eivät estä.
+- **Valmius** tarkistaa kirjanpidon (kausi päättynyt, laskelmat täsmäävät, päätöskirjaus, ALV, pankki, tositteet, käyttöomaisuus, jaksotukset, vero, vertailutiedot, liitetiedot). Sinetöinti estyy, kunnes jokainen estävä tarkistus on kunnossa; jokaisesta on linkki korjaukseen. Kun harkinta on sallittua, kirjaa perusteltu **vahvistus**; se raukeaa, jos luvut muuttuvat. Huomautukset eivät estä. **Vero**-tarkistus menee läpi, kun kirjattu [tuloverolaskelma](/help/income-tax) vastaa yhä kirjanpitoa.
 - **Allekirjoitus** tallentaa laatijan, allekirjoittavat hallituksen jäsenet, hyväksymispäivän ja tilintarkastajan. Jos kirjanpito, liitetiedot tai vahvistukset muuttuvat tarkistuksen jälkeen, tarkista paketti uudelleen.
 - Sinetöinti jäädyttää tiivisteellä varmennetun **tilinpäätösversion**; liitetietoja ei voi muuttaa. Pääkäyttäjän perusteltu avaaminen luo uuden version.
 - **Ilmoitukset** seuraa **6B:tä** ja **PRH:ta** erikseen (valmisteltu, lähetetty viitteineen, hyväksytty). Kirjaa vahvistuspäivä ennen PRH:ta. Tulostus ei merkitse mitään ilmoitetuksi, eikä sovellus lähetä mitään Verolle tai PRH:lle.

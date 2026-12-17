@@ -126,6 +126,8 @@ func WriteBooksExport(ctx context.Context, db *sql.DB, dst io.Writer, request Bo
 			func(c *booksCSV) error { return writeBooksAccruals(ctx, tx, c, period) }},
 		{"fixed_assets.csv", "fy_year,asset_id,name,category,method,acquired_date,cost_cents,residual_cents,useful_life_years,cost_account,expense_account,accumulated_account,acquisition_posting_id,opening_date,opening_accumulated_cents,prior_depreciation_cents,year_depreciation_cents,depreciation_entry_id,net_book_value_cents,disposed_date,disposal_entry_id,disposal_proceeds_cents,disposal_carrying_cents,disposal_gain_loss_cents",
 			func(c *booksCSV) error { return writeBooksAssets(ctx, tx, c, from, to, company.FYStartMonth) }},
+		{"income_tax_workpapers.csv", "fy_year,record_id,status,posting_date,journal_entry_id,reversal_entry_id,reverse_reason,digest,line_type,key,base_cents,amount_cents,legal_source,note",
+			func(c *booksCSV) error { return writeBooksIncomeTax(ctx, tx, c, from, to, company.FYStartMonth) }},
 	} {
 		info, writeErr := writeBooksCSV(z, file.name, file.header, file.write)
 		if writeErr != nil {
@@ -188,6 +190,51 @@ func writeBooksAssets(ctx context.Context, q ledger.Querier, c *booksCSV, from, 
 				a.OpeningDate, decimal(a.OpeningAccumulated), decimal(a.PriorDepCents), decimal(a.YearDepCents), optionalInt(a.YearDepEntryID),
 				decimal(a.NetBookValueCents), a.DisposedDate, optionalInt(a.DisposalEntryID),
 				decimal(a.DisposalProceeds), decimal(a.DisposalCarrying), decimal(a.DisposalGainLoss)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// writeBooksIncomeTax lists every recorded income tax workpaper (including
+// reversed ones) of the financial years overlapping the export.
+func writeBooksIncomeTax(ctx context.Context, q ledger.Querier, c *booksCSV, from, to time.Time, fyStartMonth int) error {
+	records, err := ListIncomeTaxRecords(ctx, q, 0)
+	if err != nil {
+		return err
+	}
+	first, last := tax.CurrentFinancialYear(from, fyStartMonth), tax.CurrentFinancialYear(to, fyStartMonth)
+	for _, r := range records {
+		if r.Year < first || r.Year > last || r.Workpaper == nil {
+			continue
+		}
+		status := "recorded"
+		if !r.Active() {
+			status = "reversed"
+		}
+		row := func(lineType, key string, base, cents int64, source, note string) error {
+			return c.row(strconv.Itoa(r.Year), decimal(r.ID), status, r.PostingDate, optionalInt(r.JournalEntryID), optionalInt(r.ReversalEntryID),
+				booksText(r.ReverseReason), r.Digest, lineType, booksText(key), decimal(base), decimal(cents), booksText(source), booksText(note))
+		}
+		wp := r.Workpaper
+		for _, s := range wp.Steps {
+			if err := row("step", s.Key, 0, s.AmountCents, "", s.Explanation); err != nil {
+				return err
+			}
+		}
+		for _, a := range wp.Adjustments {
+			if err := row("adjustment", a.Category, a.BaseCents, a.EffectCents, a.LegalSource, a.Note); err != nil {
+				return err
+			}
+		}
+		for _, u := range r.LossUses {
+			if err := row("loss_use", strconv.Itoa(u.LossYear), 0, u.Cents, "TVL 119 §", ""); err != nil {
+				return err
+			}
+		}
+		for _, l := range wp.Lines {
+			if err := row("entry_line", l.AccountCode, 0, l.DebitCents-l.CreditCents, "", ""); err != nil {
 				return err
 			}
 		}

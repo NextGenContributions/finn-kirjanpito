@@ -239,7 +239,7 @@ func PostEntry(ctx context.Context, tx *sql.Tx, input EntryInput) (int64, error)
 		if sourceType == SourceManual && input.Reverses == nil && acc.JournalControl() {
 			return 0, fmt.Errorf("%w: %s requires its source workflow", ErrAccountRole, acc.Code)
 		}
-		if (sourceType == SourceAccrual || sourceType == SourceDepreciation || sourceType == SourceAssetDisposal) &&
+		if (sourceType == SourceAccrual || sourceType == SourceDepreciation || sourceType == SourceAssetDisposal || sourceType == SourceIncomeTax) &&
 			(acc.IsVATAccount || line.VAT != nil || len(input.TaxEvents) > 0) {
 			return 0, fmt.Errorf("%w: %s must be VAT-neutral", ErrAccountRole, sourceType)
 		}

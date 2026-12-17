@@ -437,6 +437,13 @@ func (s *Server) managedCorrection(r *http.Request, view *journalDetailView) {
 		if d.OwnerSourceID != nil {
 			view.ManagedLink = fmt.Sprintf("/year-end/%d", *d.OwnerSourceID)
 		}
+	case ledger.WorkflowIncomeTax:
+		var year int
+		if d.OwnerSourceID != nil && s.db.QueryRowContext(r.Context(), `SELECT fy_year FROM income_tax_postings WHERE id = ?`, *d.OwnerSourceID).Scan(&year) == nil {
+			view.ManagedLink = fmt.Sprintf("/year-end/%d/income-tax", year)
+		} else {
+			view.ManagedLink = "/year-end"
+		}
 	case ledger.WorkflowVATReopen:
 		var period string
 		var revision int

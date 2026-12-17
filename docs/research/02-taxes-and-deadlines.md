@@ -153,7 +153,7 @@ not available for intra-EU supplies or import/export. Off by default in our soft
 
 ## Corporate income tax (yhteisövero)
 
-- Rate **20 %** on taxable profit ([Karma — FAS](https://karmaaccounts.fi/articles/finnish-gaap-fas), [Tilitoimisto N.M](https://tilitoimistonm.fi/en/blogi/bookkeeping-finland-guide)).
+- Rate **20 %** on taxable profit through tax year 2026, **18 %** from 2027 (see below; [Karma — FAS](https://karmaaccounts.fi/articles/finnish-gaap-fas), [Tilitoimisto N.M](https://tilitoimistonm.fi/en/blogi/bookkeeping-finland-guide)).
 - Paid via **prepayments (ennakkovero)**; the Tax Administration does *not* impose them
   automatically — the company must request them in MyTax. Underpaid prepayments carry
   late-payment interest. ([vero.fi — new entrepreneur checklist](https://www.vero.fi/en/businesses-and-corporations/business-operations/setting-up-a-business/checklist-for-the-founder-of-a-new-business/))
@@ -161,6 +161,21 @@ not available for intra-EU supplies or import/export. Off by default in our soft
   accounting period — 30 April for a calendar-year company. Financial statements attach.
 - **Back taxes** due on the 3rd of the first month after the assessment end date.
   ([vero.fi — corporate deadlines](https://www.vero.fi/en/businesses-and-corporations/important_dates_and_deadlines_for_corporate_taxpayers/))
+
+### Book-to-tax adjustments, losses and rate history (income tax workpaper)
+
+- **Rate by tax year** (the calendar year in which the financial year ends): **20 %** for tax years
+  2014–2026 ([TVL 124 §](https://finlex.fi/fi/laki/ajantasa/1992/19921535)); **18 %** from tax year
+  2027 ([Vero — yhteisöveroprosentti alenee](https://www.vero.fi/tietoa-verohallinnosta/uutishuone/verotuksen_muutoksia/yhteisoveroprosentti-alenee-ja-elinkeinotoiminnan-tappioiden-vahentamisaika-pitenee/)).
+- **Losses** are deducted oldest first as income arises and cannot be saved ([TVL 119 §](https://finlex.fi/fi/laki/ajantasa/1992/19921535));
+  10 tax years for losses up to 2025, **25 years** for corporate losses from tax year 2026 (same Vero notice).
+  A change of more than half of the owners forfeits them unless Vero grants an exemption (TVL 122 §).
+- **Not deductible:** fines, sanction fees and other penalty-type payments ([EVL 16 § 5 kohta](https://finlex.fi/fi/laki/ajantasa/1968/19680360));
+  tax surcharges and late-payment interest on taxes ([Act 1556/1995](https://finlex.fi/fi/laki/ajantasa/1995/19951556)).
+  Private parking control fees and contractual penalties are not public sanctions.
+- **Representation:** 50 % deductible ([EVL 8 § 1 mom. 8 kohta](https://finlex.fi/fi/laki/ajantasa/1968/19680360)).
+- **Interest limitation** above €500,000 net interest and its carry-forward ([EVL 18 a §](https://finlex.fi/fi/laki/ajantasa/1968/19680360)).
+- **Dividends received** are generally tax-exempt with exceptions ([EVL 6 a §](https://finlex.fi/fi/laki/ajantasa/1968/19680360)).
 
 ## Employer obligations (relevant when the company starts paying salaries)
 

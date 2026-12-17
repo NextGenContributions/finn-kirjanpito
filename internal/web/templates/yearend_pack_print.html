@@ -95,6 +95,18 @@
       </ul>
     </section>
 
+    {{with .Pack.IncomeTax}}{{with .Workpaper}}
+    <section class="stack-sm" data-pack-income-tax="{{$.Pack.IncomeTax.ID}}">
+      <h2 class="section-title">{{T $.Lang "incometax.title"}} #{{$.Pack.IncomeTax.ID}}</h2>
+      <p>{{T $.Lang "incometax.recorded" $.Pack.IncomeTax.ID $.Pack.IncomeTax.PostingDate $.Pack.IncomeTax.PostedBy}}</p>
+      <table class="data-table table-compact">
+        <tbody>{{range .Steps}}<tr><td>{{.Explanation}}</td><td class="num">{{FormatEUR .AmountCents $.Lang}}</td></tr>{{end}}</tbody>
+      </table>
+      {{if .Adjustments}}<ul class="item-list">{{range .Adjustments}}<li class="item-row">{{T $.Lang (printf "incometax.cat_%s" .Category)}}: {{FormatEUR .EffectCents $.Lang}} — {{.LegalSource}}{{if .Note}} — {{.Note}}{{end}}</li>{{end}}</ul>{{end}}
+      <p>{{T $.Lang "incometax.not_filed"}}</p>
+    </section>
+    {{end}}{{end}}
+
     {{if .Pack.TrialBalance.Rows}}
     <section class="stack-sm">
       <h2 class="section-title">{{T .Lang "reports.tb_title"}}</h2>

@@ -201,6 +201,20 @@ func domainError(err error) ToolResult {
 	switch {
 	case errors.Is(err, ledger.ErrInvalidAccrual):
 		result.ErrorCode = "invalid_accrual"
+	case errors.Is(err, reports.ErrIncomeTaxInvalid), errors.Is(err, tax.ErrCorporateAmount):
+		result.ErrorCode = "invalid_income_tax"
+	case errors.Is(err, tax.ErrCorpTaxYear):
+		result.ErrorCode, result.ErrorHint = "unsupported_tax_year", "The reviewed corporate rate history starts with tax year 2014; prepare earlier years outside the app."
+	case errors.Is(err, reports.ErrIncomeTaxStale):
+		result.ErrorCode, result.ErrorHint = "income_tax_stale", "The books or workpaper changed. Call income_tax_preview again, review it with the user and pass the new digest."
+	case errors.Is(err, reports.ErrIncomeTaxRecorded):
+		result.ErrorCode, result.ErrorHint = "income_tax_recorded", "The year's workpaper is recorded and frozen. To change it, reverse it with income_tax_post action reverse and the user's reason."
+	case errors.Is(err, reports.ErrIncomeTaxOrder):
+		result.ErrorCode, result.ErrorHint = "income_tax_order", "A later year's recorded workpaper depends on this loss pool. Reverse later years first, newest first."
+	case errors.Is(err, reports.ErrIncomeTaxUnverified):
+		result.ErrorCode, result.ErrorHint = "income_tax_unverified", "Record the workpaper after the financial year has ended and the trial balance balances."
+	case errors.Is(err, reports.ErrIncomeTaxNotRecorded), errors.Is(err, reports.ErrIncomeTaxNotFound):
+		result.ErrorCode = "not_found"
 	case errors.Is(err, ledger.ErrAccrualNotFound), errors.Is(err, reports.ErrAssetNotFound):
 		result.ErrorCode = "not_found"
 	case errors.Is(err, ledger.ErrAccrualSource), errors.Is(err, ledger.ErrAccrualPending), errors.Is(err, ledger.ErrAssetSourceLinked):

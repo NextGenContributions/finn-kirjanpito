@@ -29,6 +29,10 @@ All sources were retrieved on **2026-12-15** while researching this repository.
 | Vero — When to file and pay VAT | https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/when-to-file-and-pay/ |
 | Vero — VAT registration | https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/how-to-register-for-vat/ |
 | Vero — Limited company income tax (20 %) | https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/limited-companies-and-cooperatives/income-tax/ |
+| Vero — Corporate rate 18 % from tax year 2027; 25-year loss period from 2026 | https://www.vero.fi/tietoa-verohallinnosta/uutishuone/verotuksen_muutoksia/yhteisoveroprosentti-alenee-ja-elinkeinotoiminnan-tappioiden-vahentamisaika-pitenee/ |
+| Finlex — Tuloverolaki 1535/1992 (TVL 119 §, 122 §, 124 §) | https://finlex.fi/fi/laki/ajantasa/1992/19921535 |
+| Finlex — Laki elinkeinotulon verottamisesta 360/1968 (EVL 6 a §, 8 §, 16 §, 18 a §) | https://finlex.fi/fi/laki/ajantasa/1968/19680360 |
+| Finlex — Laki veronlisäyksestä ja viivekorosta 1556/1995 | https://finlex.fi/fi/laki/ajantasa/1995/19951556 |
 | Vero — VAT relief scheme (ended 1 Jan 2025) | https://www.vero.fi/en/businesses-and-corporations/taxes-and-charges/vat/vat-relief-scheme/ |
 | Vero — VAT return record description VSRALVKV v1.10 (field numbers 056, 301–320) | https://www.vero.fi/contentassets/ef5905e0f5b74bcba89aa9ba9c34015d/verohallinto_tietuekuvaus_vsralvkv_290824.pdf |
 | Vero — VAT return form 4001 (2026) | https://www.vero.fi/contentassets/48f889722c1e43f1a4a0589f817e9d95/4001v25-2_ws.pdf |

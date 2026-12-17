@@ -39,6 +39,7 @@
       <h2 class="section-title">{{T .Lang "yearend.assets_title"}}</h2>
       <a class="btn btn-ghost btn-sm" href="/assets?year={{.Status.Year}}">{{T .Lang "schedules.preview"}}</a>
       <a class="btn btn-ghost btn-sm" href="/accruals">{{T .Lang "schedules.accruals"}}</a>
+      <a class="btn btn-ghost btn-sm" href="/year-end/{{.Status.Year}}/income-tax" data-income-tax-link>{{T .Lang "incometax.title"}}</a>
       {{if and .IsAdmin (not .Status.YearLocked)}}
       <form method="post" action="/year-end/{{.Status.Year}}/depreciate">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">

@@ -19,7 +19,8 @@ const (
 	// VATZeroBP is the 0% VAT rate (EU B2B reverse charge, exports, exempt).
 	VATZeroBP = 0
 
-	// CorpTaxRateBP is Finland's corporate income tax rate (20% = 2000 bp).
+	// CorpTaxRateBP is Finland's corporate income tax rate for tax years
+	// 2014–2026 (20% = 2000 bp). Use CorpTaxRateFor for a specific tax year.
 	CorpTaxRateBP = 2000
 
 	// Thresholds in integer euro cents (2026 Finnish rules).
@@ -112,6 +113,13 @@ func (v rateVersion) covers(date string) bool {
 	return date >= v.from && (v.to == "" || date < v.to)
 }
 
+func dateKeyTime(t time.Time) time.Time {
+	if t.IsZero() {
+		return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return t
+}
+
 func dateKey(t time.Time) string {
 	if t.IsZero() {
 		return "2026-01-01"
@@ -198,6 +206,10 @@ func CurrentRates(asOf time.Time) RateTable {
 	standard, _ := VATRateFor(RateStandard, asOf)
 	middle, _ := VATRateFor(RateMiddle, asOf)
 	reduced, _ := VATRateFor(RateReduced, asOf)
+	corp, _, corpErr := CorpTaxRateFor(dateKeyTime(asOf).Year())
+	if corpErr != nil {
+		corp = CorpTaxRateBP
+	}
 
 	return RateTable{
 		AsOf:                      dateKey(asOf),
@@ -205,7 +217,7 @@ func CurrentRates(asOf time.Time) RateTable {
 		VATReducedFoodBP:          middle,
 		VATReducedMediaBP:         reduced,
 		VATZeroBP:                 VATZeroBP,
-		CorpTaxRateBP:             CorpTaxRateBP,
+		CorpTaxRateBP:             corp,
 		VATRegistrationTurnover:   VATRegistrationTurnoverCents,
 		VATQuarterlyTurnoverLimit: VATQuarterlyTurnoverCents,
 		VATAnnualTurnoverLimit:    VATAnnualTurnoverCents,

@@ -26,6 +26,9 @@ const (
 	SourceAccrual           = "accrual_schedule"
 	SourceAssetDisposal     = "asset_disposal"
 	SourceYearClosing       = "year_closing"
+	// SourceIncomeTax entries have source_id = income_tax_postings.id: the
+	// VAT-neutral corporate income tax entry of a recorded workpaper.
+	SourceIncomeTax = "income_tax"
 	// SourceVATTransfer entries have source_id = vat_return_snapshots.id.
 	SourceVATTransfer = "vat_transfer"
 	// SourceVATSettlement entries have source_id = vat_settlements.id: a VAT
@@ -43,6 +46,7 @@ const (
 	WorkflowAccrualSchedule      = "accrual_schedule"
 	WorkflowAssetDisposal        = "asset_disposal"
 	WorkflowClosingReopen        = "closing_reopen"
+	WorkflowIncomeTax            = "income_tax"
 	WorkflowVATReopen            = "vat_reopen"
 	WorkflowVATSettlementReverse = "vat_settlement_reverse"
 )
@@ -104,6 +108,8 @@ func ManagedWorkflow(sourceType string) string {
 		return WorkflowAssetDisposal
 	case SourceYearClosing:
 		return WorkflowClosingReopen
+	case SourceIncomeTax:
+		return WorkflowIncomeTax
 	case SourceVATTransfer:
 		return WorkflowVATReopen
 	case SourceVATSettlement:
@@ -133,6 +139,8 @@ func WorkflowDescription(workflow string) string {
 		return "a separately documented asset disposal correction; disposal entries cannot be generically reversed"
 	case WorkflowClosingReopen:
 		return "a controlled reopen of the year-end closing (administrator with a reason, year-end page)"
+	case WorkflowIncomeTax:
+		return "the income tax workpaper reversal with a reason (Year end > Income tax, tool income_tax_post with action reverse)"
 	case WorkflowVATReopen:
 		return "a controlled reopen of the confirmed VAT return (administrator with a reason, VAT return page)"
 	case WorkflowVATSettlementReverse:

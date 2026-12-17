@@ -650,6 +650,9 @@ func (s *Server) handleYearEndPack(w http.ResponseWriter, r *http.Request) {
 		fail("build statements pack", err)
 		return
 	}
+	if view.Pack.IncomeTax != nil && view.Pack.IncomeTax.Workpaper != nil {
+		view.Pack.IncomeTax.Workpaper.Localize(lang)
+	}
 	view.HasPrior = view.Pack.Comparatives != nil
 	view.ISLines, view.AssetLines, view.EquityLines = statementLines(view.Pack)
 	s.render(w, r, http.StatusOK, "yearend_pack_print.html", view)

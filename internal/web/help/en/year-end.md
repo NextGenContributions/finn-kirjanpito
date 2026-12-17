@@ -17,7 +17,7 @@ Every Finnish limited company (**Oy**) must prepare statutory **financial statem
 
 The page has five stages: **Review → Readiness → Statements & notes → Sign-off → Filing**.
 
-- **Readiness** checks the books (year ended, balanced statements, closing, VAT, bank, receipts, assets, accruals, tax, comparatives, notes). Sealing is refused until every blocking check passes; each links to its fix. Where judgement is allowed, record an **attestation** with a reason; it fails again if the figures change. Warnings do not block.
+- **Readiness** checks the books (year ended, balanced statements, closing, VAT, bank, receipts, assets, accruals, tax, comparatives, notes). Sealing is refused until every blocking check passes; each links to its fix. Where judgement is allowed, record an **attestation** with a reason; it fails again if the figures change. Warnings do not block. The **tax** check passes when a recorded [income tax workpaper](/help/income-tax) still matches the books.
 - **Sign-off** records the preparer, signing board members, board approval date and auditor. If the books, notes or attestations change after your review, review the pack again.
 - Sealing freezes a hashed **statement version**; notes cannot change while sealed. An admin reopen with a reason creates a new version.
 - **Filing** tracks **6B** and **PRH** separately (prepared, submitted with reference, accepted). Record the adoption date before PRH. Printing never marks anything filed, and the app sends nothing to Vero or PRH.

@@ -311,15 +311,15 @@ func GetReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Ti
 	}
 	rd.Gates = append(rd.Gates, g)
 
-	// 9. Income tax workpaper review.
-	g = newGate(GateTax)
-	g.FixURL = "/journal/new"
-	g.Attestable, g.ReviewRequired = true, true
-	g.Basis = fmt.Sprintf("pretax=%d;tax=%d", is.PreTaxProfitCents, is.IncomeTaxesCents)
-	g.set(GateFail, "yearend.gd_tax_review", eur(is.PreTaxProfitCents), eur(is.IncomeTaxesCents))
+	// 9. Income tax workpaper: a recorded workpaper that still matches the
+	// books passes; otherwise the reviewed manual attestation path remains.
+	g, err = incomeTaxGate(ctx, q, fyYear, is, now)
+	if err != nil {
+		return Readiness{}, err
+	}
 	rd.Gates = append(rd.Gates, g)
-	if is.PreTaxProfitCents > 0 && is.IncomeTaxesCents == 0 {
-		rd.Warnings = append(rd.Warnings, newWarning("no_income_tax", "/journal/new", "yearend.gw_no_income_tax", eur(is.PreTaxProfitCents)))
+	if is.PreTaxProfitCents > 0 && is.IncomeTaxesCents == 0 && g.Status != GatePass {
+		rd.Warnings = append(rd.Warnings, newWarning("no_income_tax", g.FixURL, "yearend.gw_no_income_tax", eur(is.PreTaxProfitCents)))
 	}
 
 	// 10. Prior-year comparatives.
@@ -380,6 +380,29 @@ func GetReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Ti
 		}
 	}
 	return rd, nil
+}
+
+func incomeTaxGate(ctx context.Context, q ledger.Querier, fyYear int, is IncomeStatementReport, now time.Time) (ReadinessGate, error) {
+	g := newGate(GateTax)
+	g.FixURL = fmt.Sprintf("/year-end/%d/income-tax", fyYear)
+	g.Attestable, g.ReviewRequired = true, true
+	g.Basis = fmt.Sprintf("pretax=%d;tax=%d", is.PreTaxProfitCents, is.IncomeTaxesCents)
+	wp, err := BuildIncomeTaxWorkpaper(ctx, q, fyYear, now)
+	switch {
+	case errors.Is(err, tax.ErrCorpTaxYear):
+	case err != nil:
+		return g, err
+	case wp.Recorded != nil && !wp.RecordedStale:
+		g.Attestable, g.ReviewRequired = false, false
+		g.set(GatePass, "incometax.gd_recorded", wp.Recorded.ID, eur(wp.Recorded.TaxCents), optionalEntry(wp.Recorded.JournalEntryID))
+		return g, nil
+	case wp.Recorded != nil:
+		g.Basis += ";workpaper_stale=" + wp.Digest
+		g.set(GateFail, "incometax.gd_stale", wp.Recorded.ID)
+		return g, nil
+	}
+	g.set(GateFail, "yearend.gd_tax_review", eur(is.PreTaxProfitCents), eur(is.IncomeTaxesCents))
+	return g, nil
 }
 
 func derefID(id *int64) int64 {

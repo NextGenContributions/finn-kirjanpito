@@ -25,6 +25,7 @@ keep earlier copies rather than replacing them when exporting again.
 | `chart_of_accounts.csv` | Full chart at export time, including unused and archived accounts, account type, PMA group and bank, system and VAT flags. |
 | `voucher_index.csv` | One row per attachment, or one row with empty attachment fields for a voucher without files. Includes any recorded external support reference, source document number and frozen issued-document hash where available. `attachment_id` is the application's file-voucher ID. |
 | `vat_events.csv` | Signed tax facts linked by entry and event ID, including tax dates, basis-point rates and adjustment links. Manual events use the posting ID as `line_id`; on managed invoices it identifies the source line, not a ledger posting. An empty classification or event list means none was recorded, not necessarily zero-rated or exempt. |
+| `income_tax_workpapers.csv` | Every recorded income tax workpaper (including reversed ones) of the financial years overlapping the period: its steps, adjustments with base, effect and legal source, loss uses and tax entry lines, with the record, entry, reversal and digest IDs. It never indicates a 6B filing. |
 | `manifest.json` | Format version, company name/Business ID/VAT number, period, UTC `generated_at`, monetary unit and each CSV's SHA-256 and data row count (excluding the header). Hash the exact uncompressed CSV bytes; the manifest does not hash itself. |
 
 The CSVs use UTF-8, comma separators, a header, RFC 4180 quoting and CRLF line
