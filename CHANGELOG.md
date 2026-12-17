@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-17
+
+### Fixed
+- Conversation list titles could be replaced by another conversation's name: `updateConversationTitle` matched the page's `data-conversation-id` container and wrote into the first `strong` it found (another conversation). It now updates only conversation links/buttons whose own id matches.
+
 ## [1.17.0] - 2026-12-17
 
 ### Changed
