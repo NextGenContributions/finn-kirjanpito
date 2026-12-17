@@ -153,6 +153,33 @@
     </div>
     {{end}}
   </div>
+  {{with .Import}}
+  <section class="card stack-md">
+    <h2 class="section-title">{{T $.Lang "purchases.import_provenance"}}</h2>
+    <p class="field-hint">
+      <a href="/purchase-imports/{{.DraftID}}">{{T $.Lang "purchases.draft"}} #{{.DraftID}}</a> · {{.Filename}}
+      · {{T $.Lang "purchases.import_reviewed"}} #{{.ReviewedBy}} · {{.ReviewedAt}}
+      {{if .AIAssisted}}<span class="badge badge-warn">{{T $.Lang "purchases.import_ai"}}</span>{{end}}
+    </p>
+    {{if .DuplicateReason}}<p>{{T $.Lang "purchases.import_duplicate_reason"}}: {{.DuplicateReason}}</p>{{end}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>{{T $.Lang "purchases.import_field"}}</th><th>{{T $.Lang "purchases.import_value"}}</th><th>{{T $.Lang "purchases.import_source"}}</th><th>{{T $.Lang "purchases.import_snippet"}}</th><th class="num">{{T $.Lang "purchases.import_confidence"}}</th></tr></thead>
+        <tbody>
+          {{range .Fields}}{{if or .Value .ExtractedValue}}
+          <tr>
+            <td>{{T $.Lang (printf "purchases.import_field_%s" .Field)}}</td>
+            <td>{{.Value}}{{if and .ExtractedValue (ne .ExtractedValue .Value)}} <span class="field-hint">({{T $.Lang "purchases.import_found"}}: {{.ExtractedValue}})</span>{{end}}</td>
+            <td>{{if .Source}}{{T $.Lang (printf "purchases.import_source_%s" .Source)}}{{end}}</td>
+            <td>{{if .Snippet}}<q>{{.Snippet}}</q> <span class="field-hint">{{.Location}}</span>{{end}}</td>
+            <td class="num">{{if .ExtractedValue}}{{.Confidence}} %{{end}}</td>
+          </tr>
+          {{end}}{{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
   {{if .Invoice.JournalEntryID}}
   {{template "invoice_payments" (dict "Lang" .Lang "CSRFToken" .CSRFToken "Payments" .Payments "Gross" .Invoice.TotalGrossCents "Credited" (int64 0) "Paid" .Invoice.PaidCents "Outstanding" .Invoice.OutstandingCents "Return" (printf "/purchases/%d" .Invoice.ID))}}
   {{end}}

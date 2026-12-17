@@ -1,0 +1,136 @@
+{{define "content"}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">
+        {{if .Import.DraftID}}{{T .Lang "purchases.import_review_title"}} · {{T .Lang "purchases.draft"}} #{{.Import.DraftID}}{{else}}{{T .Lang "purchases.import_title"}}{{end}}
+        <a class="help-q" href="/help/invoice-import" target="_blank" rel="noopener" aria-label="{{T .Lang "help.title"}}">?</a>
+      </h1>
+      <p class="page-subtitle">{{T .Lang "purchases.import_not_posted"}}</p>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="/purchases">{{T .Lang "common.back"}}</a>
+  </div>
+
+  {{if not .Import.DraftID}}
+  <section class="card stack-md">
+    <p class="why-box">{{T .Lang "purchases.import_intro"}}</p>
+    <p class="field-hint">{{T .Lang "purchases.import_privacy"}}</p>
+    {{with .FileDuplicate}}
+    <p class="alert alert-warn">
+      {{if .InvoiceID}}<a href="/purchases/{{.InvoiceID}}">{{T $.Lang "purchases.detail_title"}} #{{.InvoiceID}}</a>
+      {{else if .DraftID}}<a href="/purchases/new?draft_id={{.DraftID}}">{{T $.Lang "purchases.draft"}} #{{.DraftID}}</a>
+      {{else}}#{{.VoucherID}}{{end}}
+    </p>
+    {{end}}
+    <form method="post" action="/purchases/import" enctype="multipart/form-data" class="stack-md">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <div class="field">
+        <label for="imp-file">{{T .Lang "purchases.import_upload"}}</label>
+        <input id="imp-file" type="file" name="invoice" accept=".pdf,.jpg,.jpeg,.png" required>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">{{T .Lang "purchases.import_read"}}</button>
+        <a class="btn btn-ghost" href="/purchases/new">{{T .Lang "purchases.import_manual"}}</a>
+      </div>
+    </form>
+  </section>
+  {{else}}
+  {{$imp := .Import}}
+  <section class="card stack-md">
+    <p class="why-box">{{T .Lang "purchases.import_review_intro"}}</p>
+    <p>
+      <a class="btn btn-ghost btn-sm" href="/files/{{$imp.VoucherID}}" target="_blank" rel="noopener">{{T .Lang "purchases.import_open_original"}}: {{$imp.Filename}}</a>
+      {{if $imp.AIAssisted}}<span class="badge badge-warn">{{T .Lang "purchases.import_ai"}}</span>{{end}}
+      {{if $imp.Reviewed}}<span class="badge badge-success">{{T .Lang "purchases.import_reviewed"}} #{{$imp.ReviewedBy}} · {{$imp.ReviewedAt}}</span>{{end}}
+    </p>
+    {{if eq $imp.TextStatus "no_text"}}<p class="alert alert-warn" role="status">{{T .Lang "purchases.import_no_text"}}</p>
+    {{else if eq $imp.TextStatus "encrypted"}}<p class="alert alert-warn" role="status">{{T .Lang "purchases.import_encrypted"}}</p>
+    {{else if eq $imp.TextStatus "unreadable"}}<p class="alert alert-warn" role="status">{{T .Lang "purchases.import_unreadable"}}</p>
+    {{end}}
+    {{range $imp.Warnings}}<p class="alert alert-warn">{{T $.Lang (printf "purchases.import_warn_%s" .)}}</p>{{end}}
+
+    {{if $imp.Open}}
+    <form method="post" action="/purchase-imports/{{$imp.DraftID}}" class="stack-md">
+      <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+      <input type="hidden" name="revision" value="{{$imp.Revision}}">
+    {{end}}
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>{{T .Lang "purchases.import_field"}}</th>
+              <th>{{T .Lang "purchases.import_value"}}</th>
+              <th>{{T .Lang "purchases.import_snippet"}}</th>
+              <th class="num">{{T .Lang "purchases.import_confidence"}}</th>
+              <th>{{T .Lang "purchases.import_source"}}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {{range .Rows}}
+            <tr{{if or .Low .Error}} class="is-flagged"{{end}}>
+              <td>
+                <label for="imp-{{.Field}}">{{T $.Lang (printf "purchases.import_field_%s" .Field)}}</label>
+                {{if .Required}}<span class="field-hint">{{T $.Lang "purchases.import_required"}}</span>{{end}}
+              </td>
+              <td>
+                <input id="imp-{{.Field}}" type="{{.InputType}}" name="field_{{.Field}}" value="{{.Shown}}" maxlength="200"{{if not $imp.Open}} disabled{{end}}{{if .Required}} required{{end}}>
+                {{if .Low}}
+                <div class="field-hint">{{T $.Lang "purchases.import_low"}}</div>
+                <label><input type="checkbox" name="confirm_{{.Field}}" value="1"{{if .Checked}} checked{{end}}{{if not $imp.Open}} disabled{{end}}> {{T $.Lang "purchases.import_confirm"}}</label>
+                {{end}}
+                {{if and .ExtractedValue (ne .ExtractedValue .Shown)}}<div class="field-hint">{{T $.Lang "purchases.import_found"}}: {{.ExtractedValue}}</div>{{end}}
+              </td>
+              <td>{{if .Snippet}}<q>{{.Snippet}}</q> <span class="field-hint">{{.Location}}</span>{{else}}—{{end}}</td>
+              <td class="num">{{if .ExtractedValue}}{{.Confidence}} %{{else}}—{{end}}</td>
+              <td>{{if .Source}}{{T $.Lang (printf "purchases.import_source_%s" .Source)}}{{else}}{{T $.Lang "purchases.import_source_pending"}}{{end}}</td>
+            </tr>
+            {{end}}
+          </tbody>
+        </table>
+      </div>
+
+      {{if $imp.Duplicates}}
+      <section class="alert alert-warn stack-sm">
+        <h2 class="section-title">{{T .Lang "purchases.import_duplicates"}}</h2>
+        <p>{{T .Lang "purchases.import_duplicate_hint"}}</p>
+        <ul>
+          {{range $imp.Duplicates}}
+          <li>
+            {{if eq .Kind "purchase"}}<a href="/purchases/{{.ID}}">{{T $.Lang "purchases.detail_title"}} #{{.ID}}</a>{{else}}<a href="/purchase-imports/{{.ID}}">{{T $.Lang "purchases.draft"}} #{{.ID}}</a>{{end}}
+            · {{.SupplierName}} · {{.InvoiceRef}} · {{.Date}} · {{FormatEUR .GrossCents $.Lang}}
+            · {{T $.Lang (printf "purchases.import_match_%s" .Match)}}
+          </li>
+          {{end}}
+        </ul>
+        <label>{{T .Lang "purchases.import_duplicate_reason"}}
+          <input name="duplicate_reason" maxlength="500" value="{{.DuplicateReason}}"{{if not $imp.Open}} disabled{{end}}>
+        </label>
+      </section>
+      {{end}}
+
+    {{if $imp.Open}}
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">{{T .Lang "purchases.import_save"}}</button>
+        <a class="btn btn-ghost" href="/purchases/new?draft_id={{$imp.DraftID}}">{{T .Lang "purchases.import_to_draft"}}</a>
+      </div>
+    </form>
+    {{else if $imp.InvoiceID}}
+    <p><a href="/purchases/{{$imp.InvoiceID}}">{{T .Lang "purchases.detail_title"}} #{{$imp.InvoiceID}}</a></p>
+    {{end}}
+
+    {{if $imp.Edits}}
+    <h2 class="section-title">{{T .Lang "purchases.import_edits"}}</h2>
+    <div class="table-wrap">
+      <table class="data-table">
+        <tbody>
+          {{range $imp.Edits}}
+          <tr><td>{{.EditedAt}} UTC</td><td>#{{.EditedBy}}</td><td>{{T $.Lang (printf "purchases.import_field_%s" .Field)}}</td><td>{{.OldValue}} → {{.NewValue}}</td><td>{{T $.Lang (printf "purchases.import_source_%s" .Source)}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{end}}
+  </section>
+  {{end}}
+</section>
+{{end}}

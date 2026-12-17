@@ -114,54 +114,73 @@ func StagePurchase(ctx context.Context, db *sql.DB, store *files.Store, id, owne
 	}
 	var saved []files.Voucher
 	defer func() {
-		for _, v := range saved {
-			if removeErr := store.DiscardUncommitted(v); removeErr != nil {
-				// Filesystem cleanup cannot change the database rollback.
-				slog.Error("discard uncommitted receipt", "error", removeErr)
-			}
-		}
+		discardUncommitted(store, saved)
 		_ = tx.Rollback()
 	}()
+	id, saved, err = stagePurchaseTx(ctx, tx, store, id, owner, uploads)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	saved = nil
+	return id, nil
+}
+
+func discardUncommitted(store *files.Store, saved []files.Voucher) {
+	for _, v := range saved {
+		if removeErr := store.DiscardUncommitted(v); removeErr != nil {
+			// Filesystem cleanup cannot change the database rollback.
+			slog.Error("discard uncommitted receipt", "error", removeErr)
+		}
+	}
+}
+
+// stagePurchaseTx returns the files written so far even on error, so the
+// caller can discard them if the transaction does not commit.
+func stagePurchaseTx(ctx context.Context, tx *sql.Tx, store *files.Store, id, owner int64, uploads []files.Upload) (int64, []files.Voucher, error) {
+	var saved []files.Voucher
 	if id == 0 {
 		res, execErr := tx.ExecContext(ctx, `INSERT INTO purchase_drafts(owner_id) VALUES (?)`, owner)
 		if execErr != nil {
-			return 0, execErr
+			return 0, saved, execErr
 		}
+		var err error
 		id, err = res.LastInsertId()
 		if err != nil {
-			return 0, err
+			return 0, saved, err
 		}
 		if err := ledger.WriteAudit(ctx, tx, &owner, "purchase_draft_created", "purchase_drafts", &id, ""); err != nil {
-			return 0, err
+			return 0, saved, err
 		}
 	} else if len(uploads) == 0 {
-		return 0, files.ErrEmptyFile
+		return 0, saved, files.ErrEmptyFile
 	}
 	if len(uploads) > 0 {
 		res, execErr := tx.ExecContext(ctx, `UPDATE purchase_drafts SET status='staged',revision=revision+1
 			WHERE id=? AND owner_id=? AND status IN ('draft','staged')`, id, owner)
 		if execErr != nil {
-			return 0, execErr
+			return 0, saved, execErr
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
-			return 0, ErrEvidenceStale
+			return 0, saved, ErrEvidenceStale
 		}
 	}
 	for _, u := range uploads {
 		v, saveErr := files.SaveVoucherTx(ctx, tx, store, nil, &owner, u, time.Now().UTC().Year())
 		if saveErr != nil {
-			return 0, saveErr
+			return 0, saved, saveErr
 		}
 		saved = append(saved, v)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO purchase_documents(draft_id,voucher_id) VALUES (?,?)`, id, v.ID); err != nil {
-			return 0, err
+			return 0, saved, err
 		}
 		if err := ledger.WriteAudit(ctx, tx, &owner, "purchase_document_staged", "purchase_drafts", &id, fmt.Sprintf("voucher #%d sha256=%s", v.ID, v.SHA256)); err != nil {
-			return 0, err
+			return 0, saved, err
 		}
 	}
-	saved = nil
-	return id, tx.Commit()
+	return id, saved, nil
 }
 
 // ReviewPurchaseDocument verifies or permanently retires one staged original.

@@ -91,6 +91,7 @@ func loadTemplates() (*pageTemplates, error) {
 		"credit_note_detail.html",
 		"purchases_list.html",
 		"purchases_form.html",
+		"purchases_import.html",
 		"purchases_detail.html",
 		"journal_list.html",
 		"journal_new.html",

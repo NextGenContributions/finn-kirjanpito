@@ -11,6 +11,13 @@
     <a class="btn btn-ghost btn-sm" href="/purchases">{{T .Lang "common.back"}}</a>
   </div>
 
+  {{with .Import}}
+  {{if .Reviewed}}
+  <p class="alert alert-success" role="status">{{T $.Lang "purchases.import_reviewed_banner"}} <a href="/purchase-imports/{{.DraftID}}">{{T $.Lang "purchases.import_open_review"}}</a></p>
+  {{else}}
+  <p class="alert alert-warn" role="status">{{T $.Lang "purchases.import_pending_banner"}} <a class="btn btn-primary btn-sm" href="/purchase-imports/{{.DraftID}}">{{T $.Lang "purchases.import_open_review"}}</a></p>
+  {{end}}
+  {{end}}
   <section class="card">
     <p class="why-box">{{T .Lang "purchases.why"}}</p>
     <form method="post" action="/purchases" enctype="multipart/form-data" class="stack-md" data-invoice-form="purchase" data-vat-registered="{{if .Calendar.VATRegistered}}1{{else}}0{{end}}" data-vat-start="{{.Calendar.VATStartDate}}" data-vat-end="{{.Calendar.VATEndDate}}">

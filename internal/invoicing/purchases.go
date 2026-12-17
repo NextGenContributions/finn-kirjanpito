@@ -190,6 +190,9 @@ func CreatePurchaseInvoice(ctx context.Context, db *sql.DB, in PurchaseInvoiceIn
 	if draft.InvoiceID != 0 {
 		return draft.InvoiceID, nil
 	}
+	if err = checkImportReview(ctx, tx, draft.DraftID, norm, grossSum); err != nil {
+		return 0, err
+	}
 	var primary *int64
 	if len(draft.Documents) > 0 {
 		primary = &draft.Documents[0].ID

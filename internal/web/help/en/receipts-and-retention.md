@@ -16,7 +16,7 @@ Bank statements rarely show what was bought or the VAT charged. Prefer an origin
 
 ## Entering a receipt
 
-Under **Purchases → New purchase**, upload one or more PDF, JPG or PNG originals (10 MB each, 13 MB per request including the form). The draft saves evidence, not accounting lines. Open each file and verify its readability and details against the purchase. Check business use and VAT eligibility before posting. Upload alone never posts an expense or grants a deduction.
+Under **Purchases → New purchase** (or [Import invoice](/help/invoice-import)), upload one or more PDF, JPG or PNG originals (10 MB each, 13 MB per request including the form). The draft saves evidence, not accounting lines. Open each file and verify its readability and details against the purchase. Check business use and VAT eligibility before posting. Upload alone never posts an expense or grants a deduction.
 
 Only if legally sufficient, start an exception draft. Identify the retained statement line (for example a separately itemised bank fee) or approved internal voucher, give its location and explain why no supplier voucher is available. The reason and reviewer are logged. Set the deductible share to zero. For manual journal entries attach a voucher or identify its archive location.
 

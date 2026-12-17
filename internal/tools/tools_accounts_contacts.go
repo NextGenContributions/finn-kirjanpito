@@ -229,6 +229,20 @@ func domainError(err error) ToolResult {
 		result.ErrorCode = "year_schedules_pending"
 	case errors.Is(err, reports.ErrInvalidAsset):
 		result.ErrorCode = "invalid_asset"
+	case errors.Is(err, invoicing.ErrImportReviewRequired):
+		result.ErrorCode, result.ErrorHint = "import_review_required", "Show the user each listed field with its snippet; pass corrected values in values, or list fields the user checked and accepts in confirmed. Supplier, invoice date, gross total and currency need a value."
+	case errors.Is(err, invoicing.ErrImportInvalidField):
+		result.ErrorCode, result.ErrorHint = "invalid_import_field", "Dates YYYY-MM-DD or D.M.YYYY, amounts in euros (e.g. 125.50), VAT rate a Finnish rate (e.g. 25.5), valid business ID, IBAN and payment reference, due date not before the invoice date."
+	case errors.Is(err, invoicing.ErrImportTotals):
+		result.ErrorCode, result.ErrorHint = "import_totals_mismatch", "Net + VAT must equal the gross total. Ask the user to read the totals on the original; never adjust a figure to make them agree."
+	case errors.Is(err, invoicing.ErrImportCurrency):
+		result.ErrorCode = "import_currency"
+	case errors.Is(err, invoicing.ErrImportDuplicate):
+		result.ErrorCode, result.ErrorHint = "possible_duplicate", "Show the user the listed purchases. Continue only if they confirm it is a different invoice, passing their reason as duplicate_reason."
+	case errors.Is(err, invoicing.ErrImportMismatch):
+		result.ErrorCode, result.ErrorHint = "import_mismatch", "Post exactly the reviewed supplier, invoice number, dates and gross total (purchase_import_extract with draft_id shows them), or correct the review with purchase_import_commit first."
+	case errors.Is(err, invoicing.ErrImportNotFound):
+		result.ErrorCode = "not_found"
 	case errors.Is(err, invoicing.ErrEvidenceRequired):
 		result.ErrorCode, result.ErrorHint = "evidence_required", "Use purchase_invoice_attach_voucher, purchase_document_verify and the reviewed draft_id and revision."
 	case errors.Is(err, invoicing.ErrEvidenceOverride):

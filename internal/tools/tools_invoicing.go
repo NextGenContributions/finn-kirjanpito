@@ -361,6 +361,13 @@ func getPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) ToolR
 	if data["payments"], err = invoicing.ListInvoicePayments(ctx, cc.DB, invoicing.DirectionPurchase, a.ID); err != nil {
 		return domainError(err)
 	}
+	imp, err := invoicing.PurchaseImportForInvoice(ctx, cc.DB, a.ID)
+	if err != nil {
+		return domainError(err)
+	}
+	if imp != nil {
+		data["import"] = importData(*imp)
+	}
 	return ToolResult{Data: data, Summary: "Read purchase invoice", Link: fmt.Sprintf("/purchases/%d", a.ID)}
 }
 

@@ -25,6 +25,7 @@ var helpArticlesOrder = []helpArticleMeta{
 	{Slug: "invoicing-rules", TitleKey: "help.art_invoicing_rules_title", SummaryKey: "help.art_invoicing_rules_desc"},
 	{Slug: "payment-references", TitleKey: "help.art_payment_references_title", SummaryKey: "help.art_payment_references_desc"},
 	{Slug: "receipts-and-retention", TitleKey: "help.art_receipts_title", SummaryKey: "help.art_receipts_desc"},
+	{Slug: "invoice-import", TitleKey: "help.art_invoice_import_title", SummaryKey: "help.art_invoice_import_desc"},
 	{Slug: "year-archive", TitleKey: "help.art_year_archive_title", SummaryKey: "help.art_year_archive_desc"},
 	{Slug: "opening-balances", TitleKey: "help.art_opening_title", SummaryKey: "help.art_opening_desc"},
 	{Slug: "year-end", TitleKey: "help.art_year_end_title", SummaryKey: "help.art_year_end_desc"},

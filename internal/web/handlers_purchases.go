@@ -60,6 +60,8 @@ type purchasesFormView struct {
 	ReceiptVAT      string
 	Lines           []purchaseLineForm
 	VAT             vatChoices
+	// Import is the invoice import behind the draft, if any.
+	Import *invoicing.PurchaseImport
 }
 
 func (v purchasesFormView) taxDate() string {
@@ -93,6 +95,8 @@ type purchaseDetailView struct {
 	Today   string
 	// Payments lists applied and undone payments, oldest first.
 	Payments []invoicing.InvoicePayment
+	// Import is the reviewed invoice import the purchase was posted from, if any.
+	Import *invoicing.PurchaseImport
 }
 
 func (s *Server) handlePurchasesList(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +162,13 @@ func (s *Server) handlePurchasesNew(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		imp, impErr := invoicing.GetPurchaseImport(r.Context(), s.db, id, *currentUserID(r))
+		switch {
+		case impErr == nil:
+			prefillFromImport(&v, imp)
+		case !errors.Is(impErr, invoicing.ErrImportNotFound):
+			slog.Error("load purchase import", "error", impErr)
+		}
 	}
 	s.render(w, r, http.StatusOK, "purchases_form.html", v)
 }
@@ -197,6 +208,9 @@ func (s *Server) handlePurchasesCreate(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				http.NotFound(w, r)
 				return
+			}
+			if imp, impErr := invoicing.GetPurchaseImport(r.Context(), s.db, in.DraftID, *userID); impErr == nil {
+				view.Import = &imp
 			}
 		}
 		view.Draft.OverrideType = in.OverrideType
@@ -276,6 +290,9 @@ func (s *Server) handlePurchasesCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func purchaseErrorKey(err error) string {
+	if k := importErrorKey(err); k != "" {
+		return k
+	}
 	switch {
 	case errors.Is(err, files.ErrDuplicate):
 		return "purchases.duplicate"
@@ -416,7 +433,14 @@ func (s *Server) renderPurchaseDetail(w http.ResponseWriter, r *http.Request, st
 		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
 		return
 	}
+	imp, err := invoicing.PurchaseImportForInvoice(r.Context(), s.db, inv.ID)
+	if err != nil {
+		slog.Error("load purchase import provenance", "error", err)
+		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+		return
+	}
 	view := purchaseDetailView{
+		Import:   imp,
 		baseView: s.newBaseView(r, "purchases.detail_title", "purchases"),
 		Invoice:  inv,
 		Voucher:  voucher,

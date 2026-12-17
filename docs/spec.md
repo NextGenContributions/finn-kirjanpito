@@ -172,6 +172,20 @@ DATA_DIR/files/<yyyy>/<sha256>.<ext>, served through an authenticated handler �
 static path). Missing receipt → row flagged amber in lists and dashboard. "Mark paid" posts
 bank payment entry.
 
+Purchases → Import invoice (P1.10) reads the text layer of an uploaded PDF locally and
+deterministically (no OCR, no network, no model) and stages it on a purchase draft with proposed
+supplier, business ID, invoice number, invoice and due dates, currency, net/VAT/gross totals,
+VAT rate, IBAN and reference, each with confidence, source snippet and page/line location
+(`purchase_imports`, `purchase_import_fields`, `purchase_import_edits`, migration
+`0029_purchase_import.sql`). Scanned, encrypted or unreadable files propose nothing and say so.
+Totals that do not reconcile are flagged, never corrected. The review screen requires
+low-confidence proposals to be confirmed or corrected and supplier, invoice date, gross and EUR
+currency to be filled; each change is recorded with its source (extracted, manual, AI-assisted).
+Possible duplicates (same supplier and invoice number, same supplier/date/gross, or same invoice
+number and gross) need a reason; re-uploading the same file is refused. Posting stays the P0.5
+evidence workflow and must match the reviewed supplier, invoice number, dates and gross. MCP:
+`purchase_import_extract`, `purchase_import_commit` (draft only).
+
 ### 5.5 Journal (manual + list)
 List entries by date desc with filters (period, account, text). Entry detail shows postings,
 source, attachments, and a plain-language explanation ("Debit 1910 Bank, credit 4000 Sales —
