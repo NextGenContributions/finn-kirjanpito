@@ -1340,11 +1340,38 @@ input[type="button"]:not([class]):hover {
   border: 0;
 }
 
+.assistant-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 12.5rem);
+  min-height: 30rem;
+}
+
 .assistant-layout {
   display: grid;
   grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
   gap: 1rem;
-  align-items: start;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.assistant-page.assistant-sidebar-collapsed .assistant-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.assistant-page.assistant-sidebar-collapsed .assistant-sidebar {
+  display: none;
+}
+
+.assistant-sidebar {
+  min-height: 0;
+  overflow: auto;
+}
+
+.assistant-page .assistant-chat,
+.assistant-page .assistant-workspace {
+  min-height: 0;
 }
 
 .fk-chat-launcher-wrap {
@@ -2253,8 +2280,21 @@ input[type="button"]:not([class]):hover {
   .dashboard-columns,
   .two-col,
   .print-parties,
+  .assistant-page {
+    height: auto;
+    min-height: 0;
+  }
+
   .assistant-layout {
     grid-template-columns: 1fr;
+  }
+
+  .assistant-sidebar-toggle {
+    display: none;
+  }
+
+  .assistant-page.assistant-sidebar-collapsed .assistant-sidebar {
+    display: block;
   }
 
   .assistant-chat-head,

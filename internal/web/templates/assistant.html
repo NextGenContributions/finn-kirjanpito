@@ -10,10 +10,13 @@
   data-csrf="{{.CSRFToken}}" data-chat-i18n="{{.ChatI18nJSON}}">
   <header class="page-head assistant-heading">
     <h1 class="page-title">{{T .Lang "assistant.title"}}</h1>
-    <a class="btn btn-sm btn-ghost" href="/settings/assistant">{{T .Lang "assistant.memory_link"}}</a>
+    <div class="btn-group">
+      <button type="button" class="btn btn-sm btn-ghost assistant-sidebar-toggle no-print" data-assistant-sidebar-toggle aria-controls="assistant-sidebar" aria-expanded="false" data-show-label="{{T .Lang "assistant.show_conversations"}}" data-hide-label="{{T .Lang "assistant.hide_conversations"}}" aria-label="{{T .Lang "assistant.show_conversations"}}">{{template "icon" "panel"}}<span>{{T .Lang "assistant.conversations"}}</span></button>
+      <a class="btn btn-sm btn-ghost" href="/settings/assistant">{{T .Lang "assistant.memory_link"}}</a>
+    </div>
   </header>
   <div class="assistant-layout">
-    <aside class="card assistant-sidebar" aria-label="{{T .Lang "assistant.conversations"}}">
+    <aside class="card assistant-sidebar" id="assistant-sidebar" aria-label="{{T .Lang "assistant.conversations"}}">
       <a class="btn btn-primary assistant-new" href="/assistant" data-chat-new>
         + {{T .Lang "assistant.new_conversation"}}
       </a>

@@ -1127,6 +1127,8 @@ var fiMessages = map[string]string{
 	"assistant.name":                      "Avustaja",
 	"assistant.conversations":             "Keskustelut",
 	"assistant.new_conversation":          "Uusi keskustelu",
+	"assistant.show_conversations":        "Näytä keskustelut",
+	"assistant.hide_conversations":        "Piilota keskustelut",
 	"assistant.no_conversations":          "Ei vielä keskusteluja.",
 	"assistant.workspace":                 "Avustajan työtila",
 	"assistant.chat_tab":                  "Keskustelu",

@@ -705,6 +705,10 @@
       this.update();
     }
     if (jumpButton) jumpButton.addEventListener("click", function () { self.scrollToBottom(true); });
+    if (scroller && typeof root.MutationObserver === "function") {
+      this.observer = new root.MutationObserver(function () { self.scrollIfPinned(); });
+      this.observer.observe(scroller, {childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["open", "hidden"]});
+    }
   }
   ScrollManager.prototype.update = function () {
     if (!this.scroller) return;
@@ -725,7 +729,11 @@
   };
   ScrollManager.prototype.scrollToBottom = function (smooth) {
     if (!this.scroller) return;
-    this.scroller.scrollTo({top: this.scroller.scrollHeight, behavior: smooth ? "smooth" : "auto"});
+    if (typeof this.scroller.scrollTo === "function") {
+      this.scroller.scrollTo({top: this.scroller.scrollHeight, behavior: smooth ? "smooth" : "auto"});
+    } else {
+      this.scroller.scrollTop = this.scroller.scrollHeight;
+    }
     this.isPinnedToBottom = true;
     this.lastScrollTop = this.scroller.scrollTop;
     if (this.jumpButton) this.jumpButton.hidden = true;
@@ -1169,6 +1177,12 @@
         self.hideToast();
         if (data.conversation) self.updateConversationTitle(data.conversation.title || "");
         self.renderTranscript(data.turns || []);
+        if (self.scrollManager) {
+          self.scrollManager.scrollToBottom(false);
+          if (typeof root.requestAnimationFrame === "function") {
+            root.requestAnimationFrame(function () { self.scrollManager.scrollToBottom(false); });
+          }
+        }
         self.persistWidgetState();
         if (self.hooks.onConversationLoaded) self.hooks.onConversationLoaded(data);
         return data;

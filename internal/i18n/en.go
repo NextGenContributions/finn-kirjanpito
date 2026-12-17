@@ -1127,6 +1127,8 @@ var enMessages = map[string]string{
 	"assistant.name":                      "Assistant",
 	"assistant.conversations":             "Conversations",
 	"assistant.new_conversation":          "New conversation",
+	"assistant.show_conversations":        "Show conversations",
+	"assistant.hide_conversations":        "Hide conversations",
 	"assistant.no_conversations":          "No conversations yet.",
 	"assistant.workspace":                 "Assistant workspace",
 	"assistant.chat_tab":                  "Chat",
