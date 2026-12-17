@@ -196,3 +196,7 @@ make bump-major     # Bump major version, update CHANGELOG.md, commit & tag
   - [ADR 0005 — Bilingual Key Catalogue & Finnish Statutory Output](docs/adr/0005-i18n-key-catalogue.md)
   - [ADR 0006 — Versioning & Weekly Automated Releases](docs/adr/0006-versioning.md)
   - [ADR 0007 — Attachments on Disk Behind Authenticated Handler](docs/adr/0007-attachments-on-disk.md)
+
+## License
+
+[MIT](LICENSE) — see [NOTICE](NOTICE) for third-party acknowledgement (design informed by Kitsas, no code copied).

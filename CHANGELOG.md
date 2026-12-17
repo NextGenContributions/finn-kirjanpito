@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-17
+
+### Added
+- **Visual redesign**: sidebar shell with grouped navigation, refined light/dark design tokens, stat cards, consistent page headers, status pills, empty states, inline SVG icons, print-safe styling and `docs/design/ui-redesign.md`.
+- **Mobile support**: responsive layouts for phones and tablets (drawer navigation, single-column forms, scrollable tables, 44 px targets, safe-area insets) and a mobile bottom-sheet assistant with keyboard-aware composer.
+- **License**: MIT (`LICENSE`) plus `NOTICE` crediting Kitsas as design inspiration; no Kitsas source copied.
+
+### Fixed
+- Year-end readiness warning rendered `%!s(int=5)` instead of the failing check count.
+
 ## [1.6.0] - 2026-12-17
 
 ### Changed
