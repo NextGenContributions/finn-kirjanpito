@@ -2,7 +2,7 @@
 
 Self-hosted, bilingual (**English / Finnish**) double-entry bookkeeping for a **two-person Finnish Osakeyhtiö (Oy)**—built to guide non-accountant founders through Finnish bookkeeping, VAT, financial statements, and statutory deadlines without hiring a monthly accounting retainer.
 
-> **Disclaimer:** This software and its documentation provide general information and bookkeeping tools, **not legal or tax advice**. Tax rates, thresholds, and statutory references are documented with primary Finnish sources in [`docs/research/`](docs/research/06-sources.md); always verify current rules on [vero.fi](https://www.vero.fi/en/) and [prh.fi](https://www.prh.fi/en/) before filing.
+> **Disclaimer:** This entire project is **vibe coded** and provided **as is**, with no warranty of any kind, express or implied. It is a bookkeeping tool and general information, **not legal, tax or accounting advice**. You use it at your own risk: you are **solely responsible** for the understanding, completeness, accuracy and legality of your own bookkeeping, VAT returns, financial statements and filings, and for checking them against the current rules on [vero.fi](https://www.vero.fi/en/) and [prh.fi](https://www.prh.fi/en/) (sources are collected in [`docs/research/`](docs/research/06-sources.md)). The authors and contributors are **not liable for any errors, omissions, losses, penalties, interest, damages or other problems** arising from the use of, or reliance on, this software or its documentation. If you are unsure about a treatment, consult a qualified accountant.
 
 ---
 
