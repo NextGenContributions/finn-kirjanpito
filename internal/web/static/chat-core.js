@@ -541,7 +541,13 @@
     function ensureGroup() {
       if (!group) {
         group = renderToolGroup(tools, false, i18n, options);
-        turn.insertBefore(group, status);
+        if (status.parentNode === turn) {
+          turn.insertBefore(group, status);
+        } else if (bubble && bubble.parentNode === turn) {
+          turn.insertBefore(group, bubble);
+        } else {
+          turn.appendChild(group);
+        }
       }
       return group;
     }
