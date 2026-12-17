@@ -90,7 +90,10 @@
             </td>
             <td class="num"><strong>{{FormatEUR $txn.AmountCents $.Lang}}</strong></td>
             <td>
-              {{if eq $txn.MatchedType ""}}
+              {{if $txn.PartiallyAllocated}}
+                <span class="badge badge-warn">{{T $.Lang "alloc.status_partial"}}</span>
+                <div class="field-hint">{{T $.Lang "alloc.unapplied"}}: {{FormatEUR $txn.RemainingCents $.Lang}}</div>
+              {{else if eq $txn.MatchedType ""}}
                 <span class="badge badge-warn">{{T $.Lang "bank.status_unmatched"}}</span>
               {{else if eq $txn.MatchedType "ignored"}}
                 <span class="badge badge-muted">{{T $.Lang "bank.status_ignored"}}</span>
@@ -105,6 +108,9 @@
               {{if eq $txn.MatchedType ""}}
               <div class="stack-sm">
                 {{range $txn.Suggestions}}
+                {{if .Partial}}
+                <a class="btn btn-primary btn-sm" href="/bank/{{$txn.ID}}">{{T $.Lang "alloc.allocate_btn"}}: {{.Label}} ({{FormatEUR .AmountCents $.Lang}})</a>
+                {{else}}
                 <form method="post" action="/bank/{{$txn.ID}}/match-invoice" class="inline-form">
                   <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                   <input type="hidden" name="kind" value="{{.Kind}}">
@@ -112,6 +118,8 @@
                   <button type="submit" class="btn btn-primary btn-sm">{{T $.Lang "bank.match_invoice_btn"}}: {{.Label}}</button>
                 </form>
                 {{end}}
+                {{end}}
+                <a class="btn btn-ghost btn-sm" href="/bank/{{$txn.ID}}">{{T $.Lang "alloc.allocate_btn"}}</a>
 
                 <form method="post" action="/bank/{{$txn.ID}}/create-entry" class="inline-form">
                   <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
@@ -124,12 +132,16 @@
                   <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "bank.create_entry_btn"}}</button>
                 </form>
 
+                {{if not $txn.PartiallyAllocated}}
                 <form method="post" action="/bank/{{$txn.ID}}/ignore" class="inline-form">
                   <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
                   <input type="text" name="reason" class="compact-input" placeholder="{{T $.Lang "bank.ignore_reason_placeholder"}}" aria-label="{{T $.Lang "bank.ignore_reason_placeholder"}}" required>
                   <button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "bank.ignore_btn"}}</button>
                 </form>
+                {{end}}
               </div>
+              {{else if ne $txn.MatchedType "ignored"}}
+              <a class="btn btn-ghost btn-sm" href="/bank/{{$txn.ID}}">{{T $.Lang "alloc.details_btn"}}</a>
               {{else}}
               <span class="muted-note">—</span>
               {{end}}

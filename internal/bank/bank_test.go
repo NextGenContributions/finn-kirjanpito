@@ -150,6 +150,16 @@ func TestImportedReferenceIdentifiesOneSalesInvoice(t *testing.T) {
 		t.Fatalf("transactions = %+v, %v", rows, err)
 	}
 	for _, row := range rows {
+		if row.Date == "2026-04-21" {
+			// A verified reference with a short amount proposes a partial allocation, never an exact match.
+			if len(row.Suggestions) != 1 || row.Suggestions[0].ID != target || !row.Suggestions[0].Partial || row.Suggestions[0].AmountCents != 12549 {
+				t.Fatalf("short payment suggestions: %+v", row.Suggestions)
+			}
+			if _, err = MatchToInvoice(ctx, database, row.ID, "sales_invoice", target, nil); !errors.Is(err, ErrMatchMismatch) {
+				t.Fatalf("short payment matched in full: %v", err)
+			}
+			continue
+		}
 		if row.Date != "2026-04-19" {
 			if len(row.Suggestions) != 0 {
 				t.Fatalf("unexpected match for %s: %+v", row.Description, row.Suggestions)

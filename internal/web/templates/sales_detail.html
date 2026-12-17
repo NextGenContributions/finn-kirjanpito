@@ -16,6 +16,7 @@
         {{$st := .Invoice.DisplayStatus}}
         {{if eq $st "paid"}}<span class="badge badge-success">{{T .Lang "sales.status_paid"}}</span>
         {{else if eq $st "sent"}}<span class="badge badge-warn">{{T .Lang "sales.status_sent"}}</span>
+        {{else if eq $st "partially_paid"}}<span class="badge badge-warn">{{T .Lang "sales.status_partially_paid"}}</span>
         {{else if eq $st "partially_credited"}}<span class="badge badge-warn">{{T .Lang "sales.status_partially_credited"}}</span>
         {{else if eq $st "credited"}}<span class="badge badge-danger">{{T .Lang "sales.status_credited"}}</span>
         {{else}}<span class="badge">{{T .Lang "sales.status_draft"}}</span>{{end}}
@@ -240,6 +241,10 @@
   </section>
   {{end}}
 
+  {{if .Invoice.Issued}}
+  {{template "invoice_payments" (dict "Lang" .Lang "CSRFToken" .CSRFToken "Payments" .Payments "Gross" .Invoice.TotalGrossCents "Credited" .Invoice.CreditedGrossCents "Paid" .Invoice.PaidCents "Outstanding" .Invoice.OutstandingGrossCents "Return" (printf "/sales/%d" .Invoice.ID))}}
+  {{end}}
+
   {{if eq .Invoice.Status "sent"}}
   <div class="two-col">
     <section class="card">
@@ -250,6 +255,10 @@
         <div class="field">
           <label for="sp-date">{{T .Lang "sales.pay_date"}}</label>
           <input id="sp-date" type="date" name="pay_date" value="{{.Today}}" required>
+        </div>
+        <div class="field">
+          <label for="sp-amount">{{T .Lang "alloc.partial_amount"}}</label>
+          <input id="sp-amount" type="text" inputmode="decimal" name="amount" placeholder="{{FormatAmount .Invoice.OutstandingGrossCents .Lang}}">
         </div>
         <button type="submit" class="btn btn-primary">{{T .Lang "sales.mark_paid"}}</button>
       </form>

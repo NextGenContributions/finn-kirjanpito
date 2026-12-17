@@ -19,8 +19,11 @@ const (
 	SourcePurchaseInvoice = "purchase_invoice"
 	SourcePurchasePayment = "purchase_payment"
 	SourceBankEntry       = "bank_entry"
-	SourceDepreciation    = "depreciation"
-	SourceYearClosing     = "year_closing"
+	// SourcePaymentAllocation entries have source_id = payment_allocations.id:
+	// one settlement of open invoices, possibly partial, grouped or with residuals.
+	SourcePaymentAllocation = "payment_allocation"
+	SourceDepreciation      = "depreciation"
+	SourceYearClosing       = "year_closing"
 	// SourceVATTransfer entries have source_id = vat_return_snapshots.id.
 	SourceVATTransfer = "vat_transfer"
 	// SourceVATSettlement entries have source_id = vat_settlements.id: a VAT
@@ -53,7 +56,7 @@ func ManagedWorkflow(sourceType string) string {
 		return WorkflowCreditNoteFinal
 	case SourcePurchaseInvoice:
 		return WorkflowPurchaseReversal
-	case SourceSalesPayment, SourcePurchasePayment, SourceBankEntry:
+	case SourceSalesPayment, SourcePurchasePayment, SourceBankEntry, SourcePaymentAllocation:
 		return WorkflowPaymentUndo
 	case SourceDepreciation:
 		return WorkflowDepreciationReversal
@@ -79,7 +82,7 @@ func WorkflowDescription(workflow string) string {
 	case WorkflowPurchaseReversal:
 		return "the purchase invoice reversal (purchase invoice page, tool purchase_invoice_reverse)"
 	case WorkflowPaymentUndo:
-		return "the payment undo / bank unmatch (Undo payment on the journal entry, tool payment_undo)"
+		return "the payment undo / bank unmatch with a reason (Undo payment on the journal entry or bank allocation page, tool payment_undo)"
 	case WorkflowDepreciationReversal:
 		return "the year-end depreciation reversal (year-end page; reopen a posted closing first)"
 	case WorkflowClosingReopen:

@@ -67,6 +67,7 @@
             <td>
               {{if eq .Status "paid"}}<span class="badge badge-success">{{T $.Lang "purchases.status_paid"}}</span>
               {{else if eq .Status "reversed"}}<span class="badge badge-danger">{{T $.Lang "purchases.status_reversed"}}</span>
+              {{else if .PartiallyPaid}}<span class="badge badge-warn">{{T $.Lang "sales.status_partially_paid"}}</span>
               {{else}}<span class="badge badge-warn">{{T $.Lang "purchases.status_unpaid"}}</span>{{end}}
             </td>
             <td class="num">{{FormatEUR .TotalNetCents $.Lang}}</td>

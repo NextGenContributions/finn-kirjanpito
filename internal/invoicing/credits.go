@@ -448,6 +448,19 @@ func issueCreditNote(ctx context.Context, tx *sql.Tx, invoiceID int64, in Credit
 	if len(lines) == 0 {
 		return CreditNoteDetail{}, ErrNothingToCredit
 	}
+	if inv.PaidCents > 0 {
+		var credit int64
+		for _, l := range lines {
+			credit += l.GrossCents
+		}
+		if credit < 0 {
+			credit = -credit
+		}
+		if credit > inv.OutstandingGrossCents() {
+			return CreditNoteDetail{}, fmt.Errorf("%w: %d cents are already paid, so at most %d cents can be credited; undo a payment allocation first (refunds are not supported)",
+				ErrCreditExceedsRemaining, inv.PaidCents, inv.OutstandingGrossCents())
+		}
+	}
 	if !legacy {
 		// The legacy reversal applies its own tax date check.
 		if err = checkCreditTaxPoint(ctx, tx, inv, in, lines); err != nil {
@@ -562,6 +575,9 @@ func issueCreditNote(ctx context.Context, tx *sql.Tx, invoiceID int64, in Credit
 	status, creditStatus := "sent", CreditScopePartial
 	if remainingGross+gross == 0 {
 		status, creditStatus = "credited", CreditScopeFull
+	} else if inv.PaidCents > 0 && inv.OutstandingGrossCents()+gross == 0 {
+		// Credit notes are negative: this one settles what the payments left.
+		status = "paid"
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE sales_invoices SET status = ?, credit_status = ? WHERE id = ?`, status, creditStatus, inv.ID); err != nil {
 		return CreditNoteDetail{}, fmt.Errorf("update credited invoice: %w", err)

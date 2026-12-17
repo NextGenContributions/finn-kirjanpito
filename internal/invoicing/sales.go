@@ -129,6 +129,9 @@ type SalesInvoice struct {
 	CreditStatus string
 	// CreditedGrossCents is the total gross of the credit notes issued against this invoice (positive).
 	CreditedGrossCents int64
+	// PaidCents is the total of payments applied and not undone; status
+	// "paid" is derived from it reaching the amount left after credits.
+	PaidCents int64
 	// Deliveries counts recorded deliveries; issue alone never counts as delivery.
 	Deliveries int
 	// OpeningID marks an open receivable brought in by opening balances:
@@ -153,11 +156,19 @@ func (s SalesInvoice) Overdue(today string) bool {
 	return s.Status == "sent" && s.DueDate != "" && s.DueDate < today
 }
 
-// OutstandingGrossCents is the receivable left after credit notes.
-func (s SalesInvoice) OutstandingGrossCents() int64 { return s.TotalGrossCents - s.CreditedGrossCents }
+// OutstandingGrossCents is the receivable left after credit notes and applied payments.
+func (s SalesInvoice) OutstandingGrossCents() int64 {
+	return s.TotalGrossCents - s.CreditedGrossCents - s.PaidCents
+}
 
-// DisplayStatus returns the list status: partially credited invoices show as such.
+// PartiallyPaid reports whether an open invoice has payments applied.
+func (s SalesInvoice) PartiallyPaid() bool { return s.Status == "sent" && s.PaidCents > 0 }
+
+// DisplayStatus returns the list status: partially paid or credited invoices show as such.
 func (s SalesInvoice) DisplayStatus() string {
+	if s.PartiallyPaid() {
+		return "partially_paid"
+	}
 	if s.Status == "sent" && s.CreditStatus == "partial" {
 		return "partially_credited"
 	}
@@ -172,7 +183,9 @@ const salesInvoiceColumns = `id, COALESCE(number, NULLIF(opening_ref, ''), ''), 
 		(SELECT COUNT(*) FROM document_deliveries dd WHERE dd.doc_type = 'sales_invoice' AND dd.doc_id = sales_invoices.id),
 		opening_id, payment_terms_days, payment_reference_override,
 		COALESCE((SELECT r.reference FROM sales_payment_references r WHERE r.invoice_id = sales_invoices.id), ''),
-		COALESCE((SELECT r.rf_reference FROM sales_payment_references r WHERE r.invoice_id = sales_invoices.id), '')`
+		COALESCE((SELECT r.rf_reference FROM sales_payment_references r WHERE r.invoice_id = sales_invoices.id), ''),
+		COALESCE((SELECT SUM(p.amount_cents) FROM payments p
+		          WHERE p.kind = 'sales' AND p.invoice_id = sales_invoices.id AND p.reversal_entry_id IS NULL), 0)`
 
 func scanSalesInvoice(scan func(...any) error, inv *SalesInvoice) error {
 	var cid, jeID, openingID sql.NullInt64
@@ -181,7 +194,7 @@ func scanSalesInvoice(scan func(...any) error, inv *SalesInvoice) error {
 		&inv.VATTreatment, &inv.VATScopeReason, &inv.VATDate, &inv.SupplyDate, &inv.VATScenario, &inv.PriceBasis,
 		&inv.TotalNetCents, &inv.TotalVATCents, &inv.TotalGrossCents, &jeID, &inv.CreatedAt,
 		&inv.IssuedAt, &inv.CreditStatus, &inv.CreditedGrossCents, &inv.Deliveries, &openingID,
-		&inv.PaymentTermsDays, &inv.PaymentReferenceOverride, &inv.PaymentReference, &inv.RFReference,
+		&inv.PaymentTermsDays, &inv.PaymentReferenceOverride, &inv.PaymentReference, &inv.RFReference, &inv.PaidCents,
 	); err != nil {
 		return err
 	}
@@ -633,7 +646,9 @@ func FinaliseSalesInvoice(ctx context.Context, db *sql.DB, id int64, userID *int
 	return invNumber, nil
 }
 
-// MarkSalesInvoicePaid posts Dr 1910 / Cr 1700, inserts a payments row, and sets status='paid'.
+// MarkSalesInvoicePaid posts Dr 1910 / Cr 1700 for the whole outstanding
+// amount, inserts a payments row, and sets status='paid'. Use
+// RecordManualPayment for a partial amount.
 func MarkSalesInvoicePaid(ctx context.Context, db *sql.DB, id int64, payDate string, userID *int64) (int64, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -667,7 +682,7 @@ func MarkSalesInvoicePaidTx(ctx context.Context, tx *sql.Tx, id int64, payDate s
 	}
 	amount := detail.OutstandingGrossCents()
 	if amount <= 0 {
-		return 0, fmt.Errorf("%w: nothing is outstanding after credit notes", ErrInvalidStatusTransition)
+		return 0, fmt.Errorf("%w: nothing is outstanding after credit notes and payments", ErrInvalidStatusTransition)
 	}
 
 	acc1910, err := ledger.GetAccountByCode(ctx, tx, "1910")
@@ -698,9 +713,9 @@ func MarkSalesInvoicePaidTx(ctx context.Context, tx *sql.Tx, id int64, payDate s
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(
 		ctx,
-		`INSERT INTO payments (kind, invoice_id, date, amount_cents, bank_txn_id, journal_entry_id, created_at)
-		 VALUES ('sales', ?, ?, ?, ?, ?, ?)`,
-		id, strings.TrimSpace(payDate), amount, bankTxnID, entryID, now,
+		`INSERT INTO payments (kind, invoice_id, date, amount_cents, bank_txn_id, journal_entry_id, created_at, created_by)
+		 VALUES ('sales', ?, ?, ?, ?, ?, ?, ?)`,
+		id, strings.TrimSpace(payDate), amount, bankTxnID, entryID, now, userID,
 	); err != nil {
 		return 0, fmt.Errorf("insert sales payment: %w", err)
 	}

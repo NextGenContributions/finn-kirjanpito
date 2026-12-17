@@ -48,6 +48,7 @@
               {{$st := .DisplayStatus}}
               {{if eq $st "paid"}}<span class="badge badge-success">{{T $.Lang "sales.status_paid"}}</span>
               {{else if eq $st "sent"}}<span class="badge badge-warn">{{T $.Lang "sales.status_sent"}}</span>
+              {{else if eq $st "partially_paid"}}<span class="badge badge-warn">{{T $.Lang "sales.status_partially_paid"}}</span>
               {{else if eq $st "partially_credited"}}<span class="badge badge-warn">{{T $.Lang "sales.status_partially_credited"}}</span>
               {{else if eq $st "credited"}}<span class="badge badge-danger">{{T $.Lang "sales.status_credited"}}</span>
               {{else}}<span class="badge">{{T $.Lang "sales.status_draft"}}</span>{{end}}

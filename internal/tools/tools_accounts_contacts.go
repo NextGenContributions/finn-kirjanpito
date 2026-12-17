@@ -271,8 +271,26 @@ func domainError(err error) ToolResult {
 		result.ErrorCode, result.ErrorHint = "dormant_attestation_required", "The year has nothing to close; pass dormant_attestation confirming the company had no business activity, if true."
 	case errors.Is(err, reports.ErrNothingToClose):
 		result.ErrorCode, result.ErrorHint = "nothing_to_close", "No P&L or prior result to close; seal a dormant year with yearend_lock_year and dormant_attestation."
+	case errors.Is(err, invoicing.ErrOverAllocation):
+		result.ErrorCode, result.ErrorHint = "over_allocation", "Allocate at most each invoice's outstanding amount, and classify any difference between the invoices and the unapplied bank amount as residuals (see bank_transaction_allocations_get)."
+	case errors.Is(err, invoicing.ErrAllocationInvalid):
+		result.ErrorCode, result.ErrorHint = "invalid_allocation", "Invoice amounts must be positive and listed once; residuals need a kind, a non-zero amount and an income or expense account; a write-off needs a positive amount and a reason."
+	case errors.Is(err, invoicing.ErrAllocationUndone):
+		result.ErrorCode, result.ErrorHint = "already_reversed", "The allocation has already been undone."
+	case errors.Is(err, invoicing.ErrAllocationNotFound):
+		result.ErrorCode = "not_found"
+	case errors.Is(err, bank.ErrTxnAllocated):
+		result.ErrorCode, result.ErrorHint = "bank_txn_allocated", "The row is partly allocated: allocate its remainder with bank_transaction_match_invoice allocations, classify it with bank_transaction_create_entry, or undo the allocations with payment_undo."
+	case errors.Is(err, bank.ErrNotLinkable):
+		result.ErrorCode, result.ErrorHint = "not_linkable", "Only an unlinked payment in the row's direction and within its unapplied amount can be linked; see preposted in bank_transaction_allocations_get."
+	case errors.Is(err, bank.ErrTxnAlreadyMatched):
+		result.ErrorCode, result.ErrorHint = "bank_txn_already_matched", "The row is already reconciled or ignored; undo its payment with payment_undo first."
+	case errors.Is(err, bank.ErrMatchReference):
+		result.ErrorCode, result.ErrorHint = "reference_mismatch", "The bank reference belongs to another issued document; allocate to that invoice."
+	case errors.Is(err, bank.ErrMatchMismatch):
+		result.ErrorCode, result.ErrorHint = "amount_mismatch", "Exact matches need equal amounts; use allocations for a partial or grouped payment."
 	case errors.Is(err, bank.ErrNotPaymentEntry), errors.Is(err, invoicing.ErrPaymentNotFound):
-		result.ErrorCode, result.ErrorHint = "not_a_payment", "payment_undo applies to sales/purchase payment entries and bank entries only."
+		result.ErrorCode, result.ErrorHint = "not_a_payment", "payment_undo applies to sales/purchase payment, payment allocation and bank entries only."
 	case errors.Is(err, ledger.ErrAlreadyReversed):
 		result.ErrorCode, result.ErrorHint = "already_reversed", "The entry has already been reversed."
 	case errors.Is(err, invoicing.ErrEUCustomerVATNumberRequired):

@@ -91,6 +91,8 @@ type purchaseDetailView struct {
 	Invoice invoicing.PurchaseInvoiceDetail
 	Voucher *files.Voucher
 	Today   string
+	// Payments lists applied and undone payments, oldest first.
+	Payments []invoicing.InvoicePayment
 }
 
 func (s *Server) handlePurchasesList(w http.ResponseWriter, r *http.Request) {
@@ -338,7 +340,16 @@ func (s *Server) handlePurchasesPay(w http.ResponseWriter, r *http.Request) {
 	if payDate == "" {
 		payDate = todayISO()
 	}
-	if _, err := invoicing.MarkPurchasePaid(r.Context(), s.db, id, payDate, currentUserID(r)); err != nil {
+	amount, partial, err := manualPaymentAmount(r)
+	if err == nil {
+		if partial {
+			_, err = invoicing.RecordManualPayment(r.Context(), s.db, invoicing.AllocationInput{Direction: invoicing.DirectionPurchase, Date: payDate,
+				Invoices: []invoicing.AllocationInvoice{{InvoiceID: id, AmountCents: amount}}}, currentUserID(r))
+		} else {
+			_, err = invoicing.MarkPurchasePaid(r.Context(), s.db, id, payDate, currentUserID(r))
+		}
+	}
+	if err != nil {
 		if errors.Is(err, invoicing.ErrPurchaseInvoiceNotFound) {
 			http.NotFound(w, r)
 			return
@@ -348,6 +359,8 @@ func (s *Server) handlePurchasesPay(w http.ResponseWriter, r *http.Request) {
 			errKey = k
 		} else if errors.Is(err, ledger.ErrInvalidDate) {
 			errKey = "purchases.err_invalid"
+		} else if errors.Is(err, invoicing.ErrOverAllocation) || errors.Is(err, invoicing.ErrAllocationInvalid) {
+			errKey = allocationErrKey(err)
 		}
 		s.renderPurchaseDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
 		return
@@ -397,11 +410,18 @@ func (s *Server) renderPurchaseDetail(w http.ResponseWriter, r *http.Request, st
 			voucher = &v
 		}
 	}
+	payments, err := invoicing.ListInvoicePayments(r.Context(), s.db, invoicing.DirectionPurchase, inv.ID)
+	if err != nil {
+		slog.Error("list purchase payments", "error", err)
+		http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+		return
+	}
 	view := purchaseDetailView{
 		baseView: s.newBaseView(r, "purchases.detail_title", "purchases"),
 		Invoice:  inv,
 		Voucher:  voucher,
 		Today:    todayISO(),
+		Payments: payments,
 	}
 	setPageContextSummary(&view.baseView, fmt.Sprintf("%s, %s, status=%s, gross=%s", inv.InvoiceRef, inv.SupplierName, inv.Status, money.FormatEUR(inv.TotalGrossCents, lang)))
 	if errKey != "" {

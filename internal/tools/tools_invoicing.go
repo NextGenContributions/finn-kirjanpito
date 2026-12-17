@@ -136,13 +136,13 @@ type invoiceArgs struct {
 // delivered is separate and only true after a recorded delivery.
 func salesData(i invoicing.SalesInvoice, lang string) map[string]any {
 	return map[string]any{"id": i.ID, "number": i.Number, "contact_id": i.ContactID, "customer_name": i.CustomerName, "date": i.Date, "due_date": i.DueDate, "status": i.Status, "display_status": i.DisplayStatus(), "notes": i.Notes, "vat_treatment": i.VATTreatment, "vat_scenario": i.VATScenario, "vat_date": i.VATDate, "supply_date": i.SupplyDate, "price_basis": i.PriceBasis, "vat_scope_reason": i.VATScopeReason, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "total_gross_eur": money.FormatEUR(i.TotalGrossCents, lang), "journal_entry_id": i.JournalEntryID, "created_at": i.CreatedAt,
-		"issued": i.Issued(), "issued_at": i.IssuedAt, "delivered": i.Delivered(), "credit_status": i.CreditStatus, "credited_gross_cents": i.CreditedGrossCents, "outstanding_gross_cents": i.OutstandingGrossCents(),
+		"issued": i.Issued(), "issued_at": i.IssuedAt, "delivered": i.Delivered(), "credit_status": i.CreditStatus, "credited_gross_cents": i.CreditedGrossCents, "paid_cents": i.PaidCents, "outstanding_gross_cents": i.OutstandingGrossCents(),
 		"is_overdue": i.Overdue(time.Now().UTC().Format(time.DateOnly)), "payment_terms_days": i.PaymentTermsDays,
 		"payment_reference": i.PaymentReference, "rf_reference": i.RFReference, "payment_reference_override": i.PaymentReferenceOverride}
 }
 
 func purchaseData(i invoicing.PurchaseInvoice) map[string]any {
-	return map[string]any{"id": i.ID, "supplier_name": i.SupplierName, "contact_id": i.ContactID, "invoice_ref": i.InvoiceRef, "date": i.Date, "due_date": i.DueDate, "vat_treatment": i.VATTreatment, "vat_scenario": i.VATScenario, "vat_date": i.VATDate, "price_basis": i.PriceBasis, "status": i.Status, "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "missing_receipt": i.MissingReceipt(), "journal_entry_id": i.JournalEntryID, "voucher_id": i.VoucherID, "created_at": i.CreatedAt, "draft_id": i.DraftID, "override_type": i.OverrideType}
+	return map[string]any{"id": i.ID, "supplier_name": i.SupplierName, "contact_id": i.ContactID, "invoice_ref": i.InvoiceRef, "date": i.Date, "due_date": i.DueDate, "vat_treatment": i.VATTreatment, "vat_scenario": i.VATScenario, "vat_date": i.VATDate, "price_basis": i.PriceBasis, "status": i.Status, "display_status": i.DisplayStatus(), "paid_cents": i.PaidCents, "outstanding_cents": i.OutstandingCents(), "total_net_cents": i.TotalNetCents, "total_vat_cents": i.TotalVATCents, "total_gross_cents": i.TotalGrossCents, "missing_receipt": i.MissingReceipt(), "journal_entry_id": i.JournalEntryID, "voucher_id": i.VoucherID, "created_at": i.CreatedAt, "draft_id": i.DraftID, "override_type": i.OverrideType}
 }
 
 func salesDetailData(d invoicing.SalesInvoiceDetail, lang string) map[string]any {
@@ -192,7 +192,7 @@ func (r *Registry) registerInvoicing() {
 		{Name: "sales_invoice_create_draft", Description: "Create a sales invoice draft", Mode: ModeWrite, DirtyKeys: []string{"sales", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["customer_name","date","vat_treatment","lines"],"properties":{` + salesFields + `}}`), Handler: saveSales(false)},
 		{Name: "sales_invoice_update_draft", Description: "Update a sales invoice draft", Mode: ModeWrite, DirtyKeys: []string{"sales"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["invoice_id","customer_name","date","vat_treatment","lines"],"properties":{` + invoiceIDProperty + `,` + salesFields + `}}`), Handler: saveSales(true)},
 		{Name: "sales_invoice_finalise", Description: "Finalise a sales invoice", Mode: ModeWrite, DirtyKeys: []string{"sales", "journal", "vat", "dashboard", "deadlines"}, InputSchema: idSchema(), Handler: invoiceAction("sales", "finalise")},
-		{Name: "sales_invoice_mark_paid", Description: "Mark a sales invoice paid", Mode: ModeWrite, DirtyKeys: []string{"sales", "journal", "bank", "dashboard"}, InputSchema: actionSchema("pay_date", false), Handler: invoiceAction("sales", "pay_date")},
+		{Name: "sales_invoice_mark_paid", Description: "Record a payment booked by hand (not from a bank row): the whole outstanding amount, or amount_cents for a partial payment. Status becomes paid only when nothing is outstanding. Prefer bank_transaction_match_invoice for imported bank rows.", Mode: ModeWrite, DirtyKeys: []string{"sales", "journal", "bank", "dashboard"}, InputSchema: paySchema(), Handler: invoiceAction("sales", "pay_date")},
 		{Name: "sales_invoice_credit", Description: "Issue a numbered credit note (full or partial) against a sales invoice", Mode: ModeDestructive, DirtyKeys: []string{"sales", "journal", "vat", "dashboard"}, InputSchema: creditSchema(), Handler: creditSales},
 		{Name: "sales_credit_notes_list", Description: "List sales credit notes", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"invoice_id":{"type":"integer","minimum":1}}}`), Handler: listCreditNotes},
 		{Name: "sales_credit_note_get", Description: "Get a sales credit note", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["credit_note_id"],"properties":{"credit_note_id":{"type":"integer","minimum":1}}}`), Handler: getCreditNote},
@@ -206,7 +206,7 @@ func (r *Registry) registerInvoicing() {
 		{Name: "purchase_draft_archive", Description: "Archive an unposted purchase draft and preserve its evidence", Mode: ModeDestructive, DirtyKeys: []string{"purchases"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["draft_id"],"properties":{` + draftIDProperty + `}}`), Handler: purchaseDraftAction("archive")},
 		{Name: "purchase_invoice_create", Description: "Post a reviewed draft with draft_id and current revision after verifying every document and VAT eligibility. Only for legally sufficient alternatives without VAT deduction, give override_type, retained override_reference and override_reason on an empty draft.", Mode: ModeDestructive, DirtyKeys: []string{"purchases", "journal", "vat", "dashboard"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"required":["supplier_name","date","due_date","vat_treatment","lines"],"properties":{` + evidenceFields + `,` + purchaseFields + `}}`), Handler: createPurchase},
 		{Name: "purchase_invoice_attach_voucher", Description: "Stage a receipt on draft_id (omit for a new draft); invoice_id only for missing legacy receipts", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "dashboard", "yearend"}, InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` + draftIDProperty + `,` + invoiceIDProperty + `,"attachment_id":{"type":"string","minLength":1},"filename":{"type":"string","minLength":1},"content_base64":{"type":"string","minLength":1}}}`), Handler: attachPurchaseVoucher},
-		{Name: "purchase_invoice_mark_paid", Description: "Mark a purchase invoice paid", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "bank", "dashboard"}, InputSchema: actionSchema("pay_date", false), Handler: invoiceAction("purchases", "pay_date")},
+		{Name: "purchase_invoice_mark_paid", Description: "Record a supplier payment booked by hand (not from a bank row): the whole outstanding amount, or amount_cents for a partial payment. Status becomes paid only when nothing is outstanding. Prefer bank_transaction_match_invoice for imported bank rows.", Mode: ModeWrite, DirtyKeys: []string{"purchases", "journal", "bank", "dashboard"}, InputSchema: paySchema(), Handler: invoiceAction("purchases", "pay_date")},
 		{Name: "purchase_invoice_reverse", Description: "Reverse a purchase invoice", Mode: ModeDestructive, DirtyKeys: []string{"purchases", "journal", "vat", "dashboard"}, InputSchema: actionSchema("reverse_date", true), Handler: invoiceAction("purchases", "reverse_date")},
 	}
 	for _, tool := range tools {
@@ -218,6 +218,10 @@ func (r *Registry) registerInvoicing() {
 
 func idSchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["invoice_id"],"properties":{` + invoiceIDProperty + `}}`)
+}
+
+func paySchema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["invoice_id","pay_date"],"properties":{` + invoiceIDProperty + `,"pay_date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$"},"amount_cents":{"type":"integer","minimum":1}}}`)
 }
 
 func actionSchema(date string, reason bool) json.RawMessage {
@@ -261,6 +265,9 @@ func getSales(ctx context.Context, cc CallContext, raw json.RawMessage) ToolResu
 	}
 	data := salesDetailData(d, cc.Lang)
 	data["tax_events"] = taxEventsData(events)
+	if data["payments"], err = invoicing.ListInvoicePayments(ctx, cc.DB, invoicing.DirectionSales, a.ID); err != nil {
+		return domainError(err)
+	}
 	if err = addIssuanceData(ctx, cc, data, d); err != nil {
 		return domainError(err)
 	}
@@ -351,6 +358,9 @@ func getPurchase(ctx context.Context, cc CallContext, raw json.RawMessage) ToolR
 	data["documents"] = documentsData(d.Documents)
 	data["evidence"] = d.PurchaseEvidence
 	data["tax_events"] = taxEventsData(events)
+	if data["payments"], err = invoicing.ListInvoicePayments(ctx, cc.DB, invoicing.DirectionPurchase, a.ID); err != nil {
+		return domainError(err)
+	}
 	return ToolResult{Data: data, Summary: "Read purchase invoice", Link: fmt.Sprintf("/purchases/%d", a.ID)}
 }
 
@@ -393,6 +403,7 @@ func invoiceAction(kind, action string) func(context.Context, CallContext, json.
 			PayDate     string `json:"pay_date"`
 			ReverseDate string `json:"reverse_date"`
 			Reason      string `json:"reason"`
+			Amount      int64  `json:"amount_cents"`
 		}
 		if err := json.Unmarshal(raw, &a); err != nil {
 			return toolError("invalid_arguments", err.Error())
@@ -426,6 +437,15 @@ func invoiceAction(kind, action string) func(context.Context, CallContext, json.
 					}
 				}
 			}
+		case action == "pay_date" && a.Amount > 0:
+			direction := invoicing.DirectionSales
+			if kind == "purchases" {
+				direction = invoicing.DirectionPurchase
+			}
+			var alloc invoicing.Allocation
+			alloc, err = invoicing.RecordManualPayment(ctx, cc.DB, invoicing.AllocationInput{Direction: direction, Date: a.PayDate,
+				Invoices: []invoicing.AllocationInvoice{{InvoiceID: a.ID, AmountCents: a.Amount}}}, &cc.User.ID)
+			data["journal_entry_id"], data["allocation_id"] = alloc.JournalEntryID, alloc.ID
 		case kind == "sales":
 			entry, err = invoicing.MarkSalesInvoicePaid(ctx, cc.DB, a.ID, a.PayDate, &cc.User.ID)
 			data["journal_entry_id"] = entry

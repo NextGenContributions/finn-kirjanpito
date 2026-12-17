@@ -12,6 +12,7 @@
         <span aria-hidden="true">·</span>
         {{if eq .Invoice.Status "paid"}}<span class="badge badge-success">{{T .Lang "purchases.status_paid"}}</span>
         {{else if eq .Invoice.Status "reversed"}}<span class="badge badge-danger">{{T .Lang "purchases.status_reversed"}}</span>
+        {{else if .Invoice.PartiallyPaid}}<span class="badge badge-warn">{{T .Lang "sales.status_partially_paid"}}</span>
         {{else}}<span class="badge badge-warn">{{T .Lang "purchases.status_unpaid"}}</span>{{end}}
       </p>
     </div>
@@ -111,11 +112,16 @@
     <div class="stack-md">
       <section class="card">
         <h2 class="section-title">{{T .Lang "purchases.mark_paid"}}</h2>
+        <p class="field-hint">{{T .Lang "sales.outstanding"}}: {{FormatEUR .Invoice.OutstandingCents .Lang}}</p>
         <form method="post" action="/purchases/{{.Invoice.ID}}/pay" class="form-inline">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <div class="field">
             <label for="pp-date">{{T .Lang "purchases.pay_date"}}</label>
             <input id="pp-date" type="date" name="pay_date" value="{{.Today}}" required>
+          </div>
+          <div class="field">
+            <label for="pp-amount">{{T .Lang "alloc.partial_amount"}}</label>
+            <input id="pp-amount" type="text" inputmode="decimal" name="amount" placeholder="{{FormatAmount .Invoice.OutstandingCents .Lang}}">
           </div>
           <button type="submit" class="btn btn-primary">{{T .Lang "purchases.mark_paid"}}</button>
         </form>
@@ -143,5 +149,8 @@
     </div>
     {{end}}
   </div>
+  {{if .Invoice.JournalEntryID}}
+  {{template "invoice_payments" (dict "Lang" .Lang "CSRFToken" .CSRFToken "Payments" .Payments "Gross" .Invoice.TotalGrossCents "Credited" (int64 0) "Paid" .Invoice.PaidCents "Outstanding" .Invoice.OutstandingCents "Return" (printf "/purchases/%d" .Invoice.ID))}}
+  {{end}}
 </section>
 {{end}}

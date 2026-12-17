@@ -16,8 +16,9 @@ import (
 var ErrNotPaymentEntry = errors.New("journal entry is not a payment or bank entry")
 
 // UndoPayment is the source-aware correction for payment entries: it reverses
-// a sales or purchase payment (reopening the invoice) or a direct bank entry,
-// and returns any matched bank row to the unmatched queue, in one transaction.
+// a sales or purchase payment or payment allocation (reopening its invoices)
+// or a direct bank entry, and returns the bank amount to the unmatched queue,
+// in one transaction.
 // date defaults to the original payment date. It returns the reversal entry.
 func UndoPayment(ctx context.Context, db *sql.DB, entryID int64, date string, userID *int64, reason string) (int64, error) {
 	reason = strings.TrimSpace(reason)
@@ -39,6 +40,18 @@ func UndoPayment(ctx context.Context, db *sql.DB, entryID int64, date string, us
 	}
 	var revID int64
 	switch sourceType {
+	case ledger.SourcePaymentAllocation:
+		a, findErr := invoicing.AllocationByEntry(ctx, tx, entryID)
+		if findErr != nil {
+			return 0, findErr
+		}
+		if a, err = undoAllocationInTx(ctx, tx, a.ID, date, userID, reason); err != nil {
+			return 0, err
+		}
+		if err = tx.Commit(); err != nil {
+			return 0, fmt.Errorf("commit payment undo: %w", err)
+		}
+		return *a.ReversalEntryID, nil
 	case ledger.SourceSalesPayment, ledger.SourcePurchasePayment:
 		revID, err = invoicing.UndoInvoicePaymentTx(ctx, tx, entryID, date, userID, reason)
 	case ledger.SourceBankEntry:

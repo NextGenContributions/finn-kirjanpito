@@ -124,7 +124,27 @@ type PurchaseInvoice struct {
 	CreatedAt       string
 	// OpeningID marks an open payable brought in by opening balances.
 	OpeningID *int64
+	// PaidCents is the total of payments applied and not undone.
+	PaidCents int64
 }
+
+// OutstandingCents is the payable left after applied payments.
+func (p PurchaseInvoice) OutstandingCents() int64 { return p.TotalGrossCents - p.PaidCents }
+
+// PartiallyPaid reports whether an unpaid purchase has payments applied.
+func (p PurchaseInvoice) PartiallyPaid() bool { return p.Status == "unpaid" && p.PaidCents > 0 }
+
+// DisplayStatus returns the list status including partial payment.
+func (p PurchaseInvoice) DisplayStatus() string {
+	if p.PartiallyPaid() {
+		return "partially_paid"
+	}
+	return p.Status
+}
+
+// PurchasePaidSQL sums the payments applied to purchase alias p.
+const PurchasePaidSQL = `COALESCE((SELECT SUM(pm.amount_cents) FROM payments pm
+	WHERE pm.kind = 'purchase' AND pm.invoice_id = p.id AND pm.reversal_entry_id IS NULL), 0)`
 
 // Opening reports whether the purchase is an opening balance item.
 func (p PurchaseInvoice) Opening() bool { return p.OpeningID != nil }
@@ -327,7 +347,9 @@ func AttachLegacyReceipt(ctx context.Context, db *sql.DB, store *files.Store, pu
 	return nil
 }
 
-// MarkPurchasePaid posts Dr 2800 / Cr 1910, inserts a payments row, and sets status='paid'.
+// MarkPurchasePaid posts Dr 2800 / Cr 1910 for the whole outstanding amount,
+// inserts a payments row, and sets status='paid'. Use RecordManualPayment for
+// a partial amount.
 func MarkPurchasePaid(ctx context.Context, db *sql.DB, id int64, payDate string, userID *int64) (int64, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -359,6 +381,10 @@ func MarkPurchasePaidTx(ctx context.Context, tx *sql.Tx, id int64, payDate strin
 	if detail.Status != "unpaid" {
 		return 0, fmt.Errorf("%w: only unpaid purchases can be marked paid", ErrInvalidStatusTransition)
 	}
+	amount := detail.OutstandingCents()
+	if amount <= 0 {
+		return 0, fmt.Errorf("%w: nothing is outstanding after payments", ErrInvalidStatusTransition)
+	}
 
 	acc2800, err := ledger.GetAccountByCode(ctx, tx, "2800")
 	if err != nil {
@@ -381,8 +407,8 @@ func MarkPurchasePaidTx(ctx context.Context, tx *sql.Tx, id int64, payDate strin
 		SourceID:    &srcID,
 		CreatedBy:   userID,
 		Lines: []ledger.PostingInput{
-			{AccountID: acc2800.ID, DebitCents: detail.TotalGrossCents, Description: detail.SupplierName},
-			{AccountID: acc1910.ID, CreditCents: detail.TotalGrossCents, Description: detail.SupplierName},
+			{AccountID: acc2800.ID, DebitCents: amount, Description: detail.SupplierName},
+			{AccountID: acc1910.ID, CreditCents: amount, Description: detail.SupplierName},
 		},
 	})
 	if err != nil {
@@ -392,9 +418,9 @@ func MarkPurchasePaidTx(ctx context.Context, tx *sql.Tx, id int64, payDate strin
 	now := time.Now().UTC().Format(time.RFC3339)
 	if _, err := tx.ExecContext(
 		ctx,
-		`INSERT INTO payments (kind, invoice_id, date, amount_cents, bank_txn_id, journal_entry_id, created_at)
-		 VALUES ('purchase', ?, ?, ?, ?, ?, ?)`,
-		id, strings.TrimSpace(payDate), detail.TotalGrossCents, bankTxnID, entryID, now,
+		`INSERT INTO payments (kind, invoice_id, date, amount_cents, bank_txn_id, journal_entry_id, created_at, created_by)
+		 VALUES ('purchase', ?, ?, ?, ?, ?, ?, ?)`,
+		id, strings.TrimSpace(payDate), amount, bankTxnID, entryID, now, userID,
 	); err != nil {
 		return 0, fmt.Errorf("insert purchase payment: %w", err)
 	}
@@ -424,6 +450,9 @@ func ReversePurchaseInvoice(ctx context.Context, db *sql.DB, id int64, reverseDa
 	}
 	if detail.Status != "unpaid" || detail.JournalEntryID == nil {
 		return 0, fmt.Errorf("%w: only unpaid purchase invoices can be reversed", ErrInvalidStatusTransition)
+	}
+	if detail.PaidCents > 0 {
+		return 0, fmt.Errorf("%w: undo the payments applied to this purchase before reversing it", ErrInvalidStatusTransition)
 	}
 
 	if strings.TrimSpace(reverseDate) == "" {
@@ -463,7 +492,7 @@ func ListPurchaseInvoices(ctx context.Context, q ledger.Querier, statusFilter st
 		SELECT p.id, supplier_name, contact_id, invoice_ref, date, due_date, vat_treatment, p.status,
 		       vat_date, vat_scenario, price_basis,
 		       total_net_cents, total_vat_cents, total_gross_cents, p.journal_entry_id, voucher_id, p.created_at,
-		       COALESCE(d.id,0),COALESCE(d.override_type,''),p.opening_id
+		       COALESCE(d.id,0),COALESCE(d.override_type,''),p.opening_id, ` + PurchasePaidSQL + `
 		FROM purchase_invoices p LEFT JOIN purchase_drafts d ON d.invoice_id=p.id`
 	var args []any
 	if statusFilter == "unpaid" || statusFilter == "paid" || statusFilter == "reversed" {
@@ -485,7 +514,7 @@ func ListPurchaseInvoices(ctx context.Context, q ledger.Querier, statusFilter st
 		if scanErr := rows.Scan(
 			&p.ID, &p.SupplierName, &cid, &p.InvoiceRef, &p.Date, &p.DueDate, &p.VATTreatment, &p.Status,
 			&p.VATDate, &p.VATScenario, &p.PriceBasis,
-			&p.TotalNetCents, &p.TotalVATCents, &p.TotalGrossCents, &jeID, &vID, &p.CreatedAt, &p.DraftID, &p.OverrideType, &openingID,
+			&p.TotalNetCents, &p.TotalVATCents, &p.TotalGrossCents, &jeID, &vID, &p.CreatedAt, &p.DraftID, &p.OverrideType, &openingID, &p.PaidCents,
 		); scanErr != nil {
 			return nil, fmt.Errorf("scan purchase invoice: %w", scanErr)
 		}
@@ -513,14 +542,14 @@ func getPurchaseInvoiceInTx(ctx context.Context, q ledger.Querier, id int64) (Pu
 		        vat_date, vat_scenario, price_basis,
 		        total_net_cents, total_vat_cents, total_gross_cents, p.journal_entry_id, voucher_id, p.created_at,
 		        COALESCE(d.id,0),COALESCE(d.revision,0),COALESCE(d.override_type,''),COALESCE(d.override_reference,''),COALESCE(d.override_reason,''),
-		        p.opening_id
+		        p.opening_id, `+PurchasePaidSQL+`
 		 FROM purchase_invoices p LEFT JOIN purchase_drafts d ON d.invoice_id=p.id WHERE p.id = ?`,
 		id,
 	).Scan(
 		&d.ID, &d.SupplierName, &cid, &d.InvoiceRef, &d.Date, &d.DueDate, &d.VATTreatment, &d.Status,
 		&d.VATDate, &d.VATScenario, &d.PriceBasis,
 		&d.TotalNetCents, &d.TotalVATCents, &d.TotalGrossCents, &jeID, &vID, &d.CreatedAt, &d.DraftID, &d.Revision, &d.OverrideType, &d.OverrideReference, &d.OverrideReason,
-		&openingID,
+		&openingID, &d.PaidCents,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

@@ -238,7 +238,10 @@ func GetReadiness(ctx context.Context, q ledger.Querier, fyYear int, now time.Ti
 	g = newGate(GateBank)
 	g.FixURL = "/bank"
 	var unmatched, unmatchedSum int64
-	if err = q.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(amount_cents), 0) FROM bank_transactions
+	// A partly allocated row stays open for its unapplied remainder only.
+	if err = q.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(amount_cents - (CASE WHEN amount_cents < 0 THEN -1 ELSE 1 END) *
+		COALESCE((SELECT SUM(a.bank_amount_cents) FROM payment_allocations a WHERE a.bank_txn_id = t.id AND a.reversal_entry_id IS NULL), 0)), 0)
+		FROM bank_transactions t
 		WHERE deleted_at IS NULL AND matched_type = '' AND date >= ? AND date <= ?`, start, end).Scan(&unmatched, &unmatchedSum); err != nil {
 		return Readiness{}, fmt.Errorf("count unmatched bank rows: %w", err)
 	}

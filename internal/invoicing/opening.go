@@ -223,8 +223,10 @@ func retireOpening(ctx context.Context, tx *sql.Tx, old ledger.Opening, reason s
 	}
 	var settled int64
 	if err := tx.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM sales_invoices WHERE opening_id = ? AND status != 'sent') +
-		(SELECT COUNT(*) FROM purchase_invoices WHERE opening_id = ? AND status != 'unpaid') +
+		(SELECT COUNT(*) FROM sales_invoices s WHERE opening_id = ? AND (status != 'sent' OR EXISTS (
+			SELECT 1 FROM payments p WHERE p.kind = 'sales' AND p.invoice_id = s.id AND p.reversal_entry_id IS NULL))) +
+		(SELECT COUNT(*) FROM purchase_invoices i WHERE opening_id = ? AND (status != 'unpaid' OR EXISTS (
+			SELECT 1 FROM payments p WHERE p.kind = 'purchase' AND p.invoice_id = i.id AND p.reversal_entry_id IS NULL))) +
 		(SELECT COUNT(*) FROM asset_depreciations d JOIN assets a ON a.id = d.asset_id WHERE a.opening_id = ?)`,
 		old.ID, old.ID, old.ID).Scan(&settled); err != nil {
 		return 0, fmt.Errorf("check settled opening items: %w", err)

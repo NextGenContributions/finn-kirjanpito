@@ -1,0 +1,167 @@
+{{define "content"}}
+{{$txn := .Data.Txn}}
+<section class="stack-lg">
+  <div class="page-head page-head-row">
+    <div>
+      <h1 class="page-title">{{T .Lang "alloc.title"}}</h1>
+      <p class="page-subtitle">{{T .Lang "alloc.subtitle"}}</p>
+    </div>
+    <a class="btn btn-ghost btn-sm" href="/bank">{{T .Lang "alloc.back"}}</a>
+  </div>
+
+  <div class="kpi-grid">
+    <article class="card kpi-card">
+      <h2 class="kpi-label">{{$txn.Date}} — {{$txn.Description}}</h2>
+      <p class="kpi-value">{{FormatEUR $txn.AmountCents .Lang}}</p>
+      {{if $txn.Reference}}<p class="field-hint">{{T .Lang "bank.reference"}}: {{$txn.Reference}}</p>{{end}}
+      {{if $txn.Counterparty}}<p class="field-hint">{{$txn.Counterparty}}</p>{{end}}
+    </article>
+    <article class="card kpi-card">
+      <h2 class="kpi-label">{{T .Lang "alloc.allocated"}}</h2>
+      <p class="kpi-value">{{FormatEUR $txn.AllocatedCents .Lang}}</p>
+    </article>
+    <article class="card kpi-card">
+      <h2 class="kpi-label">{{T .Lang "alloc.unapplied"}}</h2>
+      <p class="kpi-value">{{FormatEUR $txn.RemainingCents .Lang}}</p>
+      {{if eq $txn.MatchedType "ignored"}}<span class="badge badge-muted">{{T .Lang "bank.status_ignored"}}</span>
+      {{else if ne $txn.MatchedType ""}}<span class="badge badge-success">{{T .Lang "bank.status_matched"}}</span>
+      {{else if $txn.PartiallyAllocated}}<span class="badge badge-warn">{{T .Lang "alloc.status_partial"}}</span>{{end}}
+    </article>
+  </div>
+
+  {{if .Preview}}
+  <section class="card stack-sm" id="allocation-preview">
+    <h2 class="section-title">{{T .Lang "alloc.preview_title"}}</h2>
+    <p class="field-hint">{{T .Lang "alloc.preview_hint"}}</p>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>{{T .Lang "common.account"}}</th><th>{{T .Lang "common.description"}}</th><th class="num">{{T .Lang "common.debit"}}</th><th class="num">{{T .Lang "common.credit"}}</th></tr></thead>
+        <tbody>
+          {{range .Preview.Postings}}
+          <tr><td>{{.AccountCode}} — {{.AccountName $.Lang}}</td><td>{{.Description}}</td>
+            <td class="num">{{if .DebitCents}}{{FormatEUR .DebitCents $.Lang}}{{end}}</td>
+            <td class="num">{{if .CreditCents}}{{FormatEUR .CreditCents $.Lang}}{{end}}</td></tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    <ul class="stack-sm">
+      {{range .Preview.Invoices}}<li>{{.Label}}: {{T $.Lang "alloc.outstanding_after"}} {{FormatEUR .OutstandingCents $.Lang}}</li>{{end}}
+      <li>{{T .Lang "alloc.unapplied_after"}} {{FormatEUR .Preview.RemainingCents .Lang}}</li>
+    </ul>
+  </section>
+  {{end}}
+
+  {{if and (eq $txn.MatchedType "") (gt $txn.RemainingCents 0)}}
+  {{if .Data.Preposted}}
+  <section class="card stack-sm">
+    <h2 class="section-title">{{T .Lang "alloc.preposted_title"}}</h2>
+    <p class="field-hint">{{T .Lang "alloc.preposted_hint"}}</p>
+    {{range .Data.Preposted}}
+    <form method="post" action="/bank/{{$txn.ID}}/link-payment" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+      <input type="hidden" name="entry_id" value="{{.EntryID}}">
+      <button type="submit" class="btn btn-ghost btn-sm">{{T $.Lang "alloc.link_btn"}}: {{.Date}} {{FormatEUR .AmountCents $.Lang}} — {{.Label}} (#{{.EntryID}})</button>
+    </form>
+    {{end}}
+  </section>
+  {{end}}
+
+  <form method="post" action="/bank/{{$txn.ID}}/allocate" class="card stack-md">
+    <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+    <h2 class="section-title">{{T .Lang "alloc.open_invoices"}}</h2>
+    {{if .Data.OpenInvoices}}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead><tr><th>{{T .Lang "alloc.invoice"}}</th><th>{{T .Lang "common.due_date"}}</th><th class="num">{{T .Lang "alloc.gross"}}</th><th class="num">{{T .Lang "alloc.paid"}}</th><th class="num">{{T .Lang "alloc.outstanding"}}</th><th class="num">{{T .Lang "alloc.apply"}}</th></tr></thead>
+        <tbody>
+          {{range .Data.OpenInvoices}}
+          <tr>
+            <td>{{if eq .Kind "purchase"}}<a href="/purchases/{{.ID}}">{{else}}<a href="/sales/{{.ID}}">{{end}}{{.Label}}</a>{{if .Reference}}<div class="field-hint">{{T $.Lang "bank.reference"}}: {{.Reference}}</div>{{end}}</td>
+            <td>{{.DueDate}}</td>
+            <td class="num">{{FormatEUR .GrossCents $.Lang}}</td>
+            <td class="num">{{FormatEUR .PaidCents $.Lang}}</td>
+            <td class="num"><strong>{{FormatEUR .OutstandingCents $.Lang}}</strong></td>
+            <td class="num"><input type="text" inputmode="decimal" class="compact-input" name="amount_{{.ID}}" value="{{$.Amount .ID}}" aria-label="{{T $.Lang "alloc.apply"}} {{.Label}}" placeholder="0,00"></td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state">{{T .Lang "alloc.no_open"}}</p>
+    {{end}}
+
+    <h2 class="section-title">{{T .Lang "alloc.residual_title"}}</h2>
+    <p class="field-hint">{{T .Lang "alloc.residual_hint"}}</p>
+    {{range .Residuals}}
+    {{$res := .}}
+    <div class="form-inline">
+      <div class="field">
+        <label for="res-kind-{{.Index}}">{{T $.Lang "alloc.residual_kind"}}</label>
+        <select id="res-kind-{{.Index}}" name="res_kind_{{.Index}}">
+          <option value="">—</option>
+          {{range $.ResidualKinds}}<option value="{{.}}" {{if eq . $res.Kind}}selected{{end}}>{{T $.Lang (printf "alloc.kind_%s" .)}}</option>{{end}}
+        </select>
+      </div>
+      <div class="field">
+        <label for="res-account-{{.Index}}">{{T $.Lang "common.account"}}</label>
+        <select id="res-account-{{.Index}}" name="res_account_{{.Index}}">
+          {{range $.Accounts}}<option value="{{.ID}}" {{if eq .ID $res.AccountID}}selected{{end}}>{{.Code}} — {{.Name $.Lang}}</option>{{end}}
+        </select>
+      </div>
+      <div class="field">
+        <label for="res-amount-{{.Index}}">{{T $.Lang "common.amount"}}</label>
+        <input id="res-amount-{{.Index}}" type="text" inputmode="decimal" name="res_amount_{{.Index}}" value="{{.Amount}}" class="compact-input">
+      </div>
+      <div class="field">
+        <label for="res-reason-{{.Index}}">{{T $.Lang "bank.reason"}}</label>
+        <input id="res-reason-{{.Index}}" type="text" name="res_reason_{{.Index}}" value="{{.Reason}}" maxlength="500">
+      </div>
+    </div>
+    {{end}}
+    <div class="field">
+      <label for="alloc-memo">{{T .Lang "alloc.memo"}}</label>
+      <input id="alloc-memo" type="text" name="memo" value="{{.Memo}}" maxlength="500">
+    </div>
+    <div class="btn-group">
+      <button type="submit" name="action" value="preview" class="btn btn-ghost">{{T .Lang "alloc.preview_btn"}}</button>
+      <button type="submit" name="action" value="apply" class="btn btn-primary">{{T .Lang "alloc.apply_btn"}}</button>
+    </div>
+  </form>
+  {{end}}
+
+  <section class="card stack-sm" id="allocation-history">
+    <h2 class="section-title">{{T .Lang "alloc.history"}}</h2>
+    {{if .Data.Allocations}}
+    {{range .Data.Allocations}}
+    {{$a := .}}
+    <article class="stack-sm">
+      <div>
+        <strong>{{.Date}} — {{FormatEUR .BankAmountCents $.Lang}}</strong>
+        <a href="/journal/{{.JournalEntryID}}">#{{.JournalEntryID}}</a>
+        {{if .Active}}<span class="badge badge-success">{{T $.Lang "alloc.active"}}</span>
+        {{else}}<span class="badge badge-muted">{{T $.Lang "alloc.undone"}}</span> <a href="/journal/{{DerefInt64 .ReversalEntryID}}">#{{DerefInt64 .ReversalEntryID}}</a> — {{.UndoReason}}{{end}}
+      </div>
+      <ul>
+        {{range .Lines}}
+        <li>{{if eq .Kind "invoice"}}{{.InvoiceLabel}}{{else}}{{T $.Lang (printf "alloc.kind_%s" .ResidualKind)}} ({{.AccountCode}}){{if .Reason}}: {{.Reason}}{{end}}{{end}} — {{FormatEUR .AmountCents $.Lang}}</li>
+        {{end}}
+      </ul>
+      {{if .Active}}
+      <form method="post" action="/payments/allocations/{{.ID}}/undo" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+        <input type="hidden" name="return" value="/bank/{{$txn.ID}}">
+        <input type="date" name="date" value="{{$a.Date}}" class="compact-input" aria-label="{{T $.Lang "common.date"}}">
+        <input type="text" name="reason" class="compact-input" required maxlength="500" placeholder="{{T $.Lang "alloc.undo_reason"}}" aria-label="{{T $.Lang "alloc.undo_reason"}}">
+        <button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "alloc.undo_btn"}}</button>
+      </form>
+      {{end}}
+    </article>
+    {{end}}
+    {{else}}
+    <p class="empty-state">{{T .Lang "alloc.no_history"}}</p>
+    {{end}}
+  </section>
+</section>
+{{end}}

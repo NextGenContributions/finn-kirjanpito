@@ -47,6 +47,8 @@ type BankTransaction struct {
 	MatchedID         *int64
 	JournalEntryID    *int64
 	ImportedAt        string
+	// AllocatedCents is the part (without sign) applied by active payment allocations.
+	AllocatedCents int64
 }
 
 // MatchSuggestion is a rule-based candidate invoice for reconciling a bank transaction.
@@ -57,6 +59,9 @@ type MatchSuggestion struct {
 	Date        string
 	AmountCents int64
 	Score       int
+	// Partial marks a verified-reference candidate whose outstanding differs
+	// from the unapplied bank amount; it needs an allocation, not a match.
+	Partial bool
 }
 
 // TransactionView pairs a BankTransaction with its rule-based match suggestions.
@@ -92,7 +97,7 @@ func ListTransactions(ctx context.Context, q ledger.Querier, filter string) ([]T
 
 	query := fmt.Sprintf(`
 		SELECT id, import_id, date, amount_cents, description, reference, matched_type, matched_id, journal_entry_id, imported_at,
-			counterparty, message, archived_reference, source_line
+			counterparty, message, archived_reference, source_line, `+allocatedSQL+`
 		FROM bank_transactions
 		WHERE deleted_at IS NULL %s
 		ORDER BY date DESC, id DESC
@@ -111,7 +116,7 @@ func ListTransactions(ctx context.Context, q ledger.Querier, filter string) ([]T
 		var impID, mID, jeID, sourceLine sql.NullInt64
 		if scanErr := rows.Scan(
 			&t.ID, &impID, &t.Date, &t.AmountCents, &t.Description, &t.Reference,
-			&t.MatchedType, &mID, &jeID, &t.ImportedAt, &t.Counterparty, &t.Message, &t.ArchivedReference, &sourceLine,
+			&t.MatchedType, &mID, &jeID, &t.ImportedAt, &t.Counterparty, &t.Message, &t.ArchivedReference, &sourceLine, &t.AllocatedCents,
 		); scanErr != nil {
 			return nil, fmt.Errorf("scan bank transaction: %w", scanErr)
 		}
@@ -140,12 +145,15 @@ func ListTransactions(ctx context.Context, q ledger.Querier, filter string) ([]T
 	return out, nil
 }
 
-// SuggestMatches requires exact amounts. A known incoming reference identifies
-// the only candidate; an unknown reference falls back to the existing heuristics.
+// SuggestMatches ranks open invoices for the unapplied bank amount. A known
+// incoming reference identifies the only candidate, as a partial allocation
+// when amounts differ; otherwise only exact outstanding amounts are proposed
+// and equal candidates stay ambiguous for the user to choose.
 func SuggestMatches(ctx context.Context, q ledger.Querier, txn BankTransaction) ([]MatchSuggestion, error) {
-	if txn.MatchedType != "" || txn.AmountCents == 0 {
+	if txn.MatchedType != "" || txn.AmountCents == 0 || txn.RemainingCents() <= 0 {
 		return nil, nil
 	}
+	remaining := txn.RemainingCents()
 
 	descLower := strings.ToLower(txn.Description)
 	refLower := strings.ToLower(txn.Reference)
@@ -164,23 +172,26 @@ func SuggestMatches(ctx context.Context, q ledger.Querier, txn BankTransaction) 
 			if loadErr != nil {
 				return nil, loadErr
 			}
-			if inv.Status != "sent" || inv.OutstandingGrossCents() != txn.AmountCents {
+			outstanding := inv.OutstandingGrossCents()
+			if inv.Status != "sent" || outstanding <= 0 {
 				return nil, nil
 			}
 			return []MatchSuggestion{{
-				Kind: "sales_invoice", ID: id, Date: inv.Date, AmountCents: txn.AmountCents, Score: 100,
-				Label: fmt.Sprintf("%s — %s (%s)", inv.Number, inv.CustomerName, inv.Date),
+				Kind: "sales_invoice", ID: id, Date: inv.Date, AmountCents: min(outstanding, remaining), Score: 100,
+				Label:   fmt.Sprintf("%s — %s (%s)", inv.Number, inv.CustomerName, inv.Date),
+				Partial: outstanding != remaining || txn.AllocatedCents > 0,
 			}}, nil
 		}
 		rows, err := q.QueryContext(
 			ctx,
 			`SELECT id, number, customer_name, date, outstanding FROM (
 			   SELECT s.id, COALESCE(s.number, NULLIF(s.opening_ref, ''), '') AS number, s.customer_name, s.date,
-			          s.total_gross_cents + COALESCE((SELECT SUM(c.total_gross_cents) FROM sales_credit_notes c WHERE c.invoice_id = s.id), 0) AS outstanding
+			          s.total_gross_cents + COALESCE((SELECT SUM(c.total_gross_cents) FROM sales_credit_notes c WHERE c.invoice_id = s.id), 0)
+			          - COALESCE((SELECT SUM(p.amount_cents) FROM payments p WHERE p.kind = 'sales' AND p.invoice_id = s.id AND p.reversal_entry_id IS NULL), 0) AS outstanding
 			   FROM sales_invoices s WHERE s.status = 'sent')
 			 WHERE outstanding = ?
 			 ORDER BY date ASC, id ASC`,
-			txn.AmountCents,
+			remaining,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("suggest sales matches: %w", err)
@@ -201,20 +212,21 @@ func SuggestMatches(ctx context.Context, q ledger.Querier, txn BankTransaction) 
 				Date:        date,
 				AmountCents: gross,
 				Score:       score,
+				Partial:     txn.AllocatedCents > 0,
 			})
 		}
 		if err := rows.Err(); err != nil {
 			return nil, fmt.Errorf("iterate sales matches: %w", err)
 		}
 	} else {
-		target := -txn.AmountCents
 		rows, err := q.QueryContext(
 			ctx,
-			`SELECT id, supplier_name, invoice_ref, date, total_gross_cents
-			 FROM purchase_invoices
-			 WHERE status = 'unpaid' AND total_gross_cents = ?
+			`SELECT id, supplier_name, invoice_ref, date, outstanding FROM (
+			   SELECT p.id, p.supplier_name, p.invoice_ref, p.date, p.total_gross_cents - `+invoicing.PurchasePaidSQL+` AS outstanding
+			   FROM purchase_invoices p WHERE p.status = 'unpaid')
+			 WHERE outstanding = ?
 			 ORDER BY date ASC, id ASC`,
-			target,
+			remaining,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("suggest purchase matches: %w", err)
@@ -239,6 +251,7 @@ func SuggestMatches(ctx context.Context, q ledger.Querier, txn BankTransaction) 
 				Date:        date,
 				AmountCents: gross,
 				Score:       score,
+				Partial:     txn.AllocatedCents > 0,
 			})
 		}
 		if err := rows.Err(); err != nil {
@@ -275,6 +288,9 @@ func MatchToInvoice(ctx context.Context, db *sql.DB, txnID int64, kind string, i
 	if txn.MatchedType != "" {
 		return 0, ErrTxnAlreadyMatched
 	}
+	if txn.AllocatedCents > 0 {
+		return 0, ErrTxnAllocated
+	}
 
 	var entryID int64
 	switch kind {
@@ -308,7 +324,7 @@ func MatchToInvoice(ctx context.Context, db *sql.DB, txnID int64, kind string, i
 		if invErr != nil {
 			return 0, invErr
 		}
-		if inv.Status != "unpaid" || inv.TotalGrossCents != -txn.AmountCents {
+		if inv.Status != "unpaid" || inv.OutstandingCents() != -txn.AmountCents {
 			return 0, ErrMatchMismatch
 		}
 		entryID, err = invoicing.MarkPurchasePaidTx(ctx, tx, invoiceID, txn.Date, &txnID, userID)
@@ -348,6 +364,9 @@ func CreateEntryForTxn(ctx context.Context, db *sql.DB, txnID, accountID int64, 
 	}
 	if txn.MatchedType != "" {
 		return 0, ErrTxnAlreadyMatched
+	}
+	if txn.AllocatedCents > 0 {
+		return classifyRemainder(ctx, tx, txn, accountID, description, userID)
 	}
 
 	acc1910, err := ledger.GetAccountByCode(ctx, tx, "1910")
@@ -434,6 +453,9 @@ func IgnoreTxn(ctx context.Context, db *sql.DB, txnID int64, reason string, user
 	if txn.MatchedType != "" {
 		return ErrTxnAlreadyMatched
 	}
+	if txn.AllocatedCents > 0 {
+		return ErrTxnAllocated
+	}
 
 	updatedDesc := fmt.Sprintf("%s [Ignored: %s]", txn.Description, reason)
 	if strings.TrimSpace(txn.Description) == "" {
@@ -456,6 +478,28 @@ func IgnoreTxn(ctx context.Context, db *sql.DB, txnID int64, reason string, user
 		return fmt.Errorf("commit ignore bank txn: %w", err)
 	}
 	return nil
+}
+
+// classifyRemainder posts the unapplied remainder of a partly allocated row
+// as an "other" residual allocation, so it is undone the same way.
+func classifyRemainder(ctx context.Context, tx *sql.Tx, txn BankTransaction, accountID int64, description string, userID *int64) (int64, error) {
+	desc := strings.TrimSpace(description)
+	if desc == "" {
+		desc = "unapplied bank remainder"
+	}
+	a, _, err := allocateInTx(ctx, tx, txn.ID, AllocationRequest{Residuals: []invoicing.AllocationResidual{{
+		Kind: "other", AmountCents: -txn.RemainingCents(), AccountID: accountID, Reason: desc,
+	}}}, userID)
+	if err != nil {
+		if errors.Is(err, ledger.ErrAccountRole) {
+			return 0, ErrInvalidAccountChoice
+		}
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit bank remainder entry: %w", err)
+	}
+	return a.JournalEntryID, nil
 }
 
 // CountUnmatchedTransactions returns the number of bank rows needing reconciliation.
@@ -503,12 +547,13 @@ func getTxnInTx(ctx context.Context, q ledger.Querier, id int64) (BankTransactio
 	var impID, mID, jeID sql.NullInt64
 	err := q.QueryRowContext(
 		ctx,
-		`SELECT id, import_id, date, amount_cents, description, reference, matched_type, matched_id, journal_entry_id, imported_at
+		`SELECT id, import_id, date, amount_cents, description, reference, matched_type, matched_id, journal_entry_id, imported_at,
+			counterparty, message, archived_reference, `+allocatedSQL+`
 		 FROM bank_transactions WHERE id = ? AND deleted_at IS NULL`,
 		id,
 	).Scan(
 		&t.ID, &impID, &t.Date, &t.AmountCents, &t.Description, &t.Reference,
-		&t.MatchedType, &mID, &jeID, &t.ImportedAt,
+		&t.MatchedType, &mID, &jeID, &t.ImportedAt, &t.Counterparty, &t.Message, &t.ArchivedReference, &t.AllocatedCents,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

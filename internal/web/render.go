@@ -58,6 +58,7 @@ func loadTemplates() (*pageTemplates, error) {
 			}
 			return *p
 		},
+		"int64": func(v int) int64 { return int64(v) },
 		"EqInt64Ptr": func(p *int64, v int64) bool {
 			return p != nil && *p == v
 		},
@@ -100,6 +101,7 @@ func loadTemplates() (*pageTemplates, error) {
 		"eu_sales_detail.html",
 		"bank_list.html",
 		"bank_preview.html",
+		"bank_allocate.html",
 		"report_trial_balance.html",
 		"report_income_statement.html",
 		"report_balance_sheet.html",

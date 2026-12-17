@@ -53,7 +53,7 @@ func TestJournalBankTools(t *testing.T) {
 		return result.Data.(map[string]any)
 	}
 	names := []string{"journal_entries_list", "journal_entry_get", "journal_entry_create", "journal_entry_reverse", "journal_entry_attach_voucher", "journal_vat_classify", "bank_status_get", "bank_import_preview", "bank_import_commit", "bank_transactions_list", "bank_transaction_match_invoice", "bank_transaction_create_entry", "bank_transaction_ignore", "payment_undo"}
-	if n := len(r.List(cc)); n != 92 {
+	if n := len(r.List(cc)); n != 94 {
 		t.Fatalf("registered tools: %d", n)
 	}
 	for _, name := range names {
@@ -193,7 +193,7 @@ func TestJournalBankTools(t *testing.T) {
 	if result := call("bank_transaction_match_invoice", fmt.Sprintf(`{"txn_id":%d,"kind":"purchase_invoice","invoice_id":%d}`, ids["Customer"], invoiceID)); !result.IsError {
 		t.Fatalf("invalid match: %+v", result)
 	}
-	ok("bank_transaction_match_invoice", match, "bank_txn_matched", []string{"bank", "sales", "purchases", "journal", "dashboard"})
+	ok("bank_transaction_match_invoice", match, "bank_txn_matched", []string{"bank", "sales", "purchases", "journal", "accounts", "reports", "dashboard"})
 	if result := call("bank_transaction_create_entry", fmt.Sprintf(`{"txn_id":%d,"account_code":"1910"}`, ids["Fee"])); !result.IsError {
 		t.Fatalf("bank account as target: %+v", result)
 	}

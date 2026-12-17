@@ -81,3 +81,49 @@
   {{end}}
 </select>
 {{end}}
+
+{{define "invoice_payments"}}
+<section class="card stack-sm" id="payments">
+  <h2 class="section-title">{{T .Lang "alloc.applied_payments"}}</h2>
+  <dl class="stack-sm">
+    <div><dt>{{T .Lang "alloc.gross"}}</dt><dd>{{FormatEUR .Gross .Lang}}</dd></div>
+    {{if .Credited}}<div><dt>{{T .Lang "alloc.credited"}}</dt><dd>{{FormatEUR .Credited .Lang}}</dd></div>{{end}}
+    <div><dt>{{T .Lang "alloc.paid"}}</dt><dd>{{FormatEUR .Paid .Lang}}</dd></div>
+    <div><dt>{{T .Lang "alloc.outstanding"}}</dt><dd><strong>{{FormatEUR .Outstanding .Lang}}</strong></dd></div>
+  </dl>
+  {{if .Payments}}
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>{{T .Lang "common.date"}}</th><th class="num">{{T .Lang "common.amount"}}</th><th>{{T .Lang "alloc.source"}}</th><th>{{T .Lang "common.status"}}</th><th></th></tr></thead>
+      <tbody>
+        {{range .Payments}}
+        <tr>
+          <td>{{.Date}}</td>
+          <td class="num">{{FormatEUR .AmountCents $.Lang}}</td>
+          <td>
+            {{if .BankTxnID}}<a href="/bank/{{DerefInt64 .BankTxnID}}">{{T $.Lang "alloc.bank_row"}} #{{DerefInt64 .BankTxnID}}</a>{{else}}{{T $.Lang "alloc.manual"}}{{end}}
+            {{if .JournalEntryID}}· <a href="/journal/{{DerefInt64 .JournalEntryID}}">#{{DerefInt64 .JournalEntryID}}</a>{{end}}
+          </td>
+          <td>{{if .Undone}}<span class="badge badge-muted">{{T $.Lang "alloc.undone"}}</span> <a href="/journal/{{DerefInt64 .ReversalEntryID}}">#{{DerefInt64 .ReversalEntryID}}</a>{{if .UndoReason}} — {{.UndoReason}}{{end}}{{else}}<span class="badge badge-success">{{T $.Lang "alloc.active"}}</span>{{end}}</td>
+          <td>
+            {{if and (not .Undone) .AllocationID}}
+            <form method="post" action="/payments/allocations/{{DerefInt64 .AllocationID}}/undo" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{$.CSRFToken}}">
+              <input type="hidden" name="return" value="{{$.Return}}">
+              <input type="text" name="reason" class="compact-input" required maxlength="500" placeholder="{{T $.Lang "alloc.undo_reason"}}" aria-label="{{T $.Lang "alloc.undo_reason"}}">
+              <button type="submit" class="btn btn-danger btn-sm">{{T $.Lang "alloc.undo_btn"}}</button>
+            </form>
+            {{else if and (not .Undone) .JournalEntryID}}
+            <a class="btn btn-ghost btn-sm" href="/journal/{{DerefInt64 .JournalEntryID}}">{{T $.Lang "alloc.undo_on_entry"}}</a>
+            {{end}}
+          </td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <p class="empty-state">{{T .Lang "alloc.no_payments"}}</p>
+  {{end}}
+</section>
+{{end}}

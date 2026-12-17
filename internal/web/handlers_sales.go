@@ -90,6 +90,8 @@ type salesDetailView struct {
 	CreditNotes     []invoicing.CreditNote
 	Creditable      []invoicing.CreditableLine
 	RemainingGross  int64
+	// Payments lists applied and undone payments, oldest first.
+	Payments []invoicing.InvoicePayment
 	// IssueErrors lists translated fields that block issuing or crediting.
 	IssueErrors []string
 }
@@ -363,7 +365,16 @@ func (s *Server) handleSalesPay(w http.ResponseWriter, r *http.Request) {
 	if payDate == "" {
 		payDate = todayISO()
 	}
-	if _, err := invoicing.MarkSalesInvoicePaid(r.Context(), s.db, id, payDate, currentUserID(r)); err != nil {
+	amount, partial, err := manualPaymentAmount(r)
+	if err == nil {
+		if partial {
+			_, err = invoicing.RecordManualPayment(r.Context(), s.db, invoicing.AllocationInput{Direction: invoicing.DirectionSales, Date: payDate,
+				Invoices: []invoicing.AllocationInvoice{{InvoiceID: id, AmountCents: amount}}}, currentUserID(r))
+		} else {
+			_, err = invoicing.MarkSalesInvoicePaid(r.Context(), s.db, id, payDate, currentUserID(r))
+		}
+	}
+	if err != nil {
 		if errors.Is(err, invoicing.ErrSalesInvoiceNotFound) {
 			http.NotFound(w, r)
 			return
@@ -373,6 +384,8 @@ func (s *Server) handleSalesPay(w http.ResponseWriter, r *http.Request) {
 			errKey = k
 		} else if errors.Is(err, ledger.ErrInvalidDate) {
 			errKey = "sales.err_invalid"
+		} else if errors.Is(err, invoicing.ErrOverAllocation) || errors.Is(err, invoicing.ErrAllocationInvalid) {
+			errKey = allocationErrKey(err)
 		}
 		s.renderSalesDetail(w, r, http.StatusUnprocessableEntity, id, errKey)
 		return
@@ -592,6 +605,13 @@ func (s *Server) renderSalesDetailWith(w http.ResponseWriter, r *http.Request, s
 	}
 	view.DeliveryMethods = invoicing.DeliveryMethods
 	if inv.Issued() {
+		payments, payErr := invoicing.ListInvoicePayments(r.Context(), s.db, invoicing.DirectionSales, inv.ID)
+		if payErr != nil {
+			slog.Error("list sales payments", "error", payErr)
+			http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)
+			return
+		}
+		view.Payments = payments
 		if err := s.loadIssuance(r, &view); err != nil {
 			slog.Error("load sales issuance", "error", err)
 			http.Error(w, i18n.T(lang, "err.internal"), http.StatusInternalServerError)

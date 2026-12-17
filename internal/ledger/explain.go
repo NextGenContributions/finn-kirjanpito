@@ -41,6 +41,8 @@ func explainPurposeEN(sourceType string) string {
 		return "records a supplier purchase/expense, any deductible or reverse-charge VAT, and the amount owed to the supplier."
 	case "purchase_payment":
 		return "records paying a supplier invoice from the bank account and clears the trade payable."
+	case "payment_allocation":
+		return "applies a bank or manual payment to one or more open invoices (receivable 1700 or payable 2800), with any fee, interest, rounding, exchange difference or write-off on its chosen account."
 	case "bank_entry":
 		return "records a bank statement transaction directly against an expense, equity/owner, liability, or income account."
 	case "depreciation":
@@ -64,6 +66,8 @@ func explainPurposeFI(sourceType string) string {
 		return "kirjaa ostolaskun kuluksi, mahdollisen vähennettävän tai käännetyn ALV:n sekä ostovelan."
 	case "purchase_payment":
 		return "kirjaa ostolaskun maksun pankkitililtä ja kuittaa ostovelan."
+	case "payment_allocation":
+		return "kohdistaa pankki- tai käsin kirjatun suorituksen yhdelle tai useammalle avoimelle laskulle (myyntisaamiset 1700 tai ostovelat 2800) ja kirjaa mahdollisen kulun, koron, pyöristyksen, kurssieron tai luottotappion valitulle tilille."
 	case "bank_entry":
 		return "kirjaa tiliotetapahtuman suoraan valitulle kulu-, oman pääoman, velka- tai tulotilille."
 	case "depreciation":
